@@ -209,6 +209,28 @@ QuickShotSession
 
 上游截图基线的资源和测试如果被拆分、改名或组合，仍要保留来源记录。Finepin 自己新增的应用组装、产品文案、签名配置、E2E 驱动和私有功能不应被写入上游截图基线的版权范围。
 
+## 可追溯借鉴审查
+
+迁移时不能只把代码复制到 Finepin 后再用一个总括说明替代来源记录。每个提交应在变更说明或审查表中保留来源文件、目标文件、处理分类、许可证归属和品牌扫描结果。下面的分类是首轮迁移的最低记录集。
+
+| 来源文件或来源范围 | Finepin 目标文件或范围 | 处理分类 | 许可证和归属 | 审查要求 |
+| --- | --- | --- | --- | --- |
+| `App/Sources/QuickShotSession*.swift`、`CaptureMode.swift`、`QuickShotSelectionMode.swift` | `Sources/FinepinCore/Capture/` | 复用后改写 | 保留 MIT 许可证和 `Copyright (c) 2026 ostapondo` 归属 | 记录每个改写文件，移除应用组装和品牌专用依赖 |
+| `ShotDisplayCapture.swift`、`ScreenCaptureContent.swift`、`FirstScreenFrame.swift` | `Sources/FinepinCore/Capture/` 和 `Sources/FinepinCore/Platform/` | 复用后改写 | 保留 MIT 许可证和来源记录 | 保留 ScreenCaptureKit 取图、权限和自身窗口过滤语义，改写进程和产品适配 |
+| `QuickShotWindow.swift`、`QuickShotCanvas*.swift`、`ShotMarkup*.swift`、`Annotation*.swift` | `Sources/FinepinCore/Selection/`、`Annotation/`、`Editor/` | 复用后改写 | 保留 MIT 许可证和来源记录 | 记录 AppKit、SwiftUI、输入法和窗口焦点改写，不把设置页或通用菜单带入 |
+| `QuickShotDelivery.swift`、`ShotCrop.swift`、`ScreenshotManager.swift`、`ShotSavePanel.swift` | `Sources/FinepinCore/Export/` | 复用后改写 | 保留 MIT 许可证和来源记录 | 区分 PNG、剪贴板、编辑器交接和可选输出。辅助命令行取图不能冒充产品基线 |
+| `Resources/icon/*.svg`、截图相关本地化键和声明文件 | `Sources/FinepinCore/Resources/`、`Platform/Strings+*.swift` | 复用资源并改写文案 | 资源随代码保留 MIT 归属，Finepin 新增文案归 Finepin | 逐项核对资源文件名、Bundle 路径、翻译键和用户可见品牌 |
+| 上游测试目录中的对应截图测试文件 | `Tests/FinepinCoreTests/` | 复用测试意图并改写夹具 | 测试代码保留 MIT 归属，Finepin 新增测试独立记录 | 记录哪些测试直接迁移、哪些重写为 Finepin 适配、哪些需要新增真实桌面用例 |
+| `AppDelegate+Capture.swift`、`WindowPresenter+ShotEditor.swift` 和产品构建脚本 | `Sources/main.swift`、Finepin 构建和应用适配文件 | 改写，不直接复制 | 只保留必要的上游来源说明，Finepin 新组装代码归 Finepin | 只抽取截图所需依赖。不要带入通用设置、Agent、更新器或其他非截图模块 |
+| Finepin 现有应用入口、`Package.swift`、`Info.plist`、CI 和 E2E 驱动 | Finepin 对应现有文件 | 新写或独立维护 | 归 Finepin，不声明为上游代码 | Bundle ID、可执行文件、签名、权限、测试进程和发行路径都以 Finepin 为准 |
+
+### 归属和品牌清理规则
+
+- 复用或改写的 Swift、SVG、测试和夹具都要能回溯到上表中的来源范围，并随源码分发 MIT 许可证和版权声明。
+- 新写的 Finepin 应用组装、产品文案、构建脚本、签名配置、CI、E2E 驱动和私有功能不应被表述为上游代码，也不应被隐藏成“自动迁移”的结果。
+- 用户可见文案、Bundle 元数据、错误信息、脚本输出、CI 日志、测试报告和发行包内容都要使用 Finepin 品牌或中性来源描述。上游产品名只允许出现在外部合规记录需要的受限审查输入中，不进入 Finepin 仓库和产物。
+- 每次迁移提交都要记录源码扫描和构建产物扫描结果。扫描没有通过时，不得标记为可发布。
+
 ## 验证命令和验收边界
 
 本清单 PR 只修改文档，不执行应用构建、单元测试或桌面截图。迁移实现后至少执行以下检查，并在 PR 或交接记录中区分命令结果和真实桌面结果。
@@ -226,6 +248,18 @@ UPSTREAM_DOCS=/path/to/upstream-docs
 
 git diff --check
 ```
+
+### 来源和发行产物扫描
+
+在本地或 CI 中通过环境变量提供禁止出现的上游品牌字符串，避免把该字符串写入 Finepin 仓库。
+
+```sh
+: "${FORBIDDEN_BRAND:?set the upstream brand string for this audit}"
+rg -n -i "$FORBIDDEN_BRAND" . --glob '!.git/**'
+find .build/Finepin.app -type f -print0 | xargs -0 strings | rg -n -i "$FORBIDDEN_BRAND"
+```
+
+两条扫描都应返回零命中。需要保留法律归属时，只保留 MIT 许可证和版权声明，不把上游产品名写入用户文案。
 
 ### Finepin 核心检查
 
