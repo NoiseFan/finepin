@@ -33,13 +33,3 @@ final class FinepinTests: XCTestCase {
         }
     }
 }
-
-XCTMain([
-    testCase(FinepinTests.allTests)
-])
-
-extension FinepinTests {
-    static let allTests = [
-        ("testLocalizedStringsContainApplicationAndQuitLabels", testLocalizedStringsContainApplicationAndQuitLabels)
-    ]
-}
