@@ -1,7 +1,39 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+usage() {
+    printf '%s\n' 'Usage: scripts/ci-local.sh [--build-root PATH] [--worktree-name NAME]'
+}
+
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=build-path.sh
+source "$script_dir/build-path.sh"
+if ! finepin_parse_artifact_args "$@"; then
+    usage >&2
+    exit 2
+fi
+if ((${#finepin_remaining_args[@]})); then
+    set -- "${finepin_remaining_args[@]}"
+else
+    set --
+fi
+if (($# > 0)); then
+    if (($# == 1)) && [[ "$1" == '--help' || "$1" == '-h' ]]; then
+        usage
+        exit 0
+    fi
+    printf 'Unknown argument: %s\n' "$1" >&2
+    usage >&2
+    exit 2
+fi
+if ! finepin_resolve_artifact_paths; then
+    exit 2
+fi
+if ((${#finepin_explicit_artifact_args[@]})); then
+    artifact_cli_args=("${finepin_explicit_artifact_args[@]}")
+else
+    artifact_cli_args=()
+fi
 repo_root=$(cd "$script_dir/.." && pwd -P)
 preferred_developer_dir=/Applications/Xcode.app/Contents/Developer
 
@@ -46,29 +78,41 @@ cd "$repo_root" || {
 }
 
 printf 'CI_LOCAL_TOOLCHAIN developer_dir=%s\n' "$DEVELOPER_DIR"
+printf 'CI_LOCAL_BUILD_ROOT path=%s\n' "$FINEPIN_BUILD_ROOT"
+printf 'CI_LOCAL_APP path=%s\n' "$FINEPIN_APP_PATH"
 printf '%s\n' "$xcode_version" | sed 's/^/CI_LOCAL_TOOLCHAIN_INFO /'
 
 run_stage() {
     local name="$1"
     shift
-    local status
+    local stage_status
 
     printf 'STAGE_START name=%s\n' "$name"
     "$@"
-    status=$?
-    printf 'STAGE_EXIT name=%s code=%d\n' "$name" "$status"
-    if ((status != 0)); then
-        printf 'CI_LOCAL_FAIL boundary=%s exit=%d\n' "$name" "$status" >&2
-        exit "$status"
+    stage_status=$?
+    printf 'STAGE_EXIT name=%s code=%d\n' "$name" "$stage_status"
+    if ((stage_status != 0)); then
+        printf 'CI_LOCAL_FAIL boundary=%s exit=%d\n' "$name" "$stage_status" >&2
+        exit "$stage_status"
     fi
     printf 'STAGE_PASS name=%s\n' "$name"
 }
 
+run_script_with_artifact_args() {
+    local script="$1"
+    shift
+    if ((${#artifact_cli_args[@]})); then
+        bash "$script" "${artifact_cli_args[@]}" "$@"
+    else
+        bash "$script" "$@"
+    fi
+}
+
 run_stage lint.self-test bash scripts/lint.sh --self-test
-run_stage unit bash scripts/test.sh
-run_stage app.build bash scripts/build.sh
-run_stage bundle.check bash scripts/check.sh
-run_stage e2e.discovery bash scripts/e2e.sh --list
-run_stage e2e.app.launch.identity bash scripts/e2e.sh --case app.launch.identity
+run_stage unit run_script_with_artifact_args scripts/test.sh
+run_stage app.build run_script_with_artifact_args scripts/build.sh
+run_stage bundle.check run_script_with_artifact_args scripts/check.sh
+run_stage e2e.discovery run_script_with_artifact_args scripts/e2e.sh --list
+run_stage e2e.app.launch.identity run_script_with_artifact_args scripts/e2e.sh --case app.launch.identity
 
 printf 'CI_LOCAL_PASS stages=6\n'

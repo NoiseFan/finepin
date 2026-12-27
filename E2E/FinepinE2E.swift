@@ -116,7 +116,10 @@ struct FinepinE2E {
     }
 
     private static func runLaunchIdentity(_ testCase: E2ECase, root: URL) throws {
-        let appURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FINEPIN_APP"] ?? root.appendingPathComponent(".build/Finepin.app").path)
+        guard let configuredApp = ProcessInfo.processInfo.environment["FINEPIN_APP"], !configuredApp.isEmpty else {
+            throw RunnerError.missingApp(URL(fileURLWithPath: "<FINEPIN_APP is unset>"))
+        }
+        let appURL = URL(fileURLWithPath: configuredApp)
         let executable = appURL.appendingPathComponent("Contents/MacOS/Finepin")
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw RunnerError.missingApp(appURL)

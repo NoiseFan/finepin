@@ -4,9 +4,10 @@ Use `scripts/ci-local.sh` to replay the repository's non-interactive macOS check
 
 ```sh
 bash scripts/ci-local.sh
+bash scripts/ci-local.sh --build-root /tmp/finepin-build --worktree-name review
 ```
 
-The replay stops at the first failing stage and returns that command's exit code. Output keeps a stable boundary for each stage.
+The replay stops at the first failing stage and returns that command's exit code. Output keeps a stable boundary for each stage. `--build-root PATH` and `--worktree-name NAME` are accepted by the build, check, unit, E2E, doctor, and local replay scripts. They override automatic path resolution for that invocation and are passed through by `ci-local.sh`.
 
 ```text
 STAGE_START name=<stage>
@@ -22,7 +23,7 @@ A failed run ends with `CI_LOCAL_FAIL boundary=<stage> exit=<exit-code>`. A succ
 | --- | --- | --- |
 | `lint.self-test` | `bash scripts/lint.sh --self-test` | Lint Swift and localized resources, then exercise the checked-in lint fixtures |
 | `unit` | `bash scripts/test.sh` | Run the SwiftPM XCTest suite with the selected Xcode toolchain |
-| `app.build` | `bash scripts/build.sh` | Build and ad hoc sign `.build/Finepin.app` |
+| `app.build` | `bash scripts/build.sh` | Build and ad hoc sign `$FINEPIN_APP_PATH` outside the worktree |
 | `bundle.check` | `bash scripts/check.sh` | Validate the app bundle, resources, identity, executable, and signature |
 | `e2e.discovery` | `bash scripts/e2e.sh --list` | Compile or reuse the E2E runner and list the plan |
 | `e2e.app.launch.identity` | `bash scripts/e2e.sh --case app.launch.identity` | Launch the built app, verify its bundle identity, and clean up the process |
@@ -32,3 +33,9 @@ The script exports `DEVELOPER_DIR` for every entry point. The E2E runner uses th
 ## Desktop and TCC boundary
 
 Only `app.launch.identity` is ready for this replay. The menu-bar and region-capture cases remain `planned` in `E2E/plans.json`, so this entry point does not run them or report desktop interaction as passing. Menu-bar cases require Accessibility and a desktop session. Region-capture cases require Screen Recording and a desktop session. Those permissions and product flows need a separately authorized manual or pre-authorized self-hosted environment.
+
+## Artifact location
+
+All build, SwiftPM scratch, module-cache, E2E runner, and doctor probe output is written outside the checkout under `/Users/noisefan/code/oss/p/f/build/` in this workspace. The app bundle is named `<worktree_name>.app`, so the main worktree uses `/Users/noisefan/code/oss/p/f/build/finepin.app`. A linked worktree uses its directory name, such as `e2e-skeleton.app` or `unit-test-foundation.app`. Auxiliary output uses the same prefix with `.module-cache`, `.swiftpm`, `.e2e`, or `.doctor` suffixes. The scripts resolve this path from the Git common directory and work when called from another current directory. Set `FINEPIN_BUILD_ROOT` or `FINEPIN_WORKTREE_NAME` only when an integration environment needs an explicit equivalent path.
+
+The canonical runtime artifact for desktop acceptance is `/Users/noisefan/code/oss/p/f/build/finepin.app` with bundle identifier `dev.finepin.app`. Artifact isolation by worktree does not make macOS TCC grants persistent across app identity, signing, or runtime changes. The current ad hoc `codesign --sign -` output is not a stable desktop-acceptance artifact. A later desktop-acceptance change must provide a stable signing identity and fixed test-controller path before claiming that Accessibility or Screen Recording authorization is reusable.
