@@ -77,6 +77,41 @@
         "本轮没有生成新的截图文件",
         "应用菜单仍可再次打开"
       ]
+    },
+    {
+      "id": "capture.annotation.handoff.quick-actions-editor",
+      "title": "从 Quick Actions 交接标注到编辑器",
+      "status": "planned",
+      "requires": ["region-capture-product-flow", "screen-recording", "accessibility", "desktop-session"],
+      "steps": [
+        "从 Quick Actions 完成一个非空区域选区",
+        "提交一条标注并在文字工具中保留一个正在编辑的草稿",
+        "点击打开编辑器并读取交接后的画布、焦点和输入状态",
+        "在编辑器中继续输入并执行一次撤销和重做"
+      ],
+      "assertions": [
+        "编辑器使用同一张冻结底图和同一像素选区",
+        "已提交标注的位置、样式、叠放顺序和历史保持不变",
+        "草稿内容、字符选区或光标位置以及输入焦点保持不变",
+        "撤销和重做继续使用同一条标注历史",
+        "Quick Actions 浮层已关闭，交接前的提示和工具栏没有进入成图"
+      ]
+    },
+    {
+      "id": "capture.annotation.handoff.failure-retains-state",
+      "title": "标注输出失败后保留交接状态",
+      "status": "planned",
+      "requires": ["region-capture-product-flow", "screen-recording", "desktop-session"],
+      "steps": [
+        "在 Quick Actions 中建立带标注或文字草稿的选区",
+        "让复制或保存输出失败",
+        "检查当前选区、草稿、历史和样式，再重试输出"
+      ],
+      "assertions": [
+        "输出失败不会关闭当前截图或丢失标注状态",
+        "重试使用同一选区和历史生成成图",
+        "取消后浮层和会话资源均被清理，且不会生成新文件"
+      ]
     }
   ]
 }
