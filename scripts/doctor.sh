@@ -8,6 +8,8 @@ usage() {
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=build-path.sh
 source "$script_dir/build-path.sh"
+# shellcheck source=signing.sh
+source "$script_dir/signing.sh"
 if ! finepin_parse_artifact_args "$@"; then
     usage >&2
     exit 2
@@ -134,20 +136,49 @@ else
     emit_check "bundle_id" "FAIL" "" "unable to read $plist_path"
 fi
 
+signing_identity_hash=""
+signing_identity_status="FAIL"
+if signing_identity_hash=$(finepin_signing_identity_hash 2>/dev/null); then
+    if [ -n "$signing_identity_hash" ]; then
+        signing_identity_status="PASS"
+    fi
+fi
+if [ "$signing_identity_status" = "PASS" ]; then
+    emit_check "signing_identity" "PASS" "$FINEPIN_SIGN_IDENTITY" "sha1=$signing_identity_hash"
+else
+    emit_check "signing_identity" "FAIL" "$FINEPIN_SIGN_IDENTITY" "identity missing or ambiguous; run scripts/setup-signing.sh"
+fi
+
 signature_output=""
 if signature_output=$(codesign --verify --deep --strict --verbose=2 "$app_path" 2>&1); then
     signature_info=$(codesign -dv --verbose=4 "$app_path" 2>&1 || true)
     signature_identifier=$(printf '%s\n' "$signature_info" | awk -F= '$1 == "Identifier" { print substr($0, index($0, "=") + 1); exit }')
     signature_type=$(printf '%s\n' "$signature_info" | awk -F= '$1 == "Signature" { print substr($0, index($0, "=") + 1); exit }')
+    signature_authority=$(printf '%s\n' "$signature_info" | awk -F= '$1 == "Authority" { print substr($0, index($0, "=") + 1); exit }')
     if [ -z "$signature_identifier" ]; then
         signature_identifier="unknown"
     fi
     if [ -z "$signature_type" ]; then
         signature_type="unknown"
     fi
-    emit_check "signature" "PASS" "$signature_type" "verified=true; identifier=$signature_identifier"
+    if [ "$signature_authority" = "$FINEPIN_SIGN_IDENTITY" ] && [ "$signature_type" != "adhoc" ] && [ "$signature_identifier" = "dev.finepin.app" ]; then
+        emit_check "signature" "PASS" "$signature_authority" "verified=true; identifier=$signature_identifier; type=$signature_type"
+    else
+        emit_check "signature" "FAIL" "$signature_authority" "verified=true; identifier=$signature_identifier; type=$signature_type; expected_authority=$FINEPIN_SIGN_IDENTITY"
+    fi
 else
     emit_check "signature" "FAIL" "invalid" "$(one_line "$signature_output")"
+fi
+
+designated_requirement=""
+if designated_requirement=$(codesign -d -r- "$app_path" 2>&1 | awk '/^(# )?designated => / { sub(/^(# )?designated => /, ""); print }'); then
+    if printf '%s\n' "$designated_requirement" | grep -Fq 'identifier "dev.finepin.app"'; then
+        emit_check "designated_requirement" "PASS" "$designated_requirement" "bundle_id=dev.finepin.app"
+    else
+        emit_check "designated_requirement" "FAIL" "$designated_requirement" "expected identifier \"dev.finepin.app\""
+    fi
+else
+    emit_check "designated_requirement" "FAIL" "" "codesign -d -r- failed"
 fi
 
 permission_output=""
