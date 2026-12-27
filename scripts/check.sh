@@ -19,9 +19,9 @@ if grep -RniE 'plonk|ostapondo' Sources Resources; then
     exit 1
 fi
 
-icon_count=$(find "$app/Contents/Resources/icon" -type f -name '*.svg' | wc -l | tr -d ' ')
-[[ "$icon_count" -ge 20 ]]
+icon_count=$(find "$app/Contents/Resources/icon" -maxdepth 1 -type f -name '*.svg' | wc -l | tr -d ' ')
+[[ "$icon_count" -eq 22 ]]
 while IFS= read -r icon; do
     [[ -s "$icon" ]]
     grep -q '<svg' "$icon"
-done < <(find "$app/Contents/Resources/icon" -type f -name '*.svg' | sort)
+done < <(find "$app/Contents/Resources/icon" -maxdepth 1 -type f -name '*.svg' | sort)
