@@ -36,6 +36,13 @@ were checked against the Plonk source and product documents before adaptation.
 No third-party images, fonts, icons, or binary resources are included by this
 change.
 
+Release scan
+
+Run `scripts/check-release-branding.sh .build/Finepin.app` after building the
+app. The scan requires LICENSE and NOTICE, rejects Plonk or ostapondo strings
+from user-visible resources and bundle metadata, and scans the app binary,
+resources, and Info.plist for the same strings.
+
 Provenance evidence in the Plonk repository
 
 - Commit ea82ee10 ("feat: add a region screenshot magnifier and color picker")
