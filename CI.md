@@ -1,6 +1,6 @@
 # macOS CI
 
-`.github/workflows/macos-ci.yml` runs on a macOS runner with the full Xcode toolchain selected. Command Line Tools alone are insufficient because `scripts/test.sh` imports XCTest.
+`.github/workflows/macos-ci.yml` runs on GitHub's supported `xcode-27` arm64 runner label and selects its full Xcode toolchain. Command Line Tools alone are insufficient because `scripts/test.sh` imports XCTest. The retired `macos-14` label is intentionally not used.
 
 The workflow covers the repository lint self-test, Xcode unit tests, app build and bundle checks, E2E case discovery, and the ready `app.launch.identity` case. The ready E2E case only starts the signed development bundle, verifies its identity, and cleans up the process.
 
