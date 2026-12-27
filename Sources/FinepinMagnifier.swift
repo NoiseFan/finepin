@@ -1,3 +1,7 @@
+// Copyright (c) 2026 ostapondo
+// SPDX-License-Identifier: MIT
+// Adapted for Finepin from the Plonk sources listed in NOTICE.
+
 import AppKit
 import CoreGraphics
 import Foundation

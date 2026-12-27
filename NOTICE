@@ -1,0 +1,49 @@
+Finepin magnifier and color sampling
+
+Copyright (c) 2026 ostapondo
+
+This feature contains adaptations from Plonk, an MIT-licensed project. The
+Plonk copyright notice and MIT terms are provided in LICENSE. Finepin remains
+an independent product and brand. Plonk names are not part of the Finepin user
+interface or bundle identity.
+
+Source mapping for this change
+
+- Sources/FinepinMagnifier.swift
+  - FinepinMagnifierZoom is adapted from
+    p/plonk/App/Sources/plonk/ShotMagnifierZoom.swift. The type and product
+    names were changed for Finepin, and the range/step behavior is retained.
+  - FinepinPixelSampler is adapted from
+    p/plonk/App/Sources/plonk/ShotPixelSampler.swift. The type was renamed and
+    the source-pixel bounds guard was made explicit for Finepin.
+  - FinepinMagnifierLayout.placement is adapted from the magnifier placement
+    method in p/plonk/App/Sources/plonk/QuickShotLayout.swift. The type and
+    product names were changed for Finepin.
+  - FinepinMagnifierView is adapted from
+    p/plonk/App/Sources/plonk/QuickShotMagnifier.swift. The type, color accent,
+    and product names were changed for Finepin.
+  - FinepinColorCopy is a Finepin boundary extracted from the color-copy branch
+    in p/plonk/App/Sources/plonk/QuickShotSession+Shortcuts.swift. It adds
+    canonical-format validation and does not copy Plonk session code.
+- Tests/FinepinMagnifierTests.swift is new Finepin-specific offline coverage.
+  It does not copy the upstream test file.
+- scripts/test-magnifier.sh is a new Finepin-specific test harness.
+- E2E/magnifier-eyedropper-plan.md is a new Finepin-specific desktop plan.
+
+The frozen-bitmap, sRGB hex, zoom-range, placement, and 120 pt geometry rules
+were checked against the Plonk source and product documents before adaptation.
+
+No third-party images, fonts, icons, or binary resources are included by this
+change.
+
+Provenance evidence in the Plonk repository
+
+- Commit ea82ee10 ("feat: add a region screenshot magnifier and color picker")
+  contains QuickShotMagnifier.swift, ShotPixelSampler.swift, and
+  ShotMagnifierZoom.swift. Git records NoiseFan as author and includes
+  ostapondo and Claude Opus 5.5 as co-authors.
+- Commit 0373a1ff contains the QuickShotLayout placement changes. Git records
+  NoiseFan as author and includes ostapondo and Claude Opus 5.5 as co-authors.
+- Commit 8d46acef contains the color-copy shortcut changes used as the narrow
+  behavioral reference for FinepinColorCopy. Git records NoiseFan as author
+  and includes ostapondo and Claude Opus 5.5 as co-authors.
