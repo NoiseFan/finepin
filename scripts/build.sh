@@ -1,13 +1,41 @@
 #!/bin/bash
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
-app=.build/Finepin.app
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-xcrun swiftc -swift-version 6 -module-cache-path .build/ModuleCache \
+usage() {
+    printf '%s\n' 'Usage: scripts/build.sh [--build-root PATH] [--worktree-name NAME]'
+}
+
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=build-path.sh
+source "$script_dir/build-path.sh"
+if ! finepin_parse_artifact_args "$@"; then
+    usage >&2
+    exit 2
+fi
+if ((${#finepin_remaining_args[@]})); then
+    set -- "${finepin_remaining_args[@]}"
+else
+    set --
+fi
+if (($# > 0)); then
+    if (($# == 1)) && [[ "$1" == '--help' || "$1" == '-h' ]]; then
+        usage
+        exit 0
+    fi
+    printf 'Unknown argument: %s\n' "$1" >&2
+    usage >&2
+    exit 2
+fi
+finepin_resolve_artifact_paths
+cd "$finepin_project_dir"
+
+app="$FINEPIN_APP_PATH"
+module_cache="$FINEPIN_MODULE_CACHE_PATH"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$module_cache"
+xcrun swiftc -swift-version 6 -module-cache-path "$module_cache" \
     Sources/FinepinCore/MenuBarConfiguration.swift Sources/main.swift \
     -o "$app/Contents/MacOS/Finepin"
 cp Info.plist "$app/Contents/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
 codesign --force --sign - "$app"
-printf '%s\n' "$PWD/$app"
+printf '%s\n' "$app"

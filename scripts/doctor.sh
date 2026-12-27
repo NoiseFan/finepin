@@ -1,8 +1,37 @@
 #!/bin/bash
 set -u
 
+usage() {
+    printf '%s\n' 'Usage: scripts/doctor.sh [--build-root PATH] [--worktree-name NAME]'
+}
+
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=build-path.sh
+source "$script_dir/build-path.sh"
+if ! finepin_parse_artifact_args "$@"; then
+    usage >&2
+    exit 2
+fi
+if ((${#finepin_remaining_args[@]})); then
+    set -- "${finepin_remaining_args[@]}"
+else
+    set --
+fi
+if [ "$#" -gt 0 ]; then
+    if [ "$#" -eq 1 ] && { [ "$1" = '--help' ] || [ "$1" = '-h' ]; }; then
+        usage
+        exit 0
+    fi
+    printf 'Unknown argument: %s\n' "$1" >&2
+    usage >&2
+    exit 2
+fi
+if ! finepin_resolve_artifact_paths; then
+    exit 2
+fi
+
 repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
-app_path="$repo_root/.build/Finepin.app"
+app_path="$FINEPIN_APP_PATH"
 plist_path="$app_path/Contents/Info.plist"
 failures=0
 checks=0
@@ -122,7 +151,8 @@ else
 fi
 
 permission_output=""
-if module_cache=$(mktemp -d "${TMPDIR:-/tmp}/finepin-doctor-module-cache.XXXXXX" 2>/dev/null); then
+mkdir -p "$FINEPIN_DOCTOR_PATH"
+if module_cache=$(mktemp -d "$FINEPIN_DOCTOR_PATH/module-cache.XXXXXX" 2>/dev/null); then
     if permission_output=$(xcrun swift -module-cache-path "$module_cache" - 2>&1 <<'SWIFT'
 import ApplicationServices
 import CoreGraphics
