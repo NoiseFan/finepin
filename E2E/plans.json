@@ -55,7 +55,7 @@
       "requires": ["region-capture-product-flow", "screen-recording", "desktop-session"],
       "steps": [
         "从 Finepin 菜单进入区域截图",
-        "拖动选择一个非空区域",
+        "确认已授予屏幕录制权限，拖动选择一个非空区域",
         "在保存面板确认 PNG 路径"
       ],
       "assertions": [
@@ -71,11 +71,14 @@
       "requires": ["region-capture-product-flow", "screen-recording", "desktop-session"],
       "steps": [
         "从 Finepin 菜单进入区域截图",
-        "取消区域选择或保存面板"
+        "在区域选择器中按 Escape 取消",
+        "再次进入区域截图并选择一个非空区域，在保存面板按 Escape 取消"
       ],
       "assertions": [
         "本轮没有生成新的截图文件",
-        "应用菜单仍可再次打开"
+        "区域选择器或保存面板关闭，当前截图进程已清理",
+        "焦点回到原前台应用",
+        "应用菜单仍可再次打开并发起下一次截图"
       ]
     }
   ]
