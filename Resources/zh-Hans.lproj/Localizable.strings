@@ -1,2 +1,4 @@
 "app.name" = "Finepin";
+"menu.captureRegion" = "区域截图";
 "menu.quit" = "退出 Finepin";
+"capture.save.title" = "保存截图";
