@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
+<<<<<<< HEAD
 usage() {
     printf '%s\n' 'Usage: scripts/build.sh [--build-root PATH] [--worktree-name NAME]'
     printf '%s\n' 'Requires the reusable Finepin Signing identity.'
@@ -41,7 +42,14 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$module_cache"
 rm -rf "$app/Contents/_CodeSignature"
 find "$app/Contents" -name '*.cstemp' -type f -delete
 xcrun swiftc -swift-version 6 -module-cache-path "$module_cache" \
-    Sources/FinepinCore/MenuBarConfiguration.swift Sources/main.swift \
+    Sources/FinepinCore/MenuBarConfiguration.swift Sources/*.swift \
+=======
+cd "$(dirname "$0")/.."
+app=.build/Finepin.app
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+xcrun swiftc -swift-version 6 -module-cache-path .build/ModuleCache \
+    Sources/FinepinCore/MenuBarConfiguration.swift Sources/*.swift \
+>>>>>>> 8a13671 (feat(capture): add region screenshot flow)
     -o "$app/Contents/MacOS/Finepin"
 cp Info.plist "$app/Contents/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
