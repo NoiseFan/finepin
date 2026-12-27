@@ -133,22 +133,22 @@ SWIFT
         screen_recording=$(printf '%s\n' "$permission_output" | awk -F= '/^screen_recording=/ { print $2; exit }')
         accessibility=$(printf '%s\n' "$permission_output" | awk -F= '/^accessibility=/ { print $2; exit }')
         if [ "$screen_recording" = "true" ]; then
-            emit_check "host_probe_screen_recording" "PASS" "$screen_recording" "probe=xcrun-swift; does_not_represent_finepin_app=true"
+            emit_check "screen_recording_probe" "PASS" "$screen_recording" "probe=xcrun-swift; does_not_represent_finepin_app=true"
         else
-            emit_check "host_probe_screen_recording" "FAIL" "${screen_recording:-unknown}" "CGPreflightScreenCaptureAccess=${screen_recording:-unknown}; probe=xcrun-swift; does_not_represent_finepin_app=true"
+            emit_check "screen_recording_probe" "FAIL" "${screen_recording:-unknown}" "CGPreflightScreenCaptureAccess=${screen_recording:-unknown}; probe=xcrun-swift; does_not_represent_finepin_app=true"
         fi
         if [ "$accessibility" = "true" ]; then
-            emit_check "host_probe_accessibility" "PASS" "$accessibility" "probe=xcrun-swift; does_not_represent_finepin_app=true"
+            emit_check "accessibility_probe" "PASS" "$accessibility" "probe=xcrun-swift; does_not_represent_finepin_app=true"
         else
-            emit_check "host_probe_accessibility" "FAIL" "${accessibility:-unknown}" "AXIsProcessTrusted=${accessibility:-unknown}; probe=xcrun-swift; does_not_represent_finepin_app=true"
+            emit_check "accessibility_probe" "FAIL" "${accessibility:-unknown}" "AXIsProcessTrusted=${accessibility:-unknown}; probe=xcrun-swift; does_not_represent_finepin_app=true"
         fi
     else
-        emit_check "host_probe_screen_recording" "FAIL" "unknown" "permission probe failed: $(one_line "$permission_output"); does_not_represent_finepin_app=true"
-        emit_check "host_probe_accessibility" "FAIL" "unknown" "permission probe failed: $(one_line "$permission_output"); does_not_represent_finepin_app=true"
+        emit_check "screen_recording_probe" "FAIL" "unknown" "permission probe failed: $(one_line "$permission_output"); does_not_represent_finepin_app=true"
+        emit_check "accessibility_probe" "FAIL" "unknown" "permission probe failed: $(one_line "$permission_output"); does_not_represent_finepin_app=true"
     fi
 else
-    emit_check "host_probe_screen_recording" "FAIL" "unknown" "unable to create Swift module cache; does_not_represent_finepin_app=true"
-    emit_check "host_probe_accessibility" "FAIL" "unknown" "unable to create Swift module cache; does_not_represent_finepin_app=true"
+    emit_check "screen_recording_probe" "FAIL" "unknown" "unable to create Swift module cache; does_not_represent_finepin_app=true"
+    emit_check "accessibility_probe" "FAIL" "unknown" "unable to create Swift module cache; does_not_represent_finepin_app=true"
 fi
 
 if [ "$failures" -eq 0 ]; then
