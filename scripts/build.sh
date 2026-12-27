@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     printf '%s\n' 'Usage: scripts/build.sh [--build-root PATH] [--worktree-name NAME]'
-    printf '%s\n' 'Requires the reusable Finepin Signing identity. Set FINEPIN_SIGN_IDENTITY to override its name.'
+    printf '%s\n' 'Requires the reusable Finepin Signing identity.'
 }
 
 script_dir=$(cd "$(dirname "$0")" && pwd -P)

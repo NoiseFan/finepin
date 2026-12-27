@@ -36,9 +36,9 @@ if ! command -v openssl >/dev/null 2>&1; then
     exit 2
 fi
 
-keychain=$(security default-keychain -d user 2>/dev/null | sed -n 's/^[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p')
-if [[ -z "$keychain" || ! -f "$keychain" ]]; then
-    printf '%s\n' 'Cannot create Finepin Signing: the default login keychain is unavailable.' >&2
+keychain="$HOME/Library/Keychains/login.keychain-db"
+if [[ ! -f "$keychain" ]]; then
+    printf 'Cannot create Finepin Signing: the user login keychain is unavailable: %s\n' "$keychain" >&2
     exit 2
 fi
 

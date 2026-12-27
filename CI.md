@@ -42,7 +42,7 @@ The canonical runtime artifact for desktop acceptance is `/Users/noisefan/code/o
 
 ## Stable local signing
 
-The build entry point requires one valid local codesigning identity named `Finepin Signing` and resolves its SHA-1 fingerprint before every build. It never falls back to ad hoc signing. Create the identity once in the login keychain with:
+The build entry point requires one valid local codesigning identity named `Finepin Signing` and resolves its SHA-1 fingerprint before every build. The identity name is fixed so desktop builds cannot silently switch to another certificate. It never falls back to ad hoc signing. Create the identity once in the login keychain with:
 
 ```sh
 bash scripts/setup-signing.sh

@@ -2,10 +2,10 @@
 
 # Shared signing helpers. This file is sourced by build and check entry points.
 
-FINEPIN_SIGN_IDENTITY=${FINEPIN_SIGN_IDENTITY:-Finepin Signing}
+FINEPIN_SIGN_IDENTITY='Finepin Signing'
 
 finepin_signing_identity_hash() {
-    local identity_name=${1:-$FINEPIN_SIGN_IDENTITY}
+    local identity_name="$FINEPIN_SIGN_IDENTITY"
     security find-identity -v -p codesigning 2>/dev/null |
         awk -v expected="$identity_name" '
             index($0, "\"" expected "\"") {
@@ -23,7 +23,7 @@ finepin_signing_identity_hash() {
 }
 
 finepin_require_signing_identity() {
-    local identity_name=${1:-$FINEPIN_SIGN_IDENTITY}
+    local identity_name="$FINEPIN_SIGN_IDENTITY"
     local identity_hash
     identity_hash=$(finepin_signing_identity_hash "$identity_name") || {
         printf 'Finepin signing identity is missing or ambiguous: %s\n' "$identity_name" >&2
