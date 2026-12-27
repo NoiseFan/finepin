@@ -51,8 +51,8 @@ printf '{"schema":"finepin-doctor/v1","repository":"%s","app":"%s"}\n' \
 
 head_sha=""
 branch=""
-if head_sha=$(git rev-parse --verify HEAD 2>/dev/null); then
-    branch=$(git branch --show-current 2>/dev/null || true)
+if head_sha=$(git -C "$repo_root" rev-parse --verify HEAD 2>/dev/null); then
+    branch=$(git -C "$repo_root" branch --show-current 2>/dev/null || true)
     if [ -z "$branch" ]; then
         branch="detached"
     fi
