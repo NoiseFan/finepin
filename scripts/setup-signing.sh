@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' 'Usage: scripts/setup-signing.sh [--help]'
+    printf '%s\n' 'Creates or reuses the local Finepin Signing identity in the login keychain.'
+    printf '%s\n' 'The private key is generated temporarily and imported into the keychain.'
+}
+
+if (($# > 0)); then
+    if (($# == 1)) && [[ "$1" == '--help' || "$1" == '-h' ]]; then
+        usage
+        exit 0
+    fi
+    printf 'Unknown argument: %s\n' "$1" >&2
+    usage >&2
+    exit 2
+fi
+
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=signing.sh
+source "$script_dir/signing.sh"
+
+if identity_hash=$(finepin_signing_identity_hash); then
+    if [[ -n "$identity_hash" ]]; then
+        printf 'Reusing Finepin signing identity "%s" (%s).\n' "$FINEPIN_SIGN_IDENTITY" "$identity_hash"
+        exit 0
+    fi
+else
+    printf 'More than one valid codesigning identity is named "%s". Resolve the duplicate manually.\n' "$FINEPIN_SIGN_IDENTITY" >&2
+    exit 2
+fi
+
+if ! command -v openssl >/dev/null 2>&1; then
+    printf '%s\n' 'Cannot create Finepin Signing: openssl is unavailable.' >&2
+    exit 2
+fi
+
+keychain=$(security default-keychain -d user 2>/dev/null | sed -n 's/^[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p')
+if [[ -z "$keychain" || ! -f "$keychain" ]]; then
+    printf '%s\n' 'Cannot create Finepin Signing: the default login keychain is unavailable.' >&2
+    exit 2
+fi
+
+temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/finepin-signing.XXXXXX")
+cleanup() {
+    rm -rf "$temporary_directory"
+}
+trap cleanup EXIT
+
+openssl_config="$temporary_directory/openssl.cnf"
+certificate="$temporary_directory/finepin-signing.cer"
+private_key="$temporary_directory/finepin-signing.key"
+traditional_private_key="$temporary_directory/finepin-signing-rsa.key"
+
+cat >"$openssl_config" <<'OPENSSL_CONFIG'
+[req]
+distinguished_name = distinguished_name
+x509_extensions = certificate_extensions
+prompt = no
+
+[distinguished_name]
+CN = Finepin Signing
+O = Finepin Development
+
+[certificate_extensions]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+subjectKeyIdentifier = hash
+OPENSSL_CONFIG
+
+openssl req -new -x509 -newkey rsa:3072 -sha256 -nodes -days 3650 \
+    -config "$openssl_config" -keyout "$private_key" -out "$certificate" >/dev/null 2>&1
+openssl rsa -traditional -in "$private_key" -out "$traditional_private_key" >/dev/null 2>&1
+
+security import "$certificate" -f x509 -t cert -k "$keychain" -T /usr/bin/codesign >/dev/null
+security import "$traditional_private_key" -f openssl -t priv -k "$keychain" \
+    -T /usr/bin/codesign >/dev/null
+security add-trusted-cert -d -r trustRoot -k "$keychain" "$certificate" >/dev/null
+
+if ! identity_hash=$(finepin_signing_identity_hash); then
+    printf '%s\n' 'Finepin Signing was imported, but macOS did not expose one valid codesigning identity.' >&2
+    exit 1
+fi
+if [[ -z "$identity_hash" ]]; then
+    printf '%s\n' 'Finepin Signing was imported, but macOS did not expose a valid codesigning identity.' >&2
+    exit 1
+fi
+
+printf 'Created Finepin signing identity "%s" (%s) in %s.\n' "$FINEPIN_SIGN_IDENTITY" "$identity_hash" "$keychain"
+printf '%s\n' 'The identity is reused by future builds. No private-key password is stored in the repository.'

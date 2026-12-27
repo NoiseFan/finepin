@@ -3,11 +3,14 @@ set -euo pipefail
 
 usage() {
     printf '%s\n' 'Usage: scripts/build.sh [--build-root PATH] [--worktree-name NAME]'
+    printf '%s\n' 'Requires the reusable Finepin Signing identity. Set FINEPIN_SIGN_IDENTITY to override its name.'
 }
 
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=build-path.sh
 source "$script_dir/build-path.sh"
+# shellcheck source=signing.sh
+source "$script_dir/signing.sh"
 if ! finepin_parse_artifact_args "$@"; then
     usage >&2
     exit 2
@@ -27,6 +30,7 @@ if (($# > 0)); then
     exit 2
 fi
 finepin_resolve_artifact_paths
+finepin_require_signing_identity
 cd "$finepin_project_dir"
 
 app="$FINEPIN_APP_PATH"
@@ -37,5 +41,6 @@ xcrun swiftc -swift-version 6 -module-cache-path "$module_cache" \
     -o "$app/Contents/MacOS/Finepin"
 cp Info.plist "$app/Contents/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
-codesign --force --sign - "$app"
+codesign --force --timestamp=none --sign "$FINEPIN_SIGN_IDENTITY_HASH" "$app"
+codesign --verify --deep --strict --requirements='identifier "dev.finepin.app"' "$app"
 printf '%s\n' "$app"
