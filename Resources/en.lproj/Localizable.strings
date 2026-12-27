@@ -2,3 +2,7 @@
 "menu.captureRegion" = "Capture Region";
 "menu.quit" = "Quit Finepin";
 "capture.save.title" = "Save Screenshot";
+"capture.permission.title" = "Screen Recording Permission Required";
+"capture.permission.message" = "Finepin needs Screen Recording permission to capture a region. Enable it in System Settings, then try again.";
+"capture.permission.openSettings" = "Open System Settings";
+"capture.permission.cancel" = "Cancel";
