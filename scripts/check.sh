@@ -44,12 +44,12 @@ plutil -extract LSUIElement raw -expect bool "$plist" | grep -Fx true
 [[ "$(cd "$app/Contents/MacOS" && pwd -P)" == "$FINEPIN_APP_PATH/Contents/MacOS" ]]
 codesign --verify --deep --strict -R='identifier "dev.finepin.app"' "$app"
 signature_details=$(finepin_signature_details "$app")
-printf '%s\n' "$signature_details" | grep -Fqx "Authority=$FINEPIN_SIGN_IDENTITY"
-printf '%s\n' "$signature_details" | grep -Fqx 'Signature=adhoc' && {
+grep -Fqx "Authority=$FINEPIN_SIGN_IDENTITY" <<<"$signature_details"
+if grep -Fqx 'Signature=adhoc' <<<"$signature_details"; then
     printf '%s\n' 'Finepin.app has an ad hoc signature. Use scripts/build.sh with Finepin Signing.' >&2
     exit 1
-} || true
-printf '%s\n' "$signature_details" | grep -Fqx 'Identifier=dev.finepin.app'
+fi
+grep -Fqx 'Identifier=dev.finepin.app' <<<"$signature_details"
 designated_requirement=$(finepin_designated_requirement "$app")
 [[ "$designated_requirement" == *'identifier "dev.finepin.app"'* ]]
 [[ -n "$designated_requirement" ]]

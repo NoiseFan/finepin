@@ -36,6 +36,10 @@ cd "$finepin_project_dir"
 app="$FINEPIN_APP_PATH"
 module_cache="$FINEPIN_MODULE_CACHE_PATH"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$module_cache"
+# Remove the prior seal before replacing generated files so a failed or
+# interrupted codesign cannot leave a stale CodeResources manifest behind.
+rm -rf "$app/Contents/_CodeSignature"
+find "$app/Contents" -name '*.cstemp' -type f -delete
 xcrun swiftc -swift-version 6 -module-cache-path "$module_cache" \
     Sources/FinepinCore/MenuBarConfiguration.swift Sources/main.swift \
     -o "$app/Contents/MacOS/Finepin"
