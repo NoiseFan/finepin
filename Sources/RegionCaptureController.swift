@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import UniformTypeIdentifiers
 
 @MainActor
@@ -7,8 +8,24 @@ final class RegionCaptureController: NSObject {
 
     @objc func captureRegion() {
         guard process == nil else { return }
+        guard hasScreenRecordingAccess() else { return }
 
         startCapture(to: temporaryCaptureURL())
+    }
+
+    private func hasScreenRecordingAccess() -> Bool {
+        guard !CGPreflightScreenCaptureAccess() else { return true }
+
+        let alert = NSAlert()
+        alert.messageText = String(localized: "capture.permission.title")
+        alert.informativeText = String(localized: "capture.permission.message")
+        alert.addButton(withTitle: String(localized: "capture.permission.openSettings"))
+        alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
+        if alert.runModal() == .alertFirstButtonReturn,
+           let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(settingsURL)
+        }
+        return false
     }
 
     private func temporaryCaptureURL() -> URL {

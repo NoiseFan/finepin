@@ -2,3 +2,7 @@
 "menu.captureRegion" = "区域截图";
 "menu.quit" = "退出 Finepin";
 "capture.save.title" = "保存截图";
+"capture.permission.title" = "需要屏幕录制权限";
+"capture.permission.message" = "Finepin 需要屏幕录制权限才能截取区域。请在系统设置中开启权限后重试。";
+"capture.permission.openSettings" = "打开系统设置";
+"capture.permission.cancel" = "取消";
