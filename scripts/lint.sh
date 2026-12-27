@@ -13,8 +13,9 @@ usage() {
     cat <<'EOF'
 Usage: scripts/lint.sh [--root PATH] [--config PATH] [--self-test]
 
-Lint the Swift sources and localized resources in PATH. With --self-test,
-also run the checked-in passing and failing fixtures.
+Lint Swift sources, localized resources, and configured project text in PATH.
+Chinese/CJK characters are rejected outside explicitly exempted locales. With
+--self-test, also run the checked-in passing and failing fixtures.
 EOF
 }
 
@@ -69,16 +70,39 @@ config_value() {
 swift_source_dir=$(config_value swift_source_dir)
 resource_dir=$(config_value resource_dir)
 locales_csv=$(config_value locales)
+chinese_scan_paths_csv=$(config_value chinese_scan_paths)
+chinese_scan_files_csv=$(config_value chinese_scan_files)
+chinese_exclude_paths_csv=$(config_value chinese_exclude_paths)
+chinese_exempt_locale_dirs_csv=$(config_value chinese_exempt_locale_dirs)
 
 [[ -n "$swift_source_dir" ]] || { echo "lint: config is missing swift_source_dir" >&2; exit 2; }
 [[ -n "$resource_dir" ]] || { echo "lint: config is missing resource_dir" >&2; exit 2; }
 [[ -n "$locales_csv" ]] || { echo "lint: config is missing locales" >&2; exit 2; }
+[[ -n "$chinese_scan_paths_csv" ]] || { echo "lint: config is missing chinese_scan_paths" >&2; exit 2; }
+[[ -n "$chinese_exclude_paths_csv" ]] || { echo "lint: config is missing chinese_exclude_paths" >&2; exit 2; }
+[[ -n "$chinese_exempt_locale_dirs_csv" ]] || { echo "lint: config is missing chinese_exempt_locale_dirs" >&2; exit 2; }
 
 swift_root="$root/$swift_source_dir"
 resource_root="$root/$resource_dir"
 IFS=',' read -r -a locales <<< "$locales_csv"
 for index in "${!locales[@]}"; do
     locales[$index]=$(printf '%s' "${locales[$index]}" | sed 's/^ *//; s/ *$//')
+done
+IFS=',' read -r -a chinese_scan_paths <<< "$chinese_scan_paths_csv"
+for index in "${!chinese_scan_paths[@]}"; do
+    chinese_scan_paths[$index]=$(printf '%s' "${chinese_scan_paths[$index]}" | sed 's/^ *//; s/ *$//')
+done
+IFS=',' read -r -a chinese_scan_files <<< "$chinese_scan_files_csv"
+for index in "${!chinese_scan_files[@]}"; do
+    chinese_scan_files[$index]=$(printf '%s' "${chinese_scan_files[$index]}" | sed 's/^ *//; s/ *$//')
+done
+IFS=',' read -r -a chinese_exclude_paths <<< "$chinese_exclude_paths_csv"
+for index in "${!chinese_exclude_paths[@]}"; do
+    chinese_exclude_paths[$index]=$(printf '%s' "${chinese_exclude_paths[$index]}" | sed 's/^ *//; s/ *$//')
+done
+IFS=',' read -r -a chinese_exempt_locale_dirs <<< "$chinese_exempt_locale_dirs_csv"
+for index in "${!chinese_exempt_locale_dirs[@]}"; do
+    chinese_exempt_locale_dirs[$index]=$(printf '%s' "${chinese_exempt_locale_dirs[$index]}" | sed 's/^ *//; s/ *$//')
 done
 
 failure_count=0
@@ -108,6 +132,76 @@ check_text_file() {
     if [[ -s "$file" ]] && [[ $(tail -c 1 "$file" | od -An -t x1 | tr -d ' \n') != 0a ]]; then
         fail "$relative: missing final newline"
     fi
+}
+
+is_exempt_chinese_file() {
+    local relative="$1"
+    local locale
+    local excluded_path
+
+    for excluded_path in "${chinese_exclude_paths[@]}"; do
+        [[ -n "$excluded_path" ]] || continue
+        [[ "$relative" == "$excluded_path" || "$relative" == "$excluded_path/"* ]] && return 0
+    done
+
+    for locale in "${chinese_exempt_locale_dirs[@]}"; do
+        [[ "$relative" == "Resources/$locale/"* || "$relative" == */Resources/"$locale/"* ]] && return 0
+    done
+    return 1
+}
+
+check_for_chinese_characters() {
+    local file="$1"
+    local relative=${file#"$root"/}
+    local output
+    local status
+
+    is_exempt_chinese_file "$relative" && return 0
+
+    if output=$(CHINESE_RELATIVE="$relative" perl -CSD -ne '
+        if (/([\p{Han}])/u) {
+            chomp;
+            print "$ENV{CHINESE_RELATIVE}:$. match=$1 content=$_\n";
+            $found = 1;
+        }
+        END { exit($found ? 1 : 0) }
+    ' "$file" 2>&1); then
+        return 0
+    else
+        status=$?
+    fi
+
+    if ((status == 1)); then
+        fail "$relative: Chinese/CJK character found"$'\n'"$output"
+    else
+        fail "$relative: Chinese character scan failed"$'\n'"$output"
+    fi
+}
+
+check_configured_chinese_paths() {
+    local scan_path
+    local file
+    local scan_root
+
+    for scan_path in "${chinese_scan_paths[@]}"; do
+        [[ -n "$scan_path" ]] || continue
+        scan_root="$root/$scan_path"
+        if [[ -f "$scan_root" ]]; then
+            check_for_chinese_characters "$scan_root"
+        elif [[ -d "$scan_root" ]]; then
+            while IFS= read -r -d '' file; do
+                check_for_chinese_characters "$file"
+            done < <(find "$scan_root" -type f -print0 | sort -z)
+        fi
+    done
+
+    for scan_path in "${chinese_scan_files[@]}"; do
+        [[ -n "$scan_path" ]] || continue
+        scan_root="$root/$scan_path"
+        [[ -f "$scan_root" ]] && check_for_chinese_characters "$scan_root"
+    done
+
+    return 0
 }
 
 parse_swift_file() {
@@ -222,6 +316,7 @@ run_lint() {
     done < <(find "$swift_root" -type f -name '*.swift' -print0 | sort -z)
 
     check_localized_files
+    check_configured_chinese_paths
 }
 
 run_lint
@@ -240,6 +335,7 @@ if [[ "$self_test" == true ]]; then
     invalid_fixture="$fixtures_dir/invalid"
     duplicate_fixture="$fixtures_dir/duplicate-key"
     syntax_fixture="$fixtures_dir/syntax-error"
+    chinese_fixture="$fixtures_dir/chinese"
 
     run_fixture() {
         local name="$1"
@@ -263,6 +359,17 @@ if [[ "$self_test" == true ]]; then
     run_fixture invalid "$invalid_fixture" failure
     run_fixture duplicate-key "$duplicate_fixture" failure
     run_fixture syntax-error "$syntax_fixture" failure
+    run_fixture chinese "$chinese_fixture" failure
+
+    chinese_output=$("$script_dir/lint.sh" --root "$chinese_fixture" --config "$config" 2>&1 || true)
+    chinese_character=$(printf '\344\270\255')
+    chinese_phrase=$(printf '\344\270\255\346\226\207 fixture')
+    if [[ "$chinese_output" == *"Sources/Fixture.swift:4 match=$chinese_character content="* && "$chinese_output" == *"$chinese_phrase"* ]]; then
+        printf 'PASS self-test/chinese-diagnostic: includes file, line, match, and content\n'
+    else
+        printf '%s\n' "$chinese_output" >&2
+        fail "self-test/chinese-diagnostic: missing file, line, match, or content"
+    fi
 
     if ((failure_count == 0)); then
         printf 'Self-test passed.\n'

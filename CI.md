@@ -20,7 +20,7 @@ A failed run ends with `CI_LOCAL_FAIL boundary=<stage> exit=<exit-code>`. A succ
 
 | Stage | Existing entry point | Purpose |
 | --- | --- | --- |
-| `lint.self-test` | `bash scripts/lint.sh --self-test` | Lint Swift and localized resources, then exercise the checked-in lint fixtures |
+| `lint.self-test` | `bash scripts/lint.sh --self-test` | Lint Swift, project text, and localized resources, then exercise the checked-in lint fixtures |
 | `unit` | `bash scripts/test.sh` | Run the SwiftPM XCTest suite with the selected Xcode toolchain |
 | `app.build` | `bash scripts/build.sh` | Build and ad hoc sign `.build/Finepin.app` |
 | `bundle.check` | `bash scripts/check.sh` | Validate the app bundle, resources, identity, executable, and signature |
@@ -28,6 +28,10 @@ A failed run ends with `CI_LOCAL_FAIL boundary=<stage> exit=<exit-code>`. A succ
 | `e2e.app.launch.identity` | `bash scripts/e2e.sh --case app.launch.identity` | Launch the built app, verify its bundle identity, and clean up the process |
 
 The script exports `DEVELOPER_DIR` for every entry point. The E2E runner uses the bundle produced by the preceding build stage and does not build the app itself.
+
+## Text policy
+
+The lint configuration rejects Han/CJK characters by default in `Sources`, `scripts`, `Resources`, `E2E`, `.github`, `CI.md`, and `README.md`. Each diagnostic includes the relative file, line number, matched character, and complete line content. The product's `Resources/zh-Hans.lproj` directories are explicitly exempt so Chinese UI copy remains available. The same locale exemption applies to the checked-in fixture resources used by the self-test. `scripts/fixtures` is excluded from the repository-wide scan because it contains intentional failing inputs, including the Chinese-character fixture that the self-test runs separately.
 
 ## Desktop and TCC boundary
 

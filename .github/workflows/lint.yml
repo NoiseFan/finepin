@@ -1,0 +1,33 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: lint-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select full Xcode toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n 1)
+          test -n "$xcode_app" || { echo 'A full Xcode.app installation is required.' >&2; exit 1; }
+          sudo xcode-select --switch "$xcode_app/Contents/Developer"
+          test -x "$(xcode-select -p)/usr/bin/xcodebuild"
+          xcodebuild -version
+          xcrun swift --version
+
+      - name: Run lint and fixtures
+        run: bash scripts/lint.sh --self-test

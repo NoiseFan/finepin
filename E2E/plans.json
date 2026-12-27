@@ -4,78 +4,78 @@
   "cases": [
     {
       "id": "app.launch.identity",
-      "title": "启动 Finepin 并确认进程身份",
+      "title": "Launch Finepin and verify process identity",
       "status": "ready",
       "requires": ["built-app"],
       "steps": [
-        "从 FINEPIN_APP 或默认 .build/Finepin.app 启动应用",
-        "等待应用进程进入运行状态",
-        "读取应用包的标识和可执行文件名",
-        "终止本轮启动的进程并确认清理完成"
+        "Launch the app from FINEPIN_APP or the default .build/Finepin.app",
+        "Wait for the app process to enter the running state",
+        "Read the app bundle identifier and executable name",
+        "Terminate the process launched by this case and confirm cleanup"
       ],
       "assertions": [
-        "应用进程在超时前启动",
-        "CFBundleIdentifier 为 dev.finepin.app",
-        "CFBundleExecutable 为 Finepin",
-        "runner 退出前已回收本轮进程"
+        "The app process starts before the timeout",
+        "CFBundleIdentifier is dev.finepin.app",
+        "CFBundleExecutable is Finepin",
+        "The runner has reaped the process it launched before exiting"
       ]
     },
     {
       "id": "app.status-item.menu",
-      "title": "在菜单栏打开 Finepin 菜单",
+      "title": "Open the Finepin menu bar menu",
       "status": "planned",
       "requires": ["built-app", "accessibility", "desktop-session"],
       "steps": [
-        "启动应用并定位菜单栏中的 Finepin 状态项",
-        "打开状态项菜单"
+        "Launch the app and locate the Finepin status item in the menu bar",
+        "Open the status item menu"
       ],
       "assertions": [
-        "状态项显示 Finepin",
-        "菜单显示退出入口"
+        "The status item shows Finepin",
+        "The menu shows a quit entry"
       ]
     },
     {
       "id": "app.quit.menu-item",
-      "title": "通过退出菜单结束 Finepin",
+      "title": "Quit Finepin from the menu",
       "status": "planned",
       "requires": ["built-app", "accessibility", "desktop-session"],
       "steps": [
-        "从状态项菜单选择退出 Finepin",
-        "等待应用进程结束"
+        "Choose quit Finepin from the status item menu",
+        "Wait for the app process to exit"
       ],
       "assertions": [
-        "退出动作结束了本轮应用进程",
-        "没有留下由用例启动的 Finepin 进程"
+        "The quit action ends the app process launched by this case",
+        "No Finepin process launched by the case remains"
       ]
     },
     {
       "id": "capture.region.save-png",
-      "title": "选择屏幕区域并保存 PNG",
+      "title": "Select a screen region and save a PNG",
       "status": "planned",
       "requires": ["region-capture-product-flow", "screen-recording", "desktop-session"],
       "steps": [
-        "从 Finepin 菜单进入区域截图",
-        "拖动选择一个非空区域",
-        "在保存面板确认 PNG 路径"
+        "Enter region capture from the Finepin menu",
+        "Drag to select a non-empty region",
+        "Confirm a PNG path in the save panel"
       ],
       "assertions": [
-        "保存路径生成 PNG 文件",
-        "PNG 文件非空且可读",
-        "截图进程结束后应用仍可继续使用"
+        "The save path contains a PNG file",
+        "The PNG file is non-empty and readable",
+        "The app remains usable after the capture process ends"
       ]
     },
     {
       "id": "capture.region.cancel",
-      "title": "取消区域截图而不生成文件",
+      "title": "Cancel region capture without creating a file",
       "status": "planned",
       "requires": ["region-capture-product-flow", "screen-recording", "desktop-session"],
       "steps": [
-        "从 Finepin 菜单进入区域截图",
-        "取消区域选择或保存面板"
+        "Enter region capture from the Finepin menu",
+        "Cancel region selection or the save panel"
       ],
       "assertions": [
-        "本轮没有生成新的截图文件",
-        "应用菜单仍可再次打开"
+        "The case creates no new screenshot file",
+        "The app menu can be opened again"
       ]
     }
   ]
