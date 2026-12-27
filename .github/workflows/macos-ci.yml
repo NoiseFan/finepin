@@ -12,8 +12,8 @@ concurrency:
 
 jobs:
   verify:
-    # GitHub currently publishes this arm64 image with Xcode 27 preinstalled.
-    runs-on: xcode-27
+    # Use the repository's supported GitHub-hosted macOS label.
+    runs-on: macos-14
     timeout-minutes: 20
     steps:
       - name: Check out source
