@@ -1,6 +1,6 @@
 # macOS CI
 
-`.github/workflows/macos-ci.yml` runs on the repository's supported GitHub-hosted `macos-26` arm64 runner label and selects its full Xcode toolchain. The macOS 26 image publishes Xcode 26.6 as its default installation, which supplies Swift and XCTest. Command Line Tools alone are insufficient because `scripts/test.sh` imports XCTest.
+`.github/workflows/macos-ci.yml` runs on the repository's supported GitHub-hosted `macos-15` runner label and selects its full Xcode toolchain. The macOS 15 image publishes Xcode 16.4 as its default installation, which supplies Swift and XCTest. Command Line Tools alone are insufficient because `scripts/test.sh` imports XCTest.
 
 The workflow covers the repository lint self-test, Xcode unit tests, app build and bundle checks, E2E case discovery, and the ready `app.launch.identity` case. The ready E2E case only starts the signed development bundle, verifies its identity, and cleans up the process.
 

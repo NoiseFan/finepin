@@ -12,8 +12,8 @@ concurrency:
 
 jobs:
   verify:
-    # Use the repository's supported GitHub-hosted macOS 26 arm64 label.
-    runs-on: macos-26
+    # Use the repository's supported GitHub-hosted macOS 15 label.
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - name: Check out source
