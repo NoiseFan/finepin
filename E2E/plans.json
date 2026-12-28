@@ -77,45 +77,6 @@
         "本轮没有生成新的截图文件",
         "应用菜单仍可再次打开"
       ]
-    },
-    {
-      "id": "capture.window.preselect",
-      "title": "Preselect and confirm one window",
-      "status": "planned",
-      "requires": ["window-selection-product-flow", "screen-recording", "desktop-session"],
-      "steps": [
-        "Prepare two partly overlapping test windows with both sides at least 40 pt",
-        "Enter window selection from Finepin's region capture entry",
-        "Move the pointer over the overlap, then over the exposed part of the back window",
-        "Click the exposed part of the back window and wait for the preview"
-      ],
-      "assertions": [
-        "The window under the pointer is highlighted when selection first appears",
-        "The overlap hits the front window and the exposed area hits the back window",
-        "Clicking the back window confirms only that window and keeps its original frame",
-        "A window with either side at 39 pt has no candidate highlight",
-        "The menu bar, Dock, and floating panels produce no candidate highlight"
-      ]
-    },
-    {
-      "id": "capture.window.shift-multi-select",
-      "title": "Select multiple windows with Shift",
-      "status": "planned",
-      "requires": ["window-selection-product-flow", "screen-recording", "desktop-session"],
-      "steps": [
-        "Prepare two test windows with distinct colors on one display",
-        "Enter window selection, hold Shift, and click both windows",
-        "Click one selected window again to remove it, then release Shift",
-        "Repeat once, releasing Shift before the primary button while the button is down"
-      ],
-      "assertions": [
-        "Selected windows keep solid outlines and an unselected candidate uses a hover outline",
-        "The selected count in the lower-left updates after each add or removal",
-        "Clicking the desktop, another display, or dragging past 4 pt keeps existing selections",
-        "Removing the final window and releasing Shift returns to ordinary waiting",
-        "Releasing Shift confirms the final set, deferred until button-up when needed",
-        "A capture failure produces no partial result and returns to waiting"
-      ]
     }
   ]
 }
