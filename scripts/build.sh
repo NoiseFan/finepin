@@ -41,7 +41,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$module_cache"
 rm -rf "$app/Contents/_CodeSignature"
 find "$app/Contents" -name '*.cstemp' -type f -delete
 xcrun swiftc -swift-version 6 -module-cache-path "$module_cache" \
-    Sources/FinepinCore/MenuBarConfiguration.swift Sources/*.swift \
+    Sources/FinepinCore/MenuBarConfiguration.swift Sources/FinepinCore/LastSelectionStore.swift Sources/*.swift \
     -o "$app/Contents/MacOS/Finepin"
 cp Info.plist "$app/Contents/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
