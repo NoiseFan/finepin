@@ -38,10 +38,11 @@ final class SelectionOverlayView: NSView {
     private let onZoomIn: () -> Void
     private let onZoomOut: () -> Void
     private let onCopyColor: () -> Void
+    private let onCopyCapture: () -> Void
+    private let onSaveCapture: () -> Void
     private let onFullScreen: (NSEvent) -> Void
     private let onRestore: (NSEvent) -> Void
     private let onCancel: () -> Void
-    private let onConfirm: () -> Void
     private var dragStart: CGPoint?
     private var isDragging = false
     private var windowGestureOwned = false
@@ -73,10 +74,11 @@ final class SelectionOverlayView: NSView {
          onZoomIn: @escaping () -> Void,
          onZoomOut: @escaping () -> Void,
          onCopyColor: @escaping () -> Void,
+         onCopyCapture: @escaping () -> Void,
+         onSaveCapture: @escaping () -> Void,
          onFullScreen: @escaping (NSEvent) -> Void,
          onRestore: @escaping (NSEvent) -> Void,
-         onCancel: @escaping () -> Void,
-         onConfirm: @escaping () -> Void) {
+         onCancel: @escaping () -> Void) {
         self.image = image
         self.displayID = displayID
         self.onDrag = onDrag
@@ -88,10 +90,11 @@ final class SelectionOverlayView: NSView {
         self.onZoomIn = onZoomIn
         self.onZoomOut = onZoomOut
         self.onCopyColor = onCopyColor
+        self.onCopyCapture = onCopyCapture
+        self.onSaveCapture = onSaveCapture
         self.onFullScreen = onFullScreen
         self.onRestore = onRestore
         self.onCancel = onCancel
-        self.onConfirm = onConfirm
         super.init(frame: .zero)
         wantsLayer = true
         magnifierSampler = MagnifierSampler(image: image)
@@ -269,8 +272,7 @@ final class SelectionOverlayView: NSView {
             return
         }
         if !isDragging {
-            let distance = hypot(current.x - start.x, current.y - start.y)
-            guard distance >= 4 else { return }
+            guard RegionSelectionPolicy.acceptedDrag(from: start, to: current) != nil else { return }
             isDragging = true
         }
         onDrag(CGRect(x: min(start.x, current.x),
@@ -285,15 +287,14 @@ final class SelectionOverlayView: NSView {
         let current = convert(event.locationInWindow, from: nil)
         let consumed = windowGestureOwned && onPointerUp(current, event.modifierFlags.contains(.shift))
         windowGestureOwned = false
-        let distance = hypot(current.x - start.x, current.y - start.y)
-        if consumed {
-            return
-        } else if isDragging || distance >= 4 {
-            onDrag(CGRect(x: min(start.x, current.x),
-                          y: min(start.y, current.y),
-                          width: abs(current.x - start.x),
-                          height: abs(current.y - start.y)))
-        } else if !consumed {
+        if consumed { return }
+        if let finalRect = RegionSelectionPolicy.finalDragRect(from: start,
+                                                               to: current,
+                                                               wasDragging: isDragging) {
+            onDrag(finalRect)
+        } else if RegionSelectionPolicy.shouldTreatAsClick(from: start,
+                                                           to: current,
+                                                           wasDragging: isDragging) {
             onClick(current)
         }
     }
@@ -322,9 +323,11 @@ final class SelectionOverlayView: NSView {
         case 8 where modifiers.isEmpty:
             onCopyColor()
         case 36, 76:
-            onConfirm()
-        case 1 where event.modifierFlags.contains(.command):
-            onConfirm()
+            onCopyCapture()
+        case 8 where modifiers == .command:
+            onCopyCapture()
+        case 1 where modifiers == .command:
+            onSaveCapture()
         default:
             super.keyDown(with: event)
         }

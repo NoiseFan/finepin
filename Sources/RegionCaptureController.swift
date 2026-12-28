@@ -23,6 +23,7 @@ final class RegionCaptureController: NSObject {
     private var sessionActive = false
     private var sessionToken = UUID()
     private var snapshotTask: Task<Void, Never>?
+    private var captureSession = RegionCaptureSession()
 
     @objc func captureRegion() {
         guard !sessionActive else { return }
@@ -96,43 +97,68 @@ final class RegionCaptureController: NSObject {
                                    pixelHeight: $0.2.height,
                                    scale: Double($0.0.backingScaleFactor)))
         })
-        makeWindowSelectionController()
+        if let firstDisplay = captured.first.flatMap({ displaySnapshots[$0.1] }) {
+            captureSession.begin(display: firstDisplay)
+        }
         panels = captured.map { screen, displayID, image in
             let panel = SelectionOverlayPanel(frame: screen.frame)
             let view = SelectionOverlayView(image: image,
                                             displayID: displayID,
                                             onDrag: { [weak self, weak panel] rect in
-                                                self?.updateSelection(rect, on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.updateSelection(rect, on: panel)
                                             },
                                             onClick: { [weak self, weak panel] point in
-                                                self?.handleClick(at: point, on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.handleClick(at: point, on: panel)
                                             },
                                             onPointerDown: { [weak self, weak panel] point, shiftHeld in
-                                                self?.beginWindowPointer(at: point, on: panel, shiftHeld: shiftHeld) ?? false
+                                                guard let self, self.isCurrentSession(token) else { return false }
+                                                return self.beginWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
                                             },
                                             onPointerMove: { [weak self, weak panel] point in
-                                                self?.moveWindowPointer(to: point, on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.moveWindowPointer(to: point, on: panel)
                                             },
                                             onPointerUp: { [weak self, weak panel] point, shiftHeld in
-                                                self?.endWindowPointer(at: point, on: panel, shiftHeld: shiftHeld) ?? false
+                                                guard let self, self.isCurrentSession(token) else { return false }
+                                                return self.endWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
                                             },
                                             onShiftChanged: { [weak self] held in
-                                                self?.windowShiftChanged(held)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.windowShiftChanged(held)
                                             },
                                             onZoomIn: { [weak self, weak panel] in
-                                                self?.changeMagnifierZoom(on: panel, increasing: true)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.changeMagnifierZoom(on: panel, increasing: true)
                                             },
                                             onZoomOut: { [weak self, weak panel] in
-                                                self?.changeMagnifierZoom(on: panel, increasing: false)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.changeMagnifierZoom(on: panel, increasing: false)
                                             },
                                             onCopyColor: { [weak self, weak panel] in
-                                                self?.copyMagnifierColor(on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.copyMagnifierColor(on: panel)
                                             },
-                                            onFullScreen: { [weak self] event in self?.selectFullScreenAtMouse(event) },
-                                            onRestore: { [weak self] event in self?.restoreSelectionAtMouse(event) },
-                                            onCancel: { [weak self] in self?.cancelSession() },
-                                            onConfirm: { [weak self, weak panel] in
-                                                self?.confirmSelection(on: panel)
+                                            onCopyCapture: { [weak self, weak panel] in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.copyCapture(on: panel)
+                                            },
+                                            onSaveCapture: { [weak self, weak panel] in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.confirmSelection(on: panel)
+                                            },
+                                            onFullScreen: { [weak self] event in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.selectFullScreenAtMouse(event)
+                                            },
+                                            onRestore: { [weak self] event in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.restoreSelectionAtMouse(event)
+                                            },
+                                            onCancel: { [weak self] in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.cancelSession()
                                             })
             panel.contentView = view
             view.windowSelectionMode = windowSelectionController != nil
@@ -155,10 +181,17 @@ final class RegionCaptureController: NSObject {
         guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         let nextRect = rect.standardized.intersection(view.bounds)
         guard nextRect.width > 0, nextRect.height > 0 else {
+            if case .saving = captureSession.phase { return }
             clearSelection()
             return
         }
+        let previousDisplay = selectedDisplay
         selectedDisplay = view.displayID
+        guard let lastSelection = makeLastSelection(selection: nextRect, in: view.bounds),
+              captureSession.select(lastSelection) else {
+            selectedDisplay = previousDisplay
+            return
+        }
         if selectedRect != nextRect {
             if let pendingCaptureURL {
                 try? FileManager.default.removeItem(at: pendingCaptureURL)
@@ -189,6 +222,9 @@ final class RegionCaptureController: NSObject {
         windowGestureActive = false
         selectedDisplay = nil
         selectedRect = nil
+        if let display = displaySnapshots.values.first {
+            captureSession.begin(display: display)
+        }
         panels.forEach {
             guard let view = $0.contentView as? SelectionOverlayView else { return }
             view.selection = nil
@@ -408,7 +444,10 @@ final class RegionCaptureController: NSObject {
     }
 
     private func selectFullScreenAtMouse(_ event: NSEvent) {
-        guard NSEvent.pressedMouseButtons == 0, selectedRect == nil else { return }
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard RegionSelectionPolicy.allowsFullScreen(mouseButtonsDown: NSEvent.pressedMouseButtons,
+                                                     hasModifier: !modifiers.isEmpty),
+              selectedRect == nil else { return }
         let mouseLocation = NSEvent.mouseLocation
         guard let panel = panels.first(where: { $0.frame.contains(mouseLocation) }) else { return }
         guard let view = panel.contentView as? SelectionOverlayView,
@@ -442,6 +481,7 @@ final class RegionCaptureController: NSObject {
               selectedDisplay == view.displayID else { return }
         view.selection = selection
         hideAllMagnifiers()
+        guard captureSession.beginSaving() else { return }
         presentSavePanel(for: view.image, selection: selection, in: view.bounds)
     }
 
@@ -452,23 +492,30 @@ final class RegionCaptureController: NSObject {
             pendingOutput = makeLastSelection(selection: selection, in: bounds)
         }
         guard let captureURL = pendingCaptureURL else {
+            captureSession.failSaving()
             presentSaveFailureAlert()
             return
         }
         let panel = NSSavePanel()
         savePanel = panel
+        let token = sessionToken
         panel.title = String(localized: "capture.save.title")
         panel.nameFieldStringValue = defaultFilename()
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
-        panel.begin { [weak self] response in
+        panel.begin { [weak self, panel] response in
             Task { @MainActor in
                 guard let self else {
                     try? FileManager.default.removeItem(at: captureURL)
                     return
                 }
+                guard self.isCurrentSession(token), self.savePanel === panel else {
+                    try? FileManager.default.removeItem(at: captureURL)
+                    return
+                }
                 self.savePanel = nil
                 guard response == .OK, let destinationURL = panel.url else {
+                    self.captureSession.cancelSaving()
                     return
                 }
                 self.saveCapture(from: captureURL, to: destinationURL)
@@ -502,20 +549,28 @@ final class RegionCaptureController: NSObject {
     }
 
     private func writeTemporaryPNG(image: CGImage, selection: CGRect, in bounds: CGRect) -> URL? {
-        guard let pixelRect = pixelRect(for: selection, in: bounds),
-              let cropped = image.cropping(to: pixelRect) else { return nil }
+        guard let data = pngData(image: image, selection: selection, in: bounds) else { return nil }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("Finepin-\(UUID().uuidString)")
             .appendingPathExtension("png")
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        CGImageDestinationAddImage(destination, cropped, nil)
-        guard CGImageDestinationFinalize(destination) else {
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
             try? FileManager.default.removeItem(at: url)
             return nil
         }
         return url
+    }
+
+    private func pngData(image: CGImage, selection: CGRect, in bounds: CGRect) -> Data? {
+        guard let pixelRect = pixelRect(for: selection, in: bounds),
+              let cropped = image.cropping(to: pixelRect) else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, UTType.png.identifier as CFString, 1, nil
+        ) else { return nil }
+        CGImageDestinationAddImage(destination, cropped, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
     private func saveCapture(from captureURL: URL, to destinationURL: URL) {
@@ -530,8 +585,10 @@ final class RegionCaptureController: NSObject {
                 lastSelectionStore.commitSuccessfulOutput(pendingOutput)
             }
             self.pendingOutput = nil
+            captureSession.succeed(.pngSaved)
             endSession()
         } catch {
+            captureSession.failSaving()
             presentSaveFailureAlert()
             NSLog("Finepin: failed to save region capture: \(error)")
         }
@@ -542,8 +599,11 @@ final class RegionCaptureController: NSObject {
         alert.messageText = String(localized: "capture.save.failure.title")
         alert.informativeText = String(localized: "capture.save.failure.message")
         alert.addButton(withTitle: String(localized: "capture.save.failure.retry"))
+        alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
             retrySavePanel()
+        } else {
+            cancelSession()
         }
     }
 
@@ -552,18 +612,54 @@ final class RegionCaptureController: NSObject {
               let panel = panels.first(where: { ($0.contentView as? SelectionOverlayView)?.displayID == selectedDisplay }),
               let view = panel.contentView as? SelectionOverlayView,
               let selection = selectedRect else { return }
+        guard captureSession.retrySaving() else { return }
         presentSavePanel(for: view.image, selection: selection, in: view.bounds)
+    }
+
+    private func copyCapture(on panel: SelectionOverlayPanel?) {
+        guard let panel,
+              let view = panel.contentView as? SelectionOverlayView,
+              let selection = selectedRect,
+              selectedDisplay == view.displayID else { return }
+        guard captureSession.beginSaving() else { return }
+        guard let data = pngData(image: view.image, selection: selection, in: view.bounds) else {
+            captureSession.failSaving()
+            presentSaveFailureAlert()
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.setData(data, forType: .png) else {
+            captureSession.failSaving()
+            presentSaveFailureAlert()
+            return
+        }
+        if let pendingOutput {
+            lastSelectionStore.commitSuccessfulOutput(pendingOutput)
+        } else if let output = makeLastSelection(selection: selection, in: view.bounds) {
+            lastSelectionStore.commitSuccessfulOutput(output)
+        }
+        guard captureSession.succeed(.copiedToClipboard) else { return }
+        endSession()
     }
 
     private func cancelSession() {
         savePanel?.orderOut(nil)
         savePanel = nil
+        captureSession.cancel()
         endSession()
     }
 
     private func endSession() {
+        let application = clearSessionState()
+        application?.activate()
+    }
+
+    private func clearSessionState() -> NSRunningApplication? {
         snapshotTask?.cancel()
         snapshotTask = nil
+        savePanel?.orderOut(nil)
+        savePanel = nil
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
         snapshots.removeAll()
@@ -580,31 +676,16 @@ final class RegionCaptureController: NSObject {
         selectedDisplay = nil
         selectedRect = nil
         sessionActive = false
+        captureSession.cancel()
+        captureSession.reset()
         sessionToken = UUID()
         let application = originApplication
         originApplication = nil
-        application?.activate()
+        return application
     }
 
     func cleanupForTermination() {
-        snapshotTask?.cancel()
-        snapshotTask = nil
-        savePanel?.orderOut(nil)
-        savePanel = nil
-        panels.forEach { $0.orderOut(nil) }
-        panels.removeAll()
-        snapshots.removeAll()
-        displaySnapshots.removeAll()
-        if let pendingCaptureURL {
-            try? FileManager.default.removeItem(at: pendingCaptureURL)
-            self.pendingCaptureURL = nil
-        }
-        pendingOutput = nil
-        selectedDisplay = nil
-        selectedRect = nil
-        sessionActive = false
-        sessionToken = UUID()
-        originApplication = nil
+        _ = clearSessionState()
     }
 
     private func defaultFilename() -> String {
