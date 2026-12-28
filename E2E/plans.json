@@ -135,5 +135,22 @@
         "完整窗口取图、阴影和白底仍属于后续适配，当前不宣称桌面通过"
       ]
     }
+    ,{
+      "id": "capture.region.magnifier-eyedropper",
+      "title": "冻结底图放大镜与取色",
+      "status": "planned",
+      "requires": ["region-capture-product-flow", "screen-recording", "desktop-session"],
+      "steps": [
+        "进入区域截图并将鼠标移动到已知色块",
+        "使用 +、= 和 - 调整放大比例，观察放大镜边缘摆位",
+        "按 C 复制颜色并检查剪贴板，随后重新进入截图确认选区和窗口状态会隐藏放大镜"
+      ],
+      "assertions": [
+        "放大镜只从进入截图时冻结的显示图像取样",
+        "取样颜色为大写 #RRGGBB，透明像素和非法输入不改变剪贴板",
+        "放大比例限制在 11 到 26，窗口、Shift 和已确认选区时放大镜隐藏",
+        "Retina、多显示器、TCC 和真实桌面交互仍待验收"
+      ]
+    }
   ]
 }
