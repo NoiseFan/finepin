@@ -135,7 +135,13 @@ if [[ "$ci_keychain" == true ]]; then
     run_security set-key-partition-list set-key-partition-list -S apple-tool:,apple:,codesign: -s \
         -k "$keychain_password" "$keychain" >/dev/null
 fi
-run_security add-trusted-cert add-trusted-cert -d -r trustRoot -k "$keychain" "$certificate" >/dev/null
+if [[ "$ci_keychain" == true ]]; then
+    # A hosted job must not invoke the interactive trust prompt. The imported
+    # identity and key partition list are sufficient for codesign in this job.
+    :
+else
+    run_security add-trusted-cert add-trusted-cert -d -r trustRoot -k "$keychain" "$certificate" >/dev/null
+fi
 
 if ! identity_hash=$(finepin_signing_identity_hash); then
     printf '%s\n' 'Finepin Signing was imported, but macOS did not expose one valid codesigning identity.' >&2
