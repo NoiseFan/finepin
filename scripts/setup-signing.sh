@@ -76,6 +76,8 @@ if ! openssl req -new -x509 -newkey rsa:3072 -sha256 -nodes -days 3650 \
     exit 1
 fi
 
+# Keep this conversion portable because hosted runners can select either
+# Homebrew OpenSSL or the system LibreSSL implementation.
 # OpenSSL 3 accepts -traditional, while the system LibreSSL shipped on some
 # hosted macOS images rejects that option. Its default RSA output is already
 # the format accepted by security import, so retry without the version-specific
