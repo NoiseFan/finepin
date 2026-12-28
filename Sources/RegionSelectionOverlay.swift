@@ -35,6 +35,9 @@ final class SelectionOverlayView: NSView {
     private let onPointerMove: (CGPoint) -> Void
     private let onPointerUp: (CGPoint, Bool) -> Bool
     private let onShiftChanged: (Bool) -> Void
+    private let onZoomIn: () -> Void
+    private let onZoomOut: () -> Void
+    private let onCopyColor: () -> Void
     private let onFullScreen: (NSEvent) -> Void
     private let onRestore: (NSEvent) -> Void
     private let onCancel: () -> Void
@@ -48,6 +51,11 @@ final class SelectionOverlayView: NSView {
     var selectedWindowRects: [CGRect] = [] { didSet { needsDisplay = true } }
     var hoveredWindowRect: CGRect? { didSet { needsDisplay = true } }
     var windowSelectionMessage: String? { didSet { needsDisplay = true } }
+    private var magnifierSampler: MagnifierSampler?
+    private var magnifierZoom = MagnifierZoom()
+    private var magnifierSample: MagnifierSampler.Sample?
+    private var magnifierPlacement: MagnifierPlacement?
+    var magnifierVisible = true { didSet { needsDisplay = true } }
     var selection: CGRect? {
         didSet {
             needsDisplay = true
@@ -62,6 +70,9 @@ final class SelectionOverlayView: NSView {
          onPointerMove: @escaping (CGPoint) -> Void,
          onPointerUp: @escaping (CGPoint, Bool) -> Bool,
          onShiftChanged: @escaping (Bool) -> Void,
+         onZoomIn: @escaping () -> Void,
+         onZoomOut: @escaping () -> Void,
+         onCopyColor: @escaping () -> Void,
          onFullScreen: @escaping (NSEvent) -> Void,
          onRestore: @escaping (NSEvent) -> Void,
          onCancel: @escaping () -> Void,
@@ -74,12 +85,19 @@ final class SelectionOverlayView: NSView {
         self.onPointerMove = onPointerMove
         self.onPointerUp = onPointerUp
         self.onShiftChanged = onShiftChanged
+        self.onZoomIn = onZoomIn
+        self.onZoomOut = onZoomOut
+        self.onCopyColor = onCopyColor
         self.onFullScreen = onFullScreen
         self.onRestore = onRestore
         self.onCancel = onCancel
         self.onConfirm = onConfirm
         super.init(frame: .zero)
         wantsLayer = true
+        magnifierSampler = MagnifierSampler(image: image)
+#if DEBUG
+        Self.validateMagnifierZoomKeyMapping()
+#endif
 #if DEBUG
         Self.validateShortcutHintLayout()
 #endif
@@ -143,6 +161,46 @@ final class SelectionOverlayView: NSView {
                 NSColor.black.withAlphaComponent(0.72).setFill()
                 rect.insetBy(dx: -10, dy: -5).fill(using: .sourceOver)
                 (windowSelectionMessage as NSString).draw(in: rect, withAttributes: attributes)
+            }
+        }
+
+        if magnifierVisible, let sample = magnifierSample, let placement = magnifierPlacement {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: placement.frame).addClip()
+            let image = NSImage(cgImage: sample.patch,
+                                size: CGSize(width: 120, height: 120))
+            image.draw(in: placement.frame.offsetBy(dx: -placement.drawingOrigin.x,
+                                                     dy: -placement.drawingOrigin.y),
+                       from: .zero, operation: .copy, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor.systemBlue.setStroke()
+            let border = NSBezierPath(rect: placement.frame)
+            border.lineWidth = 2
+            border.stroke()
+            let cell = CGFloat(120 / max(sample.patch.width, 1))
+            let crosshair = CGPoint(x: placement.frame.minX + placement.drawingOrigin.x
+                                      + sample.centerCell.x * cell + cell / 2,
+                                    y: placement.frame.minY + placement.drawingOrigin.y
+                                      + sample.centerCell.y * cell + cell / 2)
+            NSColor.systemBlue.setStroke()
+            let cross = NSBezierPath()
+            cross.move(to: CGPoint(x: crosshair.x - 8, y: crosshair.y))
+            cross.line(to: CGPoint(x: crosshair.x + 8, y: crosshair.y))
+            cross.move(to: CGPoint(x: crosshair.x, y: crosshair.y - 8))
+            cross.line(to: CGPoint(x: crosshair.x, y: crosshair.y + 8))
+            cross.lineWidth = 2
+            cross.stroke()
+            if let color = sample.colorHex {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+                    .foregroundColor: NSColor.white
+                ]
+                let badge = CGRect(x: placement.frame.minX + 6,
+                                   y: placement.frame.minY + 6,
+                                   width: 76, height: 18)
+                NSColor.black.withAlphaComponent(0.75).setFill()
+                badge.fill(using: .sourceOver)
+                (color as NSString).draw(in: badge, withAttributes: attrs)
             }
         }
 
@@ -249,13 +307,20 @@ final class SelectionOverlayView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         switch event.keyCode {
         case 53:
             onCancel()
-        case 3 where event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty:
+        case 3 where modifiers.isEmpty:
             onFullScreen(event)
-        case 15 where event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty:
+        case 15 where modifiers.isEmpty:
             onRestore(event)
+        case 24 where modifiers.isEmpty || modifiers == .shift:
+            onZoomIn()
+        case 27 where modifiers.isEmpty:
+            onZoomOut()
+        case 8 where modifiers.isEmpty:
+            onCopyColor()
         case 36, 76:
             onConfirm()
         case 1 where event.modifierFlags.contains(.command):
@@ -263,5 +328,55 @@ final class SelectionOverlayView: NSView {
         default:
             super.keyDown(with: event)
         }
+    }
+
+    func updateMagnifier(at point: CGPoint) {
+        guard magnifierVisible, let magnifierSampler else { return }
+        magnifierSample = magnifierSampler.sample(at: point, in: bounds, zoom: magnifierZoom)
+        magnifierPlacement = magnifierSample.flatMap { _ in
+            MagnifierPlacement(pointer: point, canvas: bounds, selection: selection)
+        }
+        needsDisplay = true
+    }
+
+#if DEBUG
+    static func magnifierZoomDirection(keyCode: UInt16,
+                                       modifiers: NSEvent.ModifierFlags) -> Bool? {
+        let allowed = modifiers.intersection(.deviceIndependentFlagsMask)
+        switch keyCode {
+        case 24 where allowed.isEmpty || allowed == .shift: return true
+        case 27 where allowed.isEmpty: return false
+        default: return nil
+        }
+    }
+
+    static func validateMagnifierZoomKeyMapping() {
+        assert(magnifierZoomDirection(keyCode: 24, modifiers: []) == true)
+        assert(magnifierZoomDirection(keyCode: 24, modifiers: .shift) == true)
+        assert(magnifierZoomDirection(keyCode: 27, modifiers: []) == false)
+        assert(magnifierZoomDirection(keyCode: 20, modifiers: []) == nil)
+        assert(magnifierZoomDirection(keyCode: 24, modifiers: .command) == nil)
+        assert(magnifierZoomDirection(keyCode: 27, modifiers: .option) == nil)
+    }
+#endif
+
+    func changeMagnifierZoom(increasing: Bool) {
+        magnifierZoom = increasing ? magnifierZoom.zoomIn() : magnifierZoom.zoomOut()
+        if let eventPoint = window?.mouseLocationOutsideOfEventStream {
+            updateMagnifier(at: convert(eventPoint, from: nil))
+        }
+    }
+
+    func setMagnifierVisible(_ visible: Bool) {
+        magnifierVisible = visible
+        if !visible {
+            magnifierSample = nil
+            magnifierPlacement = nil
+        }
+    }
+
+    @MainActor
+    func copyMagnifierColor(to pasteboard: NSPasteboard) -> Bool {
+        MagnifierSampler.copyColor(magnifierSample?.colorHex, to: pasteboard)
     }
 }
