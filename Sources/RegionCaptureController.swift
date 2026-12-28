@@ -15,6 +15,7 @@ final class RegionCaptureController: NSObject {
     private var savePanel: NSSavePanel?
     private var pendingCaptureURL: URL?
     private var pendingOutput: LastSelection?
+    private var pendingWindowCaptureImage: CGImage?
     private var windowEntries: [FinepinWindowTargets.Entry] = []
     private var windowTargets: FinepinWindowTargets?
     private var windowSelectionController: FinepinWindowSelectionController?
@@ -272,22 +273,155 @@ final class RegionCaptureController: NSObject {
         case .ignored, .toggled:
             return
         case let .confirmed(ids):
-            // The complete window image/white background path is intentionally a
-            // later capture adapter. Keep the confirmed IDs visible as a stable
-            // placeholder instead of treating a screen crop as a window capture.
-            NSLog("Finepin: confirmed window selection \(ids.sorted()) (capture adapter pending)")
-            for panel in panels {
-                (panel.contentView as? SelectionOverlayView)?.windowSelectionMessage =
-                    String(localized: "capture.window.pending")
+            Task { @MainActor [weak self] in
+                guard let self, let image = await self.captureWindowImage(ids: ids) else {
+                    self?.handleWindowCaptureFailure()
+                    return
+                }
+                self.pendingWindowCaptureImage = image
+                for panel in self.panels {
+                    guard let view = panel.contentView as? SelectionOverlayView else { continue }
+                    view.windowSelectionMode = false
+                    view.selectedWindowRects = []
+                    view.hoveredWindowRect = nil
+                    view.windowSelectionMessage = nil
+                    view.showsWaitingHint = false
+                }
+                self.hideAllMagnifiers()
+                self.presentWindowSavePanel(for: image)
             }
-            hideAllMagnifiers()
         case .selectionFailed:
-            clearWindowSelectionState()
-            let alert = NSAlert()
-            alert.messageText = String(localized: "capture.window.failure.title")
-            alert.informativeText = String(localized: "capture.window.failure.message")
-            alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
-            alert.runModal()
+            handleWindowCaptureFailure()
+        }
+    }
+
+    private func handleWindowCaptureFailure() {
+        clearWindowSelectionState()
+        let alert = NSAlert()
+        alert.messageText = String(localized: "capture.window.failure.title")
+        alert.informativeText = String(localized: "capture.window.failure.message")
+        alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
+        alert.runModal()
+    }
+
+    private func captureWindowImage(ids: Set<UInt32>) async -> CGImage? {
+        let liveInfos = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let liveIDs = Set(liveInfos.compactMap { $0[kCGWindowNumber as String] as? UInt32 })
+        let windows: [FinepinWindowCaptureWindow]
+        do {
+            windows = try windowEntries.compactMap { entry in
+                guard ids.contains(entry.id) else { return nil }
+                return try FinepinWindowCaptureWindow(id: entry.id, contentFrame: entry.bounds)
+            }
+            .sorted { lhs, rhs in
+                guard let left = windowEntries.firstIndex(where: { $0.id == lhs.id }),
+                      let right = windowEntries.firstIndex(where: { $0.id == rhs.id }) else { return false }
+                return left > right
+            }
+        } catch {
+            NSLog("Finepin: invalid window metadata: \(error)")
+            return nil
+        }
+        let plan: FinepinWindowCapturePlan
+        do {
+            plan = try FinepinWindowCapturePlan(windowsBackToFront: windows,
+                                                selectedIDs: ids,
+                                                availableWindowIDs: liveIDs)
+        } catch {
+            NSLog("Finepin: unable to build window capture plan: \(error)")
+            return nil
+        }
+
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
+            NSLog("Finepin: unable to enumerate windows for capture: \(error)")
+            return nil
+        }
+        let contentWindows = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
+        var images: [UInt32: CGImage] = [:]
+        for window in plan.windowsBackToFront {
+            guard let contentWindow = contentWindows[window.id] else {
+                NSLog("Finepin: window \(window.id) is no longer available")
+                return nil
+            }
+            let filter = SCContentFilter(desktopIndependentWindow: contentWindow)
+            let configuration = SCStreamConfiguration()
+            configuration.width = max(1, Int(ceil(window.contentFrame.width * max(1, NSScreen.screens.map { $0.backingScaleFactor }.max() ?? 1))))
+            configuration.height = max(1, Int(ceil(window.contentFrame.height * max(1, NSScreen.screens.map { $0.backingScaleFactor }.max() ?? 1))))
+            configuration.showsCursor = false
+            let image: CGImage
+            do {
+                image = try await SCScreenshotManager.captureImage(contentFilter: filter,
+                                                                    configuration: configuration)
+            } catch {
+                NSLog("Finepin: failed to capture window \(window.id): \(error)")
+                return nil
+            }
+            images[window.id] = image
+        }
+
+        let scale = max(1, NSScreen.screens.map { $0.backingScaleFactor }.max() ?? 1)
+        let width = Int(ceil(plan.canvasBounds.width * scale))
+        let height = Int(ceil(plan.canvasBounds.height * scale))
+        guard width > 0, height > 0,
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        for placement in plan.placements {
+            guard let image = images[placement.id] else { return nil }
+            let rect = CGRect(x: placement.canvasOrigin.x * scale,
+                              y: placement.canvasOrigin.y * scale,
+                              width: placement.renderedFrame.width * scale,
+                              height: placement.renderedFrame.height * scale)
+            context.draw(image, in: rect)
+        }
+        return context.makeImage()
+    }
+
+    private func presentWindowSavePanel(for image: CGImage) {
+        guard savePanel == nil else { return }
+        guard let data = pngData(image: image) else {
+            handleWindowCaptureFailure()
+            return
+        }
+        if let pendingCaptureURL {
+            try? FileManager.default.removeItem(at: pendingCaptureURL)
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Finepin-Window-\(UUID().uuidString)")
+            .appendingPathExtension("png")
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            handleWindowCaptureFailure()
+            return
+        }
+        pendingCaptureURL = url
+        let panel = NSSavePanel()
+        savePanel = panel
+        panel.title = String(localized: "capture.save.title")
+        panel.nameFieldStringValue = defaultWindowFilename()
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        panel.begin { [weak self] response in
+            Task { @MainActor in
+                guard let self else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                self.savePanel = nil
+                guard response == .OK, let destinationURL = panel.url else { return }
+                self.saveCapture(from: url, to: destinationURL)
+            }
         }
     }
 
@@ -545,6 +679,15 @@ final class RegionCaptureController: NSObject {
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
+    private func pngData(image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, UTType.png.identifier as CFString, 1, nil
+        ) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
     private func saveCapture(from captureURL: URL, to destinationURL: URL) {
         do {
             if FileManager.default.fileExists(atPath: destinationURL.path) {
@@ -577,6 +720,10 @@ final class RegionCaptureController: NSObject {
     }
 
     private func retrySavePanel() {
+        if let image = pendingWindowCaptureImage {
+            presentWindowSavePanel(for: image)
+            return
+        }
         guard let selectedDisplay,
               let panel = panels.first(where: { ($0.contentView as? SelectionOverlayView)?.displayID == selectedDisplay }),
               let view = panel.contentView as? SelectionOverlayView,
@@ -586,6 +733,17 @@ final class RegionCaptureController: NSObject {
     }
 
     private func copyCapture(on panel: SelectionOverlayPanel?) {
+        if selectedRect == nil, let image = pendingWindowCaptureImage,
+           let data = pngData(image: image) {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            guard pasteboard.setData(data, forType: .png) else {
+                handleWindowCaptureFailure()
+                return
+            }
+            endSession()
+            return
+        }
         guard let panel,
               let view = panel.contentView as? SelectionOverlayView,
               let selection = selectedRect,
@@ -629,6 +787,7 @@ final class RegionCaptureController: NSObject {
             self.pendingCaptureURL = nil
         }
         pendingOutput = nil
+        pendingWindowCaptureImage = nil
         windowEntries.removeAll()
         windowTargets = nil
         windowSelectionController = nil
@@ -657,6 +816,7 @@ final class RegionCaptureController: NSObject {
             self.pendingCaptureURL = nil
         }
         pendingOutput = nil
+        pendingWindowCaptureImage = nil
         selectedDisplay = nil
         selectedRect = nil
         sessionActive = false
@@ -670,5 +830,12 @@ final class RegionCaptureController: NSObject {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd-HHmmss"
         return "Finepin-\(formatter.string(from: Date())).png"
+    }
+
+    private func defaultWindowFilename() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        return "Finepin-Window-\(formatter.string(from: Date())).png"
     }
 }
