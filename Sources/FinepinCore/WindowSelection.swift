@@ -132,7 +132,7 @@ struct FinepinWindowSelectionController {
     /// Shift enters multi-select only while the pointer is up. A normal
     /// pointer gesture keeps its original mode even if Shift is pressed later.
     mutating func setShiftHeld(_ held: Bool, pointerIsDown: Bool = false) -> Action {
-        if pointerIsDown {
+        if pointerIsDown || pointerDown != nil {
             if !held { shiftReleasePending = true }
             return .ignored
         }
@@ -172,32 +172,31 @@ struct FinepinWindowSelectionController {
 
     mutating func endPointer(at point: CGPoint, display: CGRect, displayID: UInt32,
                              shiftHeld: Bool) -> Action {
+        // Mouse-up can be the first event reporting a drag.
+        movePointer(to: point)
         guard let pointerDown else { return .ignored }
         self.pointerDown = nil
+        let shouldConfirm = pointerDown.shiftHeld && (!shiftHeld || shiftReleasePending)
+        shiftReleasePending = false
         let target = targets.target(at: point, from: display)
         guard !pointerDown.movedPastThreshold,
               pointerDown.displayID == displayID,
+              selection.accepts(displayID),
               pointerDown.target == target,
               case let .window(id)? = target else {
+            // An invalid gesture cannot toggle a window, but Shift still ends the group.
+            if shouldConfirm { return confirmSelection() }
             updatePointer(at: point, display: display, displayID: displayID)
             return .ignored
         }
 
         if pointerDown.shiftHeld {
             isSelectingMultiple = true
-            guard selection.accepts(displayID) else {
-                updatePointer(at: point, display: display, displayID: displayID)
-                return .ignored
-            }
             selection.toggle(id, on: displayID)
-            let action = Action.toggled(selection.ids)
-            let shouldConfirm = !shiftHeld || shiftReleasePending
-            shiftReleasePending = false
             if shouldConfirm { return confirmSelection() }
-            return action
+            return .toggled(selection.ids)
         }
 
-        shiftReleasePending = false
         return .confirmed([id])
     }
 
