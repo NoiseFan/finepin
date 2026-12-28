@@ -7,3 +7,6 @@
 "capture.permission.openSettings" = "打开系统设置";
 "capture.permission.cancel" = "取消";
 "capture.shortcut.hint" = "按 F 选择全屏";
+"capture.save.failure.title" = "无法保存截图";
+"capture.save.failure.message" = "Finepin 已保留当前选区。请选择其他位置后重试。";
+"capture.save.failure.retry" = "重试";

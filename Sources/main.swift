@@ -24,6 +24,10 @@ private final class FinepinAppDelegate: NSObject, NSApplicationDelegate {
         quit.target = application
         statusItem.menu = menu
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        regionCapture.cleanupForTermination()
+    }
 }
 
 let application = NSApplication.shared
