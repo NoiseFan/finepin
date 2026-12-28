@@ -105,41 +105,61 @@ final class RegionCaptureController: NSObject {
             let view = SelectionOverlayView(image: image,
                                             displayID: displayID,
                                             onDrag: { [weak self, weak panel] rect in
-                                                self?.updateSelection(rect, on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.updateSelection(rect, on: panel)
                                             },
                                             onClick: { [weak self, weak panel] point in
-                                                self?.handleClick(at: point, on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.handleClick(at: point, on: panel)
                                             },
                                             onPointerDown: { [weak self, weak panel] point, shiftHeld in
-                                                self?.beginWindowPointer(at: point, on: panel, shiftHeld: shiftHeld) ?? false
+                                                guard let self, self.isCurrentSession(token) else { return false }
+                                                return self.beginWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
                                             },
                                             onPointerMove: { [weak self, weak panel] point in
-                                                self?.moveWindowPointer(to: point, on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.moveWindowPointer(to: point, on: panel)
                                             },
                                             onPointerUp: { [weak self, weak panel] point, shiftHeld in
-                                                self?.endWindowPointer(at: point, on: panel, shiftHeld: shiftHeld) ?? false
+                                                guard let self, self.isCurrentSession(token) else { return false }
+                                                return self.endWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
                                             },
                                             onShiftChanged: { [weak self] held in
-                                                self?.windowShiftChanged(held)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.windowShiftChanged(held)
                                             },
                                             onZoomIn: { [weak self, weak panel] in
-                                                self?.changeMagnifierZoom(on: panel, increasing: true)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.changeMagnifierZoom(on: panel, increasing: true)
                                             },
                                             onZoomOut: { [weak self, weak panel] in
-                                                self?.changeMagnifierZoom(on: panel, increasing: false)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.changeMagnifierZoom(on: panel, increasing: false)
                                             },
                                             onCopyColor: { [weak self, weak panel] in
-                                                self?.copyMagnifierColor(on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.copyMagnifierColor(on: panel)
                                             },
                                             onCopyCapture: { [weak self, weak panel] in
-                                                self?.copyCapture(on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.copyCapture(on: panel)
                                             },
                                             onSaveCapture: { [weak self, weak panel] in
-                                                self?.confirmSelection(on: panel)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.confirmSelection(on: panel)
                                             },
-                                            onFullScreen: { [weak self] event in self?.selectFullScreenAtMouse(event) },
-                                            onRestore: { [weak self] event in self?.restoreSelectionAtMouse(event) },
-                                            onCancel: { [weak self] in self?.cancelSession() })
+                                            onFullScreen: { [weak self] event in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.selectFullScreenAtMouse(event)
+                                            },
+                                            onRestore: { [weak self] event in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.restoreSelectionAtMouse(event)
+                                            },
+                                            onCancel: { [weak self] in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.cancelSession()
+                                            })
             panel.contentView = view
             view.windowSelectionMode = windowSelectionController != nil
             panel.makeKeyAndOrderFront(nil)
@@ -161,10 +181,17 @@ final class RegionCaptureController: NSObject {
         guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         let nextRect = rect.standardized.intersection(view.bounds)
         guard nextRect.width > 0, nextRect.height > 0 else {
+            if case .saving = captureSession.phase { return }
             clearSelection()
             return
         }
+        let previousDisplay = selectedDisplay
         selectedDisplay = view.displayID
+        guard let lastSelection = makeLastSelection(selection: nextRect, in: view.bounds),
+              captureSession.select(lastSelection) else {
+            selectedDisplay = previousDisplay
+            return
+        }
         if selectedRect != nextRect {
             if let pendingCaptureURL {
                 try? FileManager.default.removeItem(at: pendingCaptureURL)
@@ -172,9 +199,6 @@ final class RegionCaptureController: NSObject {
             }
             pendingOutput = nil
             selectedRect = nextRect
-        }
-        if let lastSelection = makeLastSelection(selection: nextRect, in: view.bounds) {
-            _ = captureSession.select(lastSelection)
         }
         panels.forEach {
             guard let otherView = $0.contentView as? SelectionOverlayView else { return }

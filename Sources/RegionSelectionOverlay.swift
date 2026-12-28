@@ -287,16 +287,14 @@ final class SelectionOverlayView: NSView {
         let current = convert(event.locationInWindow, from: nil)
         let consumed = windowGestureOwned && onPointerUp(current, event.modifierFlags.contains(.shift))
         windowGestureOwned = false
-        let acceptedRect = RegionSelectionPolicy.acceptedDrag(from: start, to: current)
         if consumed { return }
-        if isDragging {
-            onDrag(acceptedRect ?? CGRect(x: min(start.x, current.x),
-                                          y: min(start.y, current.y),
-                                          width: abs(current.x - start.x),
-                                          height: abs(current.y - start.y)))
-        } else if let acceptedRect {
-            onDrag(acceptedRect)
-        } else if current == start {
+        if let finalRect = RegionSelectionPolicy.finalDragRect(from: start,
+                                                               to: current,
+                                                               wasDragging: isDragging) {
+            onDrag(finalRect)
+        } else if RegionSelectionPolicy.shouldTreatAsClick(from: start,
+                                                           to: current,
+                                                           wasDragging: isDragging) {
             onClick(current)
         }
     }

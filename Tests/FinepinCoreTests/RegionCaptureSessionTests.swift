@@ -16,6 +16,13 @@ struct RegionCaptureSessionTests {
         #expect(RegionSelectionPolicy.acceptedDrag(from: CGPoint(x: 10, y: 10),
                                                    to: CGPoint(x: 6, y: 12))
             == CGRect(x: 6, y: 10, width: 4, height: 2))
+        #expect(RegionSelectionPolicy.finalDragRect(from: .zero,
+                                                    to: CGPoint(x: 1, y: 1),
+                                                    wasDragging: true)
+            == CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(!RegionSelectionPolicy.shouldTreatAsClick(from: .zero,
+                                                          to: CGPoint(x: 1, y: 1),
+                                                          wasDragging: true))
     }
 
     @Test func fullScreenRequiresNoButtonsAndNoModifiers() {

@@ -116,6 +116,26 @@ public enum RegionSelectionPolicy {
     public static func allowsFullScreen(mouseButtonsDown: Int, hasModifier: Bool) -> Bool {
         mouseButtonsDown == 0 && !hasModifier
     }
+
+    /// The threshold gates entering a drag. Once a drag has started, releasing
+    /// below the threshold still submits the final pointer rectangle.
+    public static func finalDragRect(from start: CGPoint,
+                                     to end: CGPoint,
+                                     wasDragging: Bool) -> CGRect? {
+        if wasDragging {
+            return CGRect(x: min(start.x, end.x),
+                          y: min(start.y, end.y),
+                          width: abs(end.x - start.x),
+                          height: abs(end.y - start.y))
+        }
+        return acceptedDrag(from: start, to: end)
+    }
+
+    public static func shouldTreatAsClick(from start: CGPoint,
+                                          to end: CGPoint,
+                                          wasDragging: Bool) -> Bool {
+        !wasDragging && start == end
+    }
 }
 
 private extension SelectionRect {
