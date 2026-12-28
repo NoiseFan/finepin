@@ -8,10 +8,13 @@ import UniformTypeIdentifiers
 final class RegionCaptureController: NSObject {
     private var panels: [SelectionOverlayPanel] = []
     private var snapshots: [CGDirectDisplayID: CGImage] = [:]
+    private var displaySnapshots: [CGDirectDisplayID: DisplaySnapshot] = [:]
+    private var lastSelectionStore = LastSelectionStore()
     private var selectedDisplay: CGDirectDisplayID?
     private var selectedRect: CGRect?
     private var savePanel: NSSavePanel?
     private var pendingCaptureURL: URL?
+    private var pendingOutput: LastSelection?
     private var originApplication: NSRunningApplication?
     private var sessionActive = false
     private var sessionToken = UUID()
@@ -83,6 +86,12 @@ final class RegionCaptureController: NSObject {
         }
 
         snapshots = Dictionary(uniqueKeysWithValues: captured.map { ($0.1, $0.2) })
+        displaySnapshots = Dictionary(uniqueKeysWithValues: captured.map {
+            ($0.1, DisplaySnapshot(identifier: "display-\($0.1)",
+                                   pixelWidth: $0.2.width,
+                                   pixelHeight: $0.2.height,
+                                   scale: Double($0.0.backingScaleFactor)))
+        })
         panels = captured.map { screen, displayID, image in
             let panel = SelectionOverlayPanel(frame: screen.frame)
             let view = SelectionOverlayView(image: image,
@@ -94,6 +103,7 @@ final class RegionCaptureController: NSObject {
                                                 self?.handleClick(at: point, on: panel)
                                             },
                                             onFullScreen: { [weak self] event in self?.selectFullScreenAtMouse(event) },
+                                            onRestore: { [weak self] event in self?.restoreSelectionAtMouse(event) },
                                             onCancel: { [weak self] in self?.cancelSession() },
                                             onConfirm: { [weak self, weak panel] in
                                                 self?.confirmSelection(on: panel)
@@ -127,6 +137,7 @@ final class RegionCaptureController: NSObject {
                 try? FileManager.default.removeItem(at: pendingCaptureURL)
                 self.pendingCaptureURL = nil
             }
+            pendingOutput = nil
             selectedRect = nextRect
         }
         panels.forEach {
@@ -143,6 +154,7 @@ final class RegionCaptureController: NSObject {
             try? FileManager.default.removeItem(at: pendingCaptureURL)
             self.pendingCaptureURL = nil
         }
+        pendingOutput = nil
         selectedDisplay = nil
         selectedRect = nil
         panels.forEach {
@@ -192,6 +204,23 @@ final class RegionCaptureController: NSObject {
         selectFullScreen(on: panel)
     }
 
+    private func restoreSelectionAtMouse(_ event: NSEvent) {
+        guard NSEvent.pressedMouseButtons == 0, selectedRect == nil else { return }
+        let mouseLocation = NSEvent.mouseLocation
+        guard let panel = panels.first(where: { $0.frame.contains(mouseLocation) }),
+              let view = panel.contentView as? SelectionOverlayView,
+              panel.firstResponder === view,
+              let display = displaySnapshots[view.displayID],
+              let candidate = lastSelectionStore.restoreCandidate(for: display) else { return }
+        let scaleX = view.bounds.width / CGFloat(display.pixelWidth)
+        let scaleY = view.bounds.height / CGFloat(display.pixelHeight)
+        let restoredRect = CGRect(x: CGFloat(candidate.x) * scaleX,
+                                  y: view.bounds.height - CGFloat(candidate.y + candidate.height) * scaleY,
+                                  width: CGFloat(candidate.width) * scaleX,
+                                  height: CGFloat(candidate.height) * scaleY)
+        updateSelection(restoredRect, on: panel)
+    }
+
     private func confirmSelection(on panel: SelectionOverlayPanel?) {
         guard let panel,
               let view = panel.contentView as? SelectionOverlayView,
@@ -207,6 +236,7 @@ final class RegionCaptureController: NSObject {
         guard savePanel == nil else { return }
         if pendingCaptureURL == nil {
             pendingCaptureURL = writeTemporaryPNG(image: image, selection: selection, in: bounds)
+            pendingOutput = makeLastSelection(selection: selection, in: bounds)
         }
         guard let captureURL = pendingCaptureURL else {
             presentSaveFailureAlert()
@@ -233,7 +263,20 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    private func writeTemporaryPNG(image: CGImage, selection: CGRect, in bounds: CGRect) -> URL? {
+    private func makeLastSelection(selection: CGRect, in bounds: CGRect) -> LastSelection? {
+        guard let selectedDisplay,
+              let display = displaySnapshots[selectedDisplay],
+              let pixels = pixelRect(for: selection, in: bounds) else { return nil }
+        return LastSelection(display: display,
+                             rect: SelectionRect(x: pixels.minX,
+                                                 y: pixels.minY,
+                                                 width: pixels.width,
+                                                 height: pixels.height))
+    }
+
+    private func pixelRect(for selection: CGRect, in bounds: CGRect) -> CGRect? {
+        guard let selectedDisplay,
+              let image = snapshots[selectedDisplay] else { return nil }
         let scaleX = CGFloat(image.width) / max(bounds.width, 1)
         let scaleY = CGFloat(image.height) / max(bounds.height, 1)
         let pixelRect = CGRect(x: selection.minX * scaleX,
@@ -241,8 +284,13 @@ final class RegionCaptureController: NSObject {
                                width: selection.width * scaleX,
                                height: selection.height * scaleY)
             .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        guard pixelRect.width > 0, pixelRect.height > 0,
-              let cropped = image.cropping(to: pixelRect.integral) else { return nil }
+            .integral
+        return pixelRect.width > 0 && pixelRect.height > 0 ? pixelRect : nil
+    }
+
+    private func writeTemporaryPNG(image: CGImage, selection: CGRect, in bounds: CGRect) -> URL? {
+        guard let pixelRect = pixelRect(for: selection, in: bounds),
+              let cropped = image.cropping(to: pixelRect) else { return nil }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("Finepin-\(UUID().uuidString)")
             .appendingPathExtension("png")
@@ -265,6 +313,10 @@ final class RegionCaptureController: NSObject {
                 try FileManager.default.moveItem(at: captureURL, to: destinationURL)
             }
             pendingCaptureURL = nil
+            if let pendingOutput {
+                lastSelectionStore.commitSuccessfulOutput(pendingOutput)
+            }
+            self.pendingOutput = nil
             endSession()
         } catch {
             presentSaveFailureAlert()
@@ -302,10 +354,12 @@ final class RegionCaptureController: NSObject {
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
         snapshots.removeAll()
+        displaySnapshots.removeAll()
         if let pendingCaptureURL {
             try? FileManager.default.removeItem(at: pendingCaptureURL)
             self.pendingCaptureURL = nil
         }
+        pendingOutput = nil
         selectedDisplay = nil
         selectedRect = nil
         sessionActive = false
@@ -323,10 +377,12 @@ final class RegionCaptureController: NSObject {
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
         snapshots.removeAll()
+        displaySnapshots.removeAll()
         if let pendingCaptureURL {
             try? FileManager.default.removeItem(at: pendingCaptureURL)
             self.pendingCaptureURL = nil
         }
+        pendingOutput = nil
         selectedDisplay = nil
         selectedRect = nil
         sessionActive = false

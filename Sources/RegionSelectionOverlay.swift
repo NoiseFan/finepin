@@ -27,6 +27,7 @@ final class SelectionOverlayView: NSView {
     private let onDrag: (CGRect) -> Void
     private let onClick: (CGPoint) -> Void
     private let onFullScreen: (NSEvent) -> Void
+    private let onRestore: (NSEvent) -> Void
     private let onCancel: () -> Void
     private let onConfirm: () -> Void
     private var dragStart: CGPoint?
@@ -43,6 +44,7 @@ final class SelectionOverlayView: NSView {
          onDrag: @escaping (CGRect) -> Void,
          onClick: @escaping (CGPoint) -> Void,
          onFullScreen: @escaping (NSEvent) -> Void,
+         onRestore: @escaping (NSEvent) -> Void,
          onCancel: @escaping () -> Void,
          onConfirm: @escaping () -> Void) {
         self.image = image
@@ -50,6 +52,7 @@ final class SelectionOverlayView: NSView {
         self.onDrag = onDrag
         self.onClick = onClick
         self.onFullScreen = onFullScreen
+        self.onRestore = onRestore
         self.onCancel = onCancel
         self.onConfirm = onConfirm
         super.init(frame: .zero)
@@ -130,6 +133,8 @@ final class SelectionOverlayView: NSView {
             onCancel()
         case 3 where event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty:
             onFullScreen(event)
+        case 15 where event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty:
+            onRestore(event)
         case 36, 76:
             onConfirm()
         case 1 where event.modifierFlags.contains(.command):
