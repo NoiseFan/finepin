@@ -31,13 +31,21 @@ final class SelectionOverlayView: NSView {
     let displayID: CGDirectDisplayID
     private let onDrag: (CGRect) -> Void
     private let onClick: (CGPoint) -> Void
+    private let onPointerDown: (CGPoint, Bool) -> Void
+    private let onPointerMove: (CGPoint) -> Void
+    private let onPointerUp: (CGPoint, Bool) -> Bool
+    private let onShiftChanged: (Bool) -> Void
     private let onFullScreen: (NSEvent) -> Void
     private let onRestore: (NSEvent) -> Void
     private let onCancel: () -> Void
     private let onConfirm: () -> Void
     private var dragStart: CGPoint?
     private var isDragging = false
+    private var trackingArea: NSTrackingArea?
     var showsWaitingHint = true { didSet { needsDisplay = true } }
+    var windowSelectionMode = false { didSet { needsDisplay = true } }
+    var selectedWindowRects: [CGRect] = [] { didSet { needsDisplay = true } }
+    var hoveredWindowRect: CGRect? { didSet { needsDisplay = true } }
     var selection: CGRect? {
         didSet {
             needsDisplay = true
@@ -48,6 +56,10 @@ final class SelectionOverlayView: NSView {
          displayID: CGDirectDisplayID,
          onDrag: @escaping (CGRect) -> Void,
          onClick: @escaping (CGPoint) -> Void,
+         onPointerDown: @escaping (CGPoint, Bool) -> Void,
+         onPointerMove: @escaping (CGPoint) -> Void,
+         onPointerUp: @escaping (CGPoint, Bool) -> Bool,
+         onShiftChanged: @escaping (Bool) -> Void,
          onFullScreen: @escaping (NSEvent) -> Void,
          onRestore: @escaping (NSEvent) -> Void,
          onCancel: @escaping () -> Void,
@@ -56,6 +68,10 @@ final class SelectionOverlayView: NSView {
         self.displayID = displayID
         self.onDrag = onDrag
         self.onClick = onClick
+        self.onPointerDown = onPointerDown
+        self.onPointerMove = onPointerMove
+        self.onPointerUp = onPointerUp
+        self.onShiftChanged = onShiftChanged
         self.onFullScreen = onFullScreen
         self.onRestore = onRestore
         self.onCancel = onCancel
@@ -70,6 +86,16 @@ final class SelectionOverlayView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func updateTrackingAreas() {
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds,
+                                  options: [.activeAlways, .mouseMoved, .inVisibleRect],
+                                  owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+        super.updateTrackingAreas()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -89,6 +115,22 @@ final class SelectionOverlayView: NSView {
                 (hint as NSString).draw(with: layout.textRect,
                                         options: [.usesLineFragmentOrigin, .usesFontLeading],
                                         attributes: attributes)
+            }
+        }
+
+        if windowSelectionMode, selection == nil {
+            for rect in selectedWindowRects {
+                NSColor.systemGreen.setStroke()
+                let path = NSBezierPath(rect: rect)
+                path.lineWidth = 3
+                path.stroke()
+            }
+            if let hoveredWindowRect {
+                NSColor.systemYellow.setStroke()
+                let path = NSBezierPath(rect: hoveredWindowRect)
+                path.lineWidth = 2
+                path.setLineDash([6, 4], count: 2, phase: 0)
+                path.stroke()
             }
         }
 
@@ -146,11 +188,13 @@ final class SelectionOverlayView: NSView {
         window?.makeFirstResponder(self)
         dragStart = convert(event.locationInWindow, from: nil)
         isDragging = false
+        onPointerDown(dragStart ?? .zero, event.modifierFlags.contains(.shift))
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = dragStart else { return }
         let current = convert(event.locationInWindow, from: nil)
+        onPointerMove(current)
         if !isDragging {
             let distance = hypot(current.x - start.x, current.y - start.y)
             guard distance >= 4 else { return }
@@ -166,15 +210,24 @@ final class SelectionOverlayView: NSView {
         defer { dragStart = nil; isDragging = false }
         guard let start = dragStart else { return }
         let current = convert(event.locationInWindow, from: nil)
+        let consumed = onPointerUp(current, event.modifierFlags.contains(.shift))
         let distance = hypot(current.x - start.x, current.y - start.y)
         if isDragging || distance >= 4 {
             onDrag(CGRect(x: min(start.x, current.x),
                           y: min(start.y, current.y),
                           width: abs(current.x - start.x),
                           height: abs(current.y - start.y)))
-        } else {
+        } else if !consumed {
             onClick(current)
         }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        onPointerMove(convert(event.locationInWindow, from: nil))
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        onShiftChanged(event.modifierFlags.contains(.shift))
     }
 
     override func keyDown(with event: NSEvent) {

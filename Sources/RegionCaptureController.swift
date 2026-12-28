@@ -15,6 +15,10 @@ final class RegionCaptureController: NSObject {
     private var savePanel: NSSavePanel?
     private var pendingCaptureURL: URL?
     private var pendingOutput: LastSelection?
+    private var windowEntries: [FinepinWindowTargets.Entry] = []
+    private var windowTargets: FinepinWindowTargets?
+    private var windowSelectionController: FinepinWindowSelectionController?
+    private var windowGestureActive = false
     private var originApplication: NSRunningApplication?
     private var sessionActive = false
     private var sessionToken = UUID()
@@ -92,6 +96,7 @@ final class RegionCaptureController: NSObject {
                                    pixelHeight: $0.2.height,
                                    scale: Double($0.0.backingScaleFactor)))
         })
+        makeWindowSelectionController()
         panels = captured.map { screen, displayID, image in
             let panel = SelectionOverlayPanel(frame: screen.frame)
             let view = SelectionOverlayView(image: image,
@@ -102,6 +107,18 @@ final class RegionCaptureController: NSObject {
                                             onClick: { [weak self, weak panel] point in
                                                 self?.handleClick(at: point, on: panel)
                                             },
+                                            onPointerDown: { [weak self, weak panel] point, shiftHeld in
+                                                self?.beginWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
+                                            },
+                                            onPointerMove: { [weak self, weak panel] point in
+                                                self?.moveWindowPointer(to: point, on: panel)
+                                            },
+                                            onPointerUp: { [weak self, weak panel] point, shiftHeld in
+                                                self?.endWindowPointer(at: point, on: panel, shiftHeld: shiftHeld) ?? false
+                                            },
+                                            onShiftChanged: { [weak self] held in
+                                                self?.windowShiftChanged(held)
+                                            },
                                             onFullScreen: { [weak self] event in self?.selectFullScreenAtMouse(event) },
                                             onRestore: { [weak self] event in self?.restoreSelectionAtMouse(event) },
                                             onCancel: { [weak self] in self?.cancelSession() },
@@ -109,6 +126,7 @@ final class RegionCaptureController: NSObject {
                                                 self?.confirmSelection(on: panel)
                                             })
             panel.contentView = view
+            view.windowSelectionMode = windowSelectionController != nil
             panel.makeKeyAndOrderFront(nil)
             return panel
         }
@@ -155,6 +173,10 @@ final class RegionCaptureController: NSObject {
             self.pendingCaptureURL = nil
         }
         pendingOutput = nil
+        windowEntries.removeAll()
+        windowTargets = nil
+        windowSelectionController = nil
+        windowGestureActive = false
         selectedDisplay = nil
         selectedRect = nil
         panels.forEach {
@@ -167,6 +189,130 @@ final class RegionCaptureController: NSObject {
     private func handleClick(at point: CGPoint, on panel: SelectionOverlayPanel?) {
         guard let panel, isExposedDesktopPoint(point, below: panel) else { return }
         selectFullScreen(on: panel)
+    }
+
+    private func beginWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) {
+        guard let panel, let view = panel.contentView as? SelectionOverlayView,
+              let windowTargets else { return }
+        refreshClosedWindows()
+        let target = windowTargets.target(at: point, from: panel.frame)
+        windowGestureActive = target != nil && target != .desktop
+        windowSelectionController?.beginPointer(at: point, display: panel.frame,
+                                                displayID: view.displayID, shiftHeld: shiftHeld)
+        updateWindowHighlights()
+    }
+
+    private func moveWindowPointer(to point: CGPoint, on panel: SelectionOverlayPanel?) {
+        guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
+        refreshClosedWindows()
+        windowSelectionController?.updatePointer(at: point, display: panel.frame,
+                                                 displayID: view.displayID)
+        updateWindowHighlights()
+    }
+
+    private func endWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) -> Bool {
+        guard let panel, let view = panel.contentView as? SelectionOverlayView else { return false }
+        refreshClosedWindows()
+        let action = windowSelectionController?.endPointer(at: point, display: panel.frame,
+                                                           displayID: view.displayID,
+                                                           shiftHeld: shiftHeld) ?? .ignored
+        let consumed = windowGestureActive
+        windowGestureActive = false
+        handleWindowAction(action)
+        updateWindowHighlights()
+        return consumed
+    }
+
+    private func windowShiftChanged(_ held: Bool) {
+        guard sessionActive else { return }
+        refreshClosedWindows()
+        if let action = windowSelectionController?.setShiftHeld(held) {
+            handleWindowAction(action)
+            updateWindowHighlights()
+        }
+    }
+
+    private func handleWindowAction(_ action: FinepinWindowSelectionController.Action) {
+        switch action {
+        case .ignored, .toggled:
+            return
+        case let .confirmed(ids):
+            // The complete window image/white background path is intentionally a
+            // later capture adapter. Keep the confirmed IDs visible as a stable
+            // placeholder instead of treating a screen crop as a window capture.
+            NSLog("Finepin: confirmed window selection \(ids.sorted()) (capture adapter pending)")
+        case .selectionFailed:
+            let alert = NSAlert()
+            alert.messageText = String(localized: "capture.window.failure.title")
+            alert.informativeText = String(localized: "capture.window.failure.message")
+            alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
+            alert.runModal()
+        }
+    }
+
+    private func updateWindowHighlights() {
+        guard let windowTargets, let controller = windowSelectionController else { return }
+        let selectedIDs = controller.selectedWindowIDs
+        for panel in panels {
+            guard let view = panel.contentView as? SelectionOverlayView else { continue }
+            view.windowSelectionMode = true
+            view.selectedWindowRects = selectedIDs.compactMap { id in
+                guard let entry = windowEntries.first(where: { $0.id == id }) else { return nil }
+                return localWindowRect(entry.bounds, in: panel.frame)
+            }
+            view.hoveredWindowRect = controller.hoveredWindowID.flatMap { id in
+                guard let entry = windowEntries.first(where: { $0.id == id }) else { return nil }
+                return localWindowRect(entry.bounds, in: panel.frame)
+            }
+            if selectedRect == nil {
+                view.showsWaitingHint = selectedIDs.isEmpty
+            }
+        }
+        _ = windowTargets
+    }
+
+    private func localWindowRect(_ bounds: CGRect, in display: CGRect) -> CGRect? {
+        let clipped = bounds.intersection(display)
+        guard !clipped.isEmpty else { return nil }
+        return clipped.offsetBy(dx: -display.minX, dy: -display.minY)
+    }
+
+    private func refreshClosedWindows() {
+        guard let controller = windowSelectionController else { return }
+        let liveIDs = Set((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+                           as? [[String: Any]] ?? []).compactMap {
+            $0[kCGWindowNumber as String] as? UInt32
+        })
+        for entry in windowEntries where !liveIDs.contains(entry.id) {
+            var updated = controller
+            updated.exclude(entry.id)
+            windowSelectionController = updated
+        }
+    }
+
+    private func makeWindowSelectionController() {
+        let infos = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        windowEntries = infos.compactMap { info in
+            guard let rawID = info[kCGWindowNumber as String] as? UInt32,
+                  let boundsDictionary = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary) else { return nil }
+            let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t
+            guard ownerPID != currentPID else { return nil }
+            let ownerName = info[kCGWindowOwnerName as String] as? String ?? ""
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            let alpha = info[kCGWindowAlpha as String] as? CGFloat ?? 1
+            let isOnscreen = info[kCGWindowIsOnscreen as String] as? Bool ?? true
+            let blockingOwner = ["Dock", "SystemUIServer", "NotificationCenter", "ControlCenter"].contains(ownerName)
+            return FinepinWindowTargets.Entry(id: rawID, bounds: bounds,
+                                              visible: isOnscreen && alpha > 0,
+                                              blockingSurface: layer != 0 || blockingOwner)
+        }
+        windowTargets = FinepinWindowTargets(frontToBack: windowEntries)
+        if let windowTargets {
+            windowSelectionController = FinepinWindowSelectionController(targets: windowTargets)
+        }
     }
 
     private func isExposedDesktopPoint(_ point: CGPoint, below panel: SelectionOverlayPanel) -> Bool {
@@ -360,6 +506,10 @@ final class RegionCaptureController: NSObject {
             self.pendingCaptureURL = nil
         }
         pendingOutput = nil
+        windowEntries.removeAll()
+        windowTargets = nil
+        windowSelectionController = nil
+        windowGestureActive = false
         selectedDisplay = nil
         selectedRect = nil
         sessionActive = false
