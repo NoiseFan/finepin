@@ -30,6 +30,12 @@ run_security() {
     fi
 }
 
+if [[ "${FINEPIN_SIGNING_SELF_TEST:-}" == true ]]; then
+    run_security list-keychains -d user >/dev/null
+    printf '%s\n' 'FINEPIN_SIGNING_SELF_TEST_PASS'
+    exit 0
+fi
+
 identity_status=0
 identity_hash=$(finepin_signing_identity_hash) || identity_status=$?
 if ((identity_status == 0)); then

@@ -46,6 +46,9 @@ jobs:
       - name: Run Xcode unit tests
         run: bash scripts/test.sh
 
+      - name: Test Finepin signing command wrapper
+        run: FINEPIN_SIGNING_SELF_TEST=true bash scripts/setup-signing.sh
+
       - name: Prepare Finepin signing identity
         run: bash scripts/setup-signing.sh
 
