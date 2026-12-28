@@ -50,6 +50,7 @@ jobs:
         run: FINEPIN_SIGNING_SELF_TEST=true bash scripts/setup-signing.sh
 
       - name: Prepare Finepin signing identity
+        # The job uses a throwaway keychain and the imported certificate hash.
         run: bash scripts/setup-signing.sh
 
       - name: Build and validate app bundle
