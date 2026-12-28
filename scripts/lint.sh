@@ -159,7 +159,7 @@ check_for_chinese_characters() {
     is_exempt_chinese_file "$relative" && return 0
 
     if output=$(CHINESE_RELATIVE="$relative" perl -CSD -ne '
-        if (/([\p{Han}])/u) {
+        if (/([\x{3400}-\x{4DBF}\x{4E00}-\x{9FFF}\x{F900}-\x{FAFF}])/u) {
             chomp;
             print "$ENV{CHINESE_RELATIVE}:$. match=$1 content=$_\n";
             $found = 1;
