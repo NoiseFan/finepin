@@ -173,7 +173,7 @@ final class RegionCaptureController: NSObject {
             if $0 !== panel { otherView.selection = nil }
         }
         view.selection = selectedRect
-        view.setMagnifierVisible(false)
+        hideAllMagnifiers()
         panel.orderFrontRegardless()
     }
 
@@ -216,6 +216,7 @@ final class RegionCaptureController: NSObject {
                 (panel.contentView as? SelectionOverlayView)?.windowSelectionMessage = nil
             }
         }
+        if windowGestureActive { hideAllMagnifiers() }
         view.setMagnifierVisible(!windowGestureActive)
         view.updateMagnifier(at: point)
         updateWindowHighlights()
@@ -266,6 +267,7 @@ final class RegionCaptureController: NSObject {
                 (panel.contentView as? SelectionOverlayView)?.windowSelectionMessage =
                     String(localized: "capture.window.pending")
             }
+            hideAllMagnifiers()
         case .selectionFailed:
             clearWindowSelectionState()
             let alert = NSAlert()
@@ -293,6 +295,12 @@ final class RegionCaptureController: NSObject {
         view.changeMagnifierZoom(increasing: increasing)
     }
 
+    private func hideAllMagnifiers() {
+        for panel in panels {
+            (panel.contentView as? SelectionOverlayView)?.setMagnifierVisible(false)
+        }
+    }
+
     private func copyMagnifierColor(on panel: SelectionOverlayPanel?) {
         guard let view = panel?.contentView as? SelectionOverlayView,
               view.copyMagnifierColor(to: .general) else { return }
@@ -315,7 +323,9 @@ final class RegionCaptureController: NSObject {
             }
             if selectedRect == nil {
                 view.showsWaitingHint = selectedIDs.isEmpty
-                view.setMagnifierVisible(selectedIDs.isEmpty && view.windowSelectionMessage == nil)
+                view.setMagnifierVisible(selectedIDs.isEmpty
+                    && !controller.isSelectingMultiple
+                    && view.windowSelectionMessage == nil)
             }
         }
         _ = windowTargets
@@ -431,7 +441,7 @@ final class RegionCaptureController: NSObject {
               selection.height > 0,
               selectedDisplay == view.displayID else { return }
         view.selection = selection
-        view.setMagnifierVisible(false)
+        hideAllMagnifiers()
         presentSavePanel(for: view.image, selection: selection, in: view.bounds)
     }
 
