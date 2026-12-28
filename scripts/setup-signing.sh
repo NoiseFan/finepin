@@ -36,8 +36,26 @@ if ! command -v openssl >/dev/null 2>&1; then
     exit 2
 fi
 
+ci_keychain=false
 keychain="$HOME/Library/Keychains/login.keychain-db"
-if [[ ! -f "$keychain" ]]; then
+keychain_password=''
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    ci_keychain=true
+    keychain="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/finepin-signing.keychain-db"
+    keychain_password=$(openssl rand -hex 32)
+    security delete-keychain "$keychain" >/dev/null 2>&1 || true
+    security create-keychain -p "$keychain_password" "$keychain" >/dev/null
+    security set-keychain-settings -lut 21600 "$keychain" >/dev/null
+    security unlock-keychain -p "$keychain_password" "$keychain" >/dev/null
+    keychains=("$keychain")
+    if [[ -f "$HOME/Library/Keychains/login.keychain-db" ]]; then
+        keychains+=("$HOME/Library/Keychains/login.keychain-db")
+    fi
+    security list-keychains -d user -s "${keychains[@]}" >/dev/null
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+        printf 'FINEPIN_CI_KEYCHAIN=%s\n' "$keychain" >> "$GITHUB_ENV"
+    fi
+elif [[ ! -f "$keychain" ]]; then
     printf 'Cannot create Finepin Signing: the user login keychain is unavailable: %s\n' "$keychain" >&2
     exit 2
 fi
@@ -92,6 +110,10 @@ fi
 security import "$certificate" -f x509 -t cert -k "$keychain" -T /usr/bin/codesign >/dev/null
 security import "$traditional_private_key" -f openssl -t priv -k "$keychain" \
     -T /usr/bin/codesign >/dev/null
+if [[ "$ci_keychain" == true ]]; then
+    security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+        -k "$keychain_password" "$keychain" >/dev/null
+fi
 security add-trusted-cert -d -r trustRoot -k "$keychain" "$certificate" >/dev/null
 
 if ! identity_hash=$(finepin_signing_identity_hash); then
