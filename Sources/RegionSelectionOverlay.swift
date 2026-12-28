@@ -38,6 +38,7 @@ final class SelectionOverlayView: NSView {
     private let onZoomIn: () -> Void
     private let onZoomOut: () -> Void
     private let onCopyColor: () -> Void
+    private let onCopyCapture: () -> Void
     private let onFullScreen: (NSEvent) -> Void
     private let onRestore: (NSEvent) -> Void
     private let onCancel: () -> Void
@@ -73,6 +74,7 @@ final class SelectionOverlayView: NSView {
          onZoomIn: @escaping () -> Void,
          onZoomOut: @escaping () -> Void,
          onCopyColor: @escaping () -> Void,
+         onCopyCapture: @escaping () -> Void,
          onFullScreen: @escaping (NSEvent) -> Void,
          onRestore: @escaping (NSEvent) -> Void,
          onCancel: @escaping () -> Void,
@@ -88,6 +90,7 @@ final class SelectionOverlayView: NSView {
         self.onZoomIn = onZoomIn
         self.onZoomOut = onZoomOut
         self.onCopyColor = onCopyColor
+        self.onCopyCapture = onCopyCapture
         self.onFullScreen = onFullScreen
         self.onRestore = onRestore
         self.onCancel = onCancel
@@ -269,8 +272,7 @@ final class SelectionOverlayView: NSView {
             return
         }
         if !isDragging {
-            let distance = hypot(current.x - start.x, current.y - start.y)
-            guard distance >= 4 else { return }
+            guard RegionSelectionPolicy.acceptedDrag(from: start, to: current) != nil else { return }
             isDragging = true
         }
         onDrag(CGRect(x: min(start.x, current.x),
@@ -285,14 +287,13 @@ final class SelectionOverlayView: NSView {
         let current = convert(event.locationInWindow, from: nil)
         let consumed = windowGestureOwned && onPointerUp(current, event.modifierFlags.contains(.shift))
         windowGestureOwned = false
-        let distance = hypot(current.x - start.x, current.y - start.y)
+        let acceptedRect = RegionSelectionPolicy.acceptedDrag(from: start, to: current)
         if consumed {
             return
-        } else if isDragging || distance >= 4 {
-            onDrag(CGRect(x: min(start.x, current.x),
-                          y: min(start.y, current.y),
-                          width: abs(current.x - start.x),
-                          height: abs(current.y - start.y)))
+        } else if isDragging, let acceptedRect {
+            onDrag(acceptedRect)
+        } else if let acceptedRect {
+            onDrag(acceptedRect)
         } else if !consumed {
             onClick(current)
         }
@@ -323,6 +324,8 @@ final class SelectionOverlayView: NSView {
             onCopyColor()
         case 36, 76:
             onConfirm()
+        case 8 where modifiers == .command:
+            onCopyCapture()
         case 1 where event.modifierFlags.contains(.command):
             onConfirm()
         default:
