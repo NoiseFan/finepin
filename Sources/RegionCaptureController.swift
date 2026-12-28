@@ -135,12 +135,12 @@ final class RegionCaptureController: NSObject {
                                             onCopyCapture: { [weak self, weak panel] in
                                                 self?.copyCapture(on: panel)
                                             },
+                                            onSaveCapture: { [weak self, weak panel] in
+                                                self?.confirmSelection(on: panel)
+                                            },
                                             onFullScreen: { [weak self] event in self?.selectFullScreenAtMouse(event) },
                                             onRestore: { [weak self] event in self?.restoreSelectionAtMouse(event) },
-                                            onCancel: { [weak self] in self?.cancelSession() },
-                                            onConfirm: { [weak self, weak panel] in
-                                                self?.confirmSelection(on: panel)
-                                            })
+                                            onCancel: { [weak self] in self?.cancelSession() })
             panel.contentView = view
             view.windowSelectionMode = windowSelectionController != nil
             panel.makeKeyAndOrderFront(nil)
@@ -475,13 +475,18 @@ final class RegionCaptureController: NSObject {
         }
         let panel = NSSavePanel()
         savePanel = panel
+        let token = sessionToken
         panel.title = String(localized: "capture.save.title")
         panel.nameFieldStringValue = defaultFilename()
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
-        panel.begin { [weak self] response in
+        panel.begin { [weak self, panel] response in
             Task { @MainActor in
                 guard let self else {
+                    try? FileManager.default.removeItem(at: captureURL)
+                    return
+                }
+                guard self.isCurrentSession(token), self.savePanel === panel else {
                     try? FileManager.default.removeItem(at: captureURL)
                     return
                 }
@@ -571,8 +576,11 @@ final class RegionCaptureController: NSObject {
         alert.messageText = String(localized: "capture.save.failure.title")
         alert.informativeText = String(localized: "capture.save.failure.message")
         alert.addButton(withTitle: String(localized: "capture.save.failure.retry"))
+        alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
             retrySavePanel()
+        } else {
+            cancelSession()
         }
     }
 
@@ -581,7 +589,7 @@ final class RegionCaptureController: NSObject {
               let panel = panels.first(where: { ($0.contentView as? SelectionOverlayView)?.displayID == selectedDisplay }),
               let view = panel.contentView as? SelectionOverlayView,
               let selection = selectedRect else { return }
-        captureSession.retrySaving()
+        guard captureSession.retrySaving() else { return }
         presentSavePanel(for: view.image, selection: selection, in: view.bounds)
     }
 
@@ -589,8 +597,10 @@ final class RegionCaptureController: NSObject {
         guard let panel,
               let view = panel.contentView as? SelectionOverlayView,
               let selection = selectedRect,
-              selectedDisplay == view.displayID,
-              let data = pngData(image: view.image, selection: selection, in: view.bounds) else {
+              selectedDisplay == view.displayID else { return }
+        guard captureSession.beginSaving() else { return }
+        guard let data = pngData(image: view.image, selection: selection, in: view.bounds) else {
+            captureSession.failSaving()
             presentSaveFailureAlert()
             return
         }
@@ -606,7 +616,7 @@ final class RegionCaptureController: NSObject {
         } else if let output = makeLastSelection(selection: selection, in: view.bounds) {
             lastSelectionStore.commitSuccessfulOutput(output)
         }
-        captureSession.succeed(.copiedToClipboard)
+        guard captureSession.succeed(.copiedToClipboard) else { return }
         endSession()
     }
 
@@ -618,8 +628,15 @@ final class RegionCaptureController: NSObject {
     }
 
     private func endSession() {
+        let application = clearSessionState()
+        application?.activate()
+    }
+
+    private func clearSessionState() -> NSRunningApplication? {
         snapshotTask?.cancel()
         snapshotTask = nil
+        savePanel?.orderOut(nil)
+        savePanel = nil
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
         snapshots.removeAll()
@@ -636,33 +653,16 @@ final class RegionCaptureController: NSObject {
         selectedDisplay = nil
         selectedRect = nil
         sessionActive = false
+        captureSession.cancel()
         captureSession.reset()
         sessionToken = UUID()
         let application = originApplication
         originApplication = nil
-        application?.activate()
+        return application
     }
 
     func cleanupForTermination() {
-        snapshotTask?.cancel()
-        snapshotTask = nil
-        savePanel?.orderOut(nil)
-        savePanel = nil
-        panels.forEach { $0.orderOut(nil) }
-        panels.removeAll()
-        snapshots.removeAll()
-        displaySnapshots.removeAll()
-        if let pendingCaptureURL {
-            try? FileManager.default.removeItem(at: pendingCaptureURL)
-            self.pendingCaptureURL = nil
-        }
-        pendingOutput = nil
-        selectedDisplay = nil
-        selectedRect = nil
-        sessionActive = false
-        captureSession.reset()
-        sessionToken = UUID()
-        originApplication = nil
+        _ = clearSessionState()
     }
 
     private func defaultFilename() -> String {

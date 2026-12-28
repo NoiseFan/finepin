@@ -35,13 +35,48 @@ struct RegionCaptureSessionTests {
         #expect(didSelect)
         let didBeginSaving = session.beginSaving()
         #expect(didBeginSaving)
-        session.failSaving()
+        let didFail = session.failSaving()
+        #expect(didFail)
         #expect(session.canRetry)
         #expect(session.selection == selection)
-        session.retrySaving()
+        let didRetry = session.retrySaving()
+        #expect(didRetry)
         #expect(session.phase == .saving(selection))
-        session.succeed(.pngSaved)
+        let didSucceed = session.succeed(.pngSaved)
+        #expect(didSucceed)
         #expect(session.phase == .succeeded(.pngSaved))
+    }
+
+    @Test func selectionCannotChangeWhileSavingButCanBeEditedAfterFailure() {
+        var session = RegionCaptureSession()
+        session.begin(display: display)
+        let first = LastSelection(display: display,
+                                  rect: SelectionRect(x: 1, y: 1, width: 10, height: 10))
+        let second = LastSelection(display: display,
+                                   rect: SelectionRect(x: 20, y: 20, width: 10, height: 10))
+        let didSelectFirst = session.select(first)
+        #expect(didSelectFirst)
+        let didBeginSaving = session.beginSaving()
+        #expect(didBeginSaving)
+        let didSelectWhileSaving = session.select(second)
+        #expect(!didSelectWhileSaving)
+        let didFail = session.failSaving()
+        #expect(didFail)
+        let didSelectAfterFailure = session.select(second)
+        #expect(didSelectAfterFailure)
+        #expect(session.phase == .selected(second))
+    }
+
+    @Test func savingOutputRequiresSavingPhase() {
+        var session = RegionCaptureSession()
+        session.begin(display: display)
+        let selection = LastSelection(display: display,
+                                      rect: SelectionRect(x: 1, y: 1, width: 10, height: 10))
+        let didSelect = session.select(selection)
+        #expect(didSelect)
+        let didSucceed = session.succeed(.pngSaved)
+        #expect(!didSucceed)
+        #expect(session.phase == .selected(selection))
     }
 
     @Test func invalidOrEmptySelectionCannotEnterSaving() {

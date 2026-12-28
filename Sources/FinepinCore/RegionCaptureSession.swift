@@ -47,6 +47,12 @@ public struct RegionCaptureSession: Equatable, Sendable {
     @discardableResult
     public mutating func select(_ selection: LastSelection) -> Bool {
         guard selection.rect.fitsForSession(in: selection.display) else { return false }
+        switch phase {
+        case .waiting, .selected, .failed:
+            break
+        case .idle, .saving, .succeeded, .cancelled:
+            return false
+        }
         phase = .selected(selection)
         return true
     }
@@ -59,14 +65,18 @@ public struct RegionCaptureSession: Equatable, Sendable {
         return true
     }
 
-    public mutating func failSaving() {
-        guard let selection else { return }
+    @discardableResult
+    public mutating func failSaving() -> Bool {
+        guard let selection, case .saving = phase else { return false }
         phase = .failed(selection)
+        return true
     }
 
-    public mutating func retrySaving() {
-        guard let selection, canRetry else { return }
+    @discardableResult
+    public mutating func retrySaving() -> Bool {
+        guard let selection, case .failed = phase else { return false }
         phase = .saving(selection)
+        return true
     }
 
     public mutating func cancelSaving() {
@@ -75,9 +85,11 @@ public struct RegionCaptureSession: Equatable, Sendable {
         phase = .selected(selection)
     }
 
-    public mutating func succeed(_ output: RegionCaptureOutput) {
-        guard selection != nil else { return }
+    @discardableResult
+    public mutating func succeed(_ output: RegionCaptureOutput) -> Bool {
+        guard selection != nil, case .saving = phase else { return false }
         phase = .succeeded(output)
+        return true
     }
 
     public mutating func cancel() {
