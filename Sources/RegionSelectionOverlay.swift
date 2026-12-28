@@ -248,7 +248,7 @@ final class SelectionOverlayView: NSView {
         assert(shortcutHintLayout(text: "Press F for full screen · R to restore last region",
                                   bounds: CGRect(x: 0, y: 0, width: 25, height: 29),
                                   attributes: attributes) == nil)
-        assert(shortcutHintLayout(text: "按 F 选择全屏 · R 恢复上次选区",
+        assert(shortcutHintLayout(text: String(localized: "capture.shortcut.hint"),
                                   bounds: CGRect(x: 0, y: 0, width: 240, height: 180),
                                   attributes: attributes) != nil)
     }
