@@ -70,9 +70,22 @@ extendedKeyUsage = critical,codeSigning
 subjectKeyIdentifier = hash
 OPENSSL_CONFIG
 
-openssl req -new -x509 -newkey rsa:3072 -sha256 -nodes -days 3650 \
-    -config "$openssl_config" -keyout "$private_key" -out "$certificate" >/dev/null 2>&1
-openssl rsa -traditional -in "$private_key" -out "$traditional_private_key" >/dev/null 2>&1
+if ! openssl req -new -x509 -newkey rsa:3072 -sha256 -nodes -days 3650 \
+    -config "$openssl_config" -keyout "$private_key" -out "$certificate" >/dev/null 2>&1; then
+    printf '%s\n' 'Cannot create Finepin Signing: OpenSSL certificate generation failed.' >&2
+    exit 1
+fi
+
+# OpenSSL 3 accepts -traditional, while the system LibreSSL shipped on some
+# hosted macOS images rejects that option. Its default RSA output is already
+# the format accepted by security import, so retry without the version-specific
+# flag before failing.
+if ! openssl rsa -traditional -in "$private_key" -out "$traditional_private_key" >/dev/null 2>&1; then
+    if ! openssl rsa -in "$private_key" -out "$traditional_private_key" >/dev/null 2>&1; then
+        printf '%s\n' 'Cannot create Finepin Signing: OpenSSL private-key conversion failed.' >&2
+        exit 1
+    fi
+fi
 
 security import "$certificate" -f x509 -t cert -k "$keychain" -T /usr/bin/codesign >/dev/null
 security import "$traditional_private_key" -f openssl -t priv -k "$keychain" \
