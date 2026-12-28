@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// A frozen window entry used while a screenshot picker is waiting for input.
 /// Entries are ordered from front to back, matching the snapshot used for the
-/// picker background. A non-selectable entry still blocks the window below it.
+/// picker background. Only visible surfaces participate in hit testing.
 struct FinepinWindowTargets {
     static let minimumWindowSide: CGFloat = 40
 
@@ -15,32 +15,32 @@ struct FinepinWindowTargets {
     struct Entry: Equatable {
         let id: UInt32
         let bounds: CGRect
-        var isSelectable: Bool
-
-        init(id: UInt32, bounds: CGRect, isSelectable: Bool) {
-            self.id = id
-            self.bounds = bounds
-            self.isSelectable = isSelectable
-        }
+        enum Disposition { case skipped, blocking, selectable }
+        let disposition: Disposition
+        var isSelectable: Bool { disposition == .selectable }
 
         init(id: UInt32, bounds: CGRect, visible: Bool = true, excluded: Bool = false,
-             blockingSurface: Bool = false) {
-            self.init(id: id, bounds: bounds,
-                      isSelectable: visible && !excluded && !blockingSurface
-                          && bounds.width >= FinepinWindowTargets.minimumWindowSide
-                          && bounds.height >= FinepinWindowTargets.minimumWindowSide)
+             minimized: Bool = false, fullyTransparent: Bool = false, blockingSurface: Bool = false) {
+            self.id = id
+            self.bounds = bounds
+            if !visible || minimized || fullyTransparent || excluded {
+                disposition = .skipped
+            } else if blockingSurface || bounds.width < minimumWindowSide || bounds.height < minimumWindowSide {
+                disposition = .blocking
+            } else {
+                disposition = .selectable
+            }
         }
     }
 
     private var frontToBack: [Entry]
 
     init(frontToBack: [Entry]) {
-        self.frontToBack = frontToBack
+        self.frontToBack = frontToBack.filter { $0.disposition != .skipped }
     }
 
     mutating func exclude(_ id: UInt32) {
-        guard let index = frontToBack.firstIndex(where: { $0.id == id }) else { return }
-        frontToBack[index].isSelectable = false
+        frontToBack.removeAll { $0.id == id }
     }
 
     func selected(_ ids: Set<UInt32>) -> [Entry] {
@@ -103,13 +103,14 @@ struct FinepinWindowSelectionController {
         case ignored
         case toggled(Set<UInt32>)
         case confirmed(Set<UInt32>)
+        case selectionFailed
     }
 
     private(set) var selection = FinepinWindowSelection()
     private(set) var isSelectingMultiple = false
     private(set) var hoveredWindowID: UInt32?
 
-    private let targets: FinepinWindowTargets
+    private var targets: FinepinWindowTargets
     private let dragThreshold: CGFloat
     private var pointerDown: PointerDown?
     private var shiftReleasePending = false
@@ -128,6 +129,13 @@ struct FinepinWindowSelectionController {
     }
 
     var selectedWindowIDs: Set<UInt32> { selection.ids }
+
+    /// Remove a closed window from hit testing immediately. Keep its ID in the
+    /// pending group until confirmation so a partial selection cannot succeed.
+    mutating func exclude(_ id: UInt32) {
+        targets.exclude(id)
+        if hoveredWindowID == id { hoveredWindowID = nil }
+    }
 
     /// Shift enters multi-select only while the pointer is up. A normal
     /// pointer gesture keeps its original mode even if Shift is pressed later.
@@ -217,6 +225,8 @@ struct FinepinWindowSelectionController {
         let ids = selection.take()
         isSelectingMultiple = false
         hoveredWindowID = nil
-        return ids.isEmpty ? .ignored : .confirmed(ids)
+        guard !ids.isEmpty else { return .ignored }
+        guard Set(targets.selected(ids).map(\.id)) == ids else { return .selectionFailed }
+        return .confirmed(ids)
     }
 }

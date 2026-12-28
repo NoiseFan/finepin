@@ -24,11 +24,54 @@ struct WindowSelectionTests {
         #expect(targets.highlight(at: CGPoint(x: 80, y: 50), on: display) == nil)
     }
 
+    @Test func invisibleAndExcludedWindowsDoNotObscureTheFrozenStack() {
+        let point = CGPoint(x: 80, y: 50)
+        var targets = FinepinWindowTargets(frontToBack: [
+            .init(id: 1, bounds: front, visible: false),
+            .init(id: 2, bounds: front, excluded: true),
+            .init(id: 4, bounds: front, minimized: true),
+            .init(id: 5, bounds: front, fullyTransparent: true, blockingSurface: true),
+            .init(id: 3, bounds: back)
+        ])
+        #expect(targets.target(at: point, from: display) == .window(3))
+        #expect(targets.highlight(at: point, on: display) == back)
+        targets.exclude(3)
+        #expect(targets.target(at: point, from: display) == .desktop)
+        #expect(targets.highlight(at: point, on: display) == nil)
+    }
+
+    @Test func undersizedVisibleWindowsBlockBothTheBackWindowAndDesktop() {
+        for size in [CGSize(width: 39, height: 60), CGSize(width: 60, height: 39)] {
+            let bounds = CGRect(origin: CGPoint(x: 60, y: 40), size: size)
+            let targets = FinepinWindowTargets(frontToBack: [
+                .init(id: 1, bounds: bounds), .init(id: 2, bounds: back)
+            ])
+            for point in [CGPoint(x: 80, y: 50), CGPoint(x: 65, y: 50)] {
+                #expect(targets.target(at: point, from: display) == .blocked)
+                #expect(targets.highlight(at: point, on: display) == nil)
+            }
+        }
+    }
+
+    @Test func frozenHighlightsClipToDisplayLocalCoordinatesInBackToFrontOrder() {
+        let secondary = CGRect(x: 100, y: 20, width: 120, height: 80)
+        let targets = stackedTargets()
+        let point = CGPoint(x: 0, y: 30)
+        #expect(targets.target(at: point, from: secondary) == .window(1))
+        let clippedFront = CGRect(x: 0, y: 10, width: 20, height: 70)
+        #expect(targets.highlight(at: point, on: secondary) == clippedFront)
+        #expect(targets.highlights(for: [1, 2], on: secondary) == [
+            CGRect(x: 0, y: 20, width: 70, height: 60), clippedFront
+        ])
+    }
+
     @Test func candidateThresholdUsesBothWindowSides() {
         let narrow = FinepinWindowTargets.Entry(id: 1, bounds: CGRect(x: 0, y: 0, width: 39, height: 60))
         let wide = FinepinWindowTargets.Entry(id: 2, bounds: CGRect(x: 50, y: 0, width: 40, height: 60))
         #expect(!narrow.isSelectable)
         #expect(wide.isSelectable)
+        #expect(!FinepinWindowTargets.Entry(id: 3, bounds: CGRect(x: 0, y: 0, width: 60, height: 39)).isSelectable)
+        #expect(FinepinWindowTargets.Entry(id: 4, bounds: CGRect(x: 0, y: 0, width: 60, height: 40)).isSelectable)
     }
 
     @Test func shiftClicksToggleWindowsAndReleaseConfirmsTheRemainingSet() {
@@ -166,6 +209,48 @@ struct WindowSelectionTests {
         #expect(controller.endPointer(at: CGPoint(x: 120, y: 50), display: display, displayID: 1,
                                       shiftHeld: true) == .confirmed([1]))
         #expect(controller.selectedWindowIDs.isEmpty)
+    }
+
+    @Test func closingASelectedWindowRejectsTheWholeGroupAndAllowsRetry() {
+        var controller = selectingFrontWindow()
+        let exposed = CGPoint(x: 150, y: 70)
+        controller.beginPointer(at: exposed, display: display, displayID: 1, shiftHeld: true)
+        #expect(controller.endPointer(at: exposed, display: display, displayID: 1,
+                                      shiftHeld: true) == .toggled([1, 2]))
+        controller.exclude(1)
+        controller.exclude(1)
+        #expect(controller.releaseShift() == .selectionFailed)
+        #expect(controller.selectedWindowIDs.isEmpty)
+        #expect(controller.selection.displayID == nil)
+        #expect(!controller.isSelectingMultiple)
+        #expect(controller.releaseShift() == .ignored)
+
+        let overlap = CGPoint(x: 80, y: 50)
+        controller.updatePointer(at: overlap, display: display, displayID: 1)
+        #expect(controller.hoveredWindowID == 2)
+        controller.beginPointer(at: overlap, display: display, displayID: 1, shiftHeld: false)
+        #expect(controller.endPointer(at: overlap, display: display, displayID: 1, shiftHeld: false) == .confirmed([2]))
+    }
+
+    @Test func closingAnUnselectedCandidateClearsHoverWithoutInvalidatingTheGroup() {
+        var controller = selectingFrontWindow()
+        let point = CGPoint(x: 150, y: 70)
+        controller.updatePointer(at: point, display: display, displayID: 1)
+        #expect(controller.hoveredWindowID == 2)
+        controller.exclude(2)
+        #expect(controller.hoveredWindowID == nil)
+        #expect(controller.setShiftHeld(false) == .confirmed([1]))
+    }
+
+    @Test func closingAWindowDuringDeferredConfirmationCannotProduceAPartialResult() {
+        var controller = selectingFrontWindow()
+        let point = CGPoint(x: 150, y: 70)
+        controller.beginPointer(at: point, display: display, displayID: 1, shiftHeld: true)
+        #expect(controller.releaseShift() == .ignored)
+        controller.exclude(1)
+        #expect(controller.endPointer(at: point, display: display, displayID: 1, shiftHeld: false) == .selectionFailed)
+        #expect(controller.selectedWindowIDs.isEmpty)
+        #expect(!controller.isSelectingMultiple)
     }
 
     private func selectingFrontWindow(on screen: CGRect? = nil) -> FinepinWindowSelectionController {
