@@ -134,6 +134,21 @@ run_security import-private-key import "$traditional_private_key" -f openssl -t 
 if [[ "$ci_keychain" == true ]]; then
     run_security set-key-partition-list set-key-partition-list -S apple-tool:,apple:,codesign: -s \
         -k "$keychain_password" "$keychain" >/dev/null
+    certificate_details=$(perl -e 'alarm 30; exec @ARGV' security find-certificate -a -Z \
+        -c "$FINEPIN_SIGN_IDENTITY" "$keychain" 2>&1) || {
+        printf '%s\n' 'Finepin signing certificate lookup failed or timed out.' >&2
+        exit 1
+    }
+    identity_hash=$(awk '/SHA-1 hash:/ { print $3; exit }' <<<"$certificate_details")
+    if [[ -z "$identity_hash" ]]; then
+        printf '%s\n' 'Finepin signing certificate SHA-1 was not found in the ephemeral keychain.' >&2
+        exit 1
+    fi
+    export FINEPIN_SIGNING_KEYCHAIN="$keychain" FINEPIN_SIGNING_IDENTITY_HASH="$identity_hash"
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+        printf 'FINEPIN_SIGNING_KEYCHAIN=%s\n' "$keychain" >> "$GITHUB_ENV"
+        printf 'FINEPIN_SIGNING_IDENTITY_HASH=%s\n' "$identity_hash" >> "$GITHUB_ENV"
+    fi
 fi
 if [[ "$ci_keychain" == true ]]; then
     # A hosted job must not invoke the interactive trust prompt. The imported
@@ -143,11 +158,13 @@ else
     run_security add-trusted-cert add-trusted-cert -d -r trustRoot -k "$keychain" "$certificate" >/dev/null
 fi
 
-if ! identity_hash=$(finepin_signing_identity_hash); then
+if [[ "$ci_keychain" == true ]]; then
+    :
+elif ! identity_hash=$(finepin_signing_identity_hash); then
     printf '%s\n' 'Finepin Signing was imported, but macOS did not expose one valid codesigning identity.' >&2
     exit 1
 fi
-if [[ -z "$identity_hash" ]]; then
+if [[ "$ci_keychain" != true && -z "$identity_hash" ]]; then
     printf '%s\n' 'Finepin Signing was imported, but macOS did not expose a valid codesigning identity.' >&2
     exit 1
 fi

@@ -48,6 +48,11 @@ cp -R Resources/*.lproj "$app/Contents/Resources/"
 rm -rf "$app/Contents/Resources/icon"
 mkdir -p "$app/Contents/Resources/icon"
 cp Resources/icon/*.svg "$app/Contents/Resources/icon/"
-codesign --force --timestamp=none --sign "$FINEPIN_SIGN_IDENTITY_HASH" "$app"
+codesign_args=(--force --timestamp=none)
+if [[ -n "${FINEPIN_SIGNING_KEYCHAIN:-}" ]]; then
+    codesign_args+=(--keychain "$FINEPIN_SIGNING_KEYCHAIN")
+fi
+codesign_args+=(--sign "$FINEPIN_SIGN_IDENTITY_HASH" "$app")
+codesign "${codesign_args[@]}"
 codesign --verify --deep --strict --requirements='identifier "dev.finepin.app"' "$app"
 printf '%s\n' "$app"
