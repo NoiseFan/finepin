@@ -158,8 +158,10 @@ check_for_chinese_characters() {
 
     is_exempt_chinese_file "$relative" && return 0
 
+    # Use explicit Han ideograph blocks. Perl's platform Unicode property alias
+    # may classify shared punctuation such as U+00B7 as Han on system runtimes.
     if output=$(CHINESE_RELATIVE="$relative" perl -CSD -ne '
-        if (/([\p{Han}])/u) {
+        if (/([\x{3400}-\x{4DBF}\x{4E00}-\x{9FFF}\x{F900}-\x{FAFF}])/u) {
             chomp;
             print "$ENV{CHINESE_RELATIVE}:$. match=$1 content=$_\n";
             $found = 1;
@@ -172,7 +174,7 @@ check_for_chinese_characters() {
     fi
 
     if ((status == 1)); then
-        fail "$relative: Chinese/CJK character found"$'\n'"$output"
+        fail "$relative: Han ideograph found"$'\n'"$output"
     else
         fail "$relative: Chinese character scan failed"$'\n'"$output"
     fi

@@ -1,0 +1,74 @@
+name: macOS CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: macos-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    # Use the repository's supported GitHub-hosted macOS 15 label.
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select full Xcode toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n 1)
+          test -n "$xcode_app" || { echo 'A full Xcode.app installation is required.' >&2; exit 1; }
+          sudo xcode-select --switch "$xcode_app/Contents/Developer"
+          test -x "$(xcode-select -p)/usr/bin/xcodebuild"
+          xcodebuild -version
+          xcrun swift --version
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+
+      - name: Report TCC prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'The CI cases below are non-interactive and do not require Accessibility or Screen Recording TCC grants.'
+          echo 'Future menu-bar E2E cases require Accessibility for the test controller and Finepin.'
+          echo 'Future region-capture E2E cases require Screen Recording for Finepin and the test controller.'
+          echo 'TCC grants cannot be created by this workflow. A self-hosted runner must be pre-authorized, or those desktop cases stay planned.'
+
+      - name: Lint and lint fixtures
+        run: bash scripts/lint.sh --self-test
+
+      - name: Run Xcode unit tests
+        run: bash scripts/test.sh
+
+      - name: Test Finepin signing command wrapper
+        run: FINEPIN_SIGNING_SELF_TEST=true bash scripts/setup-signing.sh
+
+      - name: Prepare Finepin signing identity
+        # The job uses a throwaway keychain and the imported certificate hash.
+        run: bash scripts/setup-signing.sh
+
+      - name: Build and validate app bundle
+        run: |
+          bash scripts/build.sh
+          bash scripts/check.sh
+
+      - name: Discover E2E cases
+        run: bash scripts/e2e.sh --list
+
+      - name: Run ready E2E case
+        run: bash scripts/e2e.sh --case app.launch.identity
+
+      - name: Clean up Finepin CI keychain
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${FINEPIN_CI_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$FINEPIN_CI_KEYCHAIN" || true
+          fi
