@@ -1,0 +1,157 @@
+import AppKit
+
+/// A presentational toolbar. The capture session owns the meaning of each action.
+@MainActor
+final class ShotToolbar: NSView {
+    private let performAction: (ShotToolbarAction) -> Void
+    private var buttons: [ShotToolbarAction: NSButton] = [:]
+    private var toolButtons: [ShotToolbarTool: NSButton] = [:]
+    private var dividers: [NSView] = []
+    private var buttonActions: [ObjectIdentifier: ShotToolbarAction] = [:]
+    private(set) var state = ShotToolbarState()
+
+    init(allowsScrolling: Bool = true, perform: @escaping (ShotToolbarAction) -> Void) {
+        self.performAction = perform
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(srgbRed: 41 / 255, green: 45 / 255, blue: 52 / 255, alpha: 1).cgColor
+        layer?.cornerRadius = 12
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.13).cgColor
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(String(localized: "toolbar.accessibility"))
+        build(allowsScrolling: allowsScrolling)
+        update(state: state)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    var preferredSize: CGSize {
+        let size = ShotToolbarLayout.size(buttonCount: toolButtons.count + buttons.count, dividerCount: dividers.count)
+        return CGSize(width: size.width, height: size.height)
+    }
+
+    func update(state: ShotToolbarState) {
+        self.state = state
+        for (tool, button) in toolButtons {
+            let selected = tool == state.selectedTool
+            button.contentTintColor = selected ? .controlAccentColor : .white.withAlphaComponent(0.9)
+            button.setAccessibilityValue(selected ? String(localized: "toolbar.selected") : nil)
+        }
+        buttons[.undo]?.isEnabled = state.canUndo
+        buttons[.redo]?.isEnabled = state.canRedo
+        buttons[.scroll]?.isEnabled = state.canScroll
+        for output in ShotToolbarOutput.allCases { buttons[.output(output)]?.isEnabled = state.canOutput }
+    }
+
+    override func layout() {
+        var x = ShotToolbarLayout.horizontalInset
+        for (index, view) in subviews.enumerated() {
+            if view is NSButton {
+                view.frame = CGRect(x: x, y: 4, width: ShotToolbarLayout.buttonSide, height: ShotToolbarLayout.buttonSide)
+                x += ShotToolbarLayout.buttonSide
+            } else {
+                view.frame = CGRect(x: x, y: ShotToolbarLayout.dividerInset,
+                                    width: ShotToolbarLayout.dividerWidth,
+                                    height: ShotToolbarLayout.toolbarHeight - 2 * ShotToolbarLayout.dividerInset)
+                x += ShotToolbarLayout.dividerWidth
+            }
+            if index < subviews.count - 1 { x += ShotToolbarLayout.interButtonSpacing }
+        }
+    }
+
+    private func build(allowsScrolling: Bool) {
+        for tool in ShotToolbarTool.allCases {
+            addTool(tool)
+        }
+        addDivider()
+        addButton(.undo, key: "toolbar.undo", icon: ShotIcons.load(named: "Undo"), symbol: "arrow.uturn.backward")
+        addButton(.redo, key: "toolbar.redo", icon: ShotIcons.load(named: "Redo"), symbol: "arrow.uturn.forward")
+        addDivider()
+        addButton(.cancel, key: "toolbar.cancel", icon: ShotIcons.load(named: "Close"), symbol: "xmark")
+        if allowsScrolling { addButton(.scroll, key: "toolbar.scroll", icon: ShotIcons.load(named: "ScrollingCapture"), symbol: "macwindow.badge.plus") }
+        addButton(.output(.editor), key: "toolbar.editor", icon: ShotIcons.load(output: .editor), symbol: "macwindow")
+        addButton(.output(.save), key: "toolbar.save", icon: ShotIcons.load(output: .save), symbol: "folder")
+        addButton(.output(.saveAs), key: "toolbar.saveAs", icon: ShotIcons.load(output: .saveAs), symbol: "square.and.arrow.down")
+        addButton(.output(.copy), key: "toolbar.copy", icon: ShotIcons.load(output: .copy), symbol: "doc.on.doc")
+    }
+
+    private func addTool(_ tool: ShotToolbarTool) {
+        let button = makeButton(.tool(tool), title: String(localized: "toolbar.tool.\(tool.rawValue)"), icon: ShotIcons.load(tool: tool), symbol: tool.symbol)
+        toolButtons[tool] = button
+        addSubview(button)
+    }
+
+    private func addButton(_ action: ShotToolbarAction, key: String, icon: NSImage?, symbol: String) {
+        let button = makeButton(action, title: String(localized: .init(key)), icon: icon, symbol: symbol)
+        buttons[action] = button
+        addSubview(button)
+    }
+
+    private func makeButton(_ action: ShotToolbarAction, title: String, icon: NSImage?, symbol: String) -> NSButton {
+        let image = icon
+            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            ?? NSImage(size: NSSize(width: ShotToolbarLayout.iconSide, height: ShotToolbarLayout.iconSide))
+        let button = NSButton(image: image, target: self, action: #selector(buttonPressed(_:)))
+        button.identifier = NSUserInterfaceItemIdentifier(action.identifier)
+        button.toolTip = title
+        button.imagePosition = NSControl.ImagePosition.imageOnly
+        button.isBordered = false
+        button.contentTintColor = NSColor.white.withAlphaComponent(0.9)
+        button.setAccessibilityElement(true)
+        button.setAccessibilityRole(.button)
+        button.setAccessibilityLabel(title)
+        addAction(action, to: button)
+        return button
+    }
+
+    private func addAction(_ action: ShotToolbarAction, to button: NSButton) {
+        buttonActions[ObjectIdentifier(button)] = action
+    }
+
+    @objc private func buttonPressed(_ sender: NSButton) {
+        guard let action = buttonActions[ObjectIdentifier(sender)] else { return }
+        performAction(action)
+    }
+
+    private func addDivider() {
+        let divider = NSView()
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        dividers.append(divider)
+        addSubview(divider)
+    }
+}
+
+private extension ShotToolbarTool {
+    var symbol: String {
+        switch self {
+        case .rectangle: "rectangle"
+        case .circle: "circle"
+        case .line: "line.diagonal"
+        case .arrow: "arrow.up.right"
+        case .pen: "pencil.tip"
+        case .highlighter: "highlighter"
+        case .mosaic: "square.grid.3x3"
+        case .regionHighlight: "rectangle.dashed"
+        case .text: "textformat"
+        case .number: "1.circle"
+        }
+    }
+}
+
+private extension ShotToolbarAction {
+    var identifier: String {
+        switch self {
+        case .tool(let tool): "tool.\(tool.rawValue)"
+        case .undo: "undo"
+        case .redo: "redo"
+        case .cancel: "cancel"
+        case .scroll: "scroll"
+        case .output(let output): "output.\(output.rawValue)"
+        }
+    }
+}

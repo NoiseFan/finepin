@@ -53,4 +53,10 @@ grep -Fqx 'Identifier=dev.finepin.app' <<<"$signature_details"
 designated_requirement=$(finepin_designated_requirement "$app")
 [[ "$designated_requirement" == *'identifier "dev.finepin.app"'* ]]
 [[ -n "$designated_requirement" ]]
+icon_count=$(find "$app/Contents/Resources/icon" -maxdepth 1 -type f -name '*.svg' | wc -l | tr -d ' ')
+[[ "$icon_count" -eq 22 ]]
+while IFS= read -r icon; do
+    [[ -s "$icon" ]]
+    grep -q '<svg' "$icon"
+done < <(find "$app/Contents/Resources/icon" -maxdepth 1 -type f -name '*.svg' | sort)
 shasum -a 256 "$binary"

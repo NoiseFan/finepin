@@ -41,10 +41,13 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$module_cache"
 rm -rf "$app/Contents/_CodeSignature"
 find "$app/Contents" -name '*.cstemp' -type f -delete
 xcrun swiftc -swift-version 6 -module-cache-path "$module_cache" \
-    Sources/FinepinCore/MenuBarConfiguration.swift Sources/FinepinCore/LastSelectionStore.swift Sources/FinepinCore/WindowSelection.swift Sources/FinepinCore/MagnifierCore.swift Sources/*.swift \
+    Sources/FinepinCore/MenuBarConfiguration.swift Sources/FinepinCore/LastSelectionStore.swift Sources/FinepinCore/WindowSelection.swift Sources/FinepinCore/MagnifierCore.swift Sources/FinepinCore/ShotToolbarModel.swift Sources/*.swift \
     -o "$app/Contents/MacOS/Finepin"
 cp Info.plist "$app/Contents/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
+rm -rf "$app/Contents/Resources/icon"
+mkdir -p "$app/Contents/Resources/icon"
+cp Resources/icon/*.svg "$app/Contents/Resources/icon/"
 codesign --force --timestamp=none --sign "$FINEPIN_SIGN_IDENTITY_HASH" "$app"
 codesign --verify --deep --strict --requirements='identifier "dev.finepin.app"' "$app"
 printf '%s\n' "$app"
