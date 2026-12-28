@@ -22,16 +22,17 @@ script_dir=$(cd "$(dirname "$0")" && pwd -P)
 source "$script_dir/signing.sh"
 
 run_security() {
-    local operation="$1"
-    shift
-    if ! perl -e 'alarm 30; exec @ARGV' security "$operation" "$@"; then
-        printf 'Finepin signing security operation failed or timed out: %s\n' "$operation" >&2
+    local label="$1"
+    local command="$2"
+    shift 2
+    if ! perl -e 'alarm 30; exec @ARGV' security "$command" "$@"; then
+        printf 'Finepin signing security operation failed or timed out: %s (%s)\n' "$label" "$command" >&2
         return 1
     fi
 }
 
 if [[ "${FINEPIN_SIGNING_SELF_TEST:-}" == true ]]; then
-    run_security list-keychains -d user >/dev/null
+    run_security self-test list-keychains -d user >/dev/null
     printf '%s\n' 'FINEPIN_SIGNING_SELF_TEST_PASS'
     exit 0
 fi
@@ -63,15 +64,15 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     ci_keychain=true
     keychain="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/finepin-signing.keychain-db"
     keychain_password=$(openssl rand -hex 32)
-    run_security delete-keychain "$keychain" >/dev/null 2>&1 || true
-    run_security create-keychain -p "$keychain_password" "$keychain" >/dev/null
-    run_security set-keychain-settings -lut 21600 "$keychain" >/dev/null
-    run_security unlock-keychain -p "$keychain_password" "$keychain" >/dev/null
+    run_security delete-keychain delete-keychain "$keychain" >/dev/null 2>&1 || true
+    run_security create-keychain create-keychain -p "$keychain_password" "$keychain" >/dev/null
+    run_security set-keychain-settings set-keychain-settings -lut 21600 "$keychain" >/dev/null
+    run_security unlock-keychain unlock-keychain -p "$keychain_password" "$keychain" >/dev/null
     keychains=("$keychain")
     if [[ -f "$HOME/Library/Keychains/login.keychain-db" ]]; then
         keychains+=("$HOME/Library/Keychains/login.keychain-db")
     fi
-    run_security list-keychains -d user -s "${keychains[@]}" >/dev/null
+    run_security list-keychains list-keychains -d user -s "${keychains[@]}" >/dev/null
     if [[ -n "${GITHUB_ENV:-}" ]]; then
         printf 'FINEPIN_CI_KEYCHAIN=%s\n' "$keychain" >> "$GITHUB_ENV"
     fi
