@@ -77,6 +77,28 @@ final class EditorHandoffCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(coordinator.transition(second), .failed(.transitionAlreadyFinished))
         XCTAssertEqual(coordinator.phase, .ready(sessionID: sessionID))
+        XCTAssertEqual(coordinator.acceptedHandoff, first)
+    }
+
+    func testCoordinatorRetainsTheFirstPayloadWhenTheReadyOutcomeIsDiscarded() throws {
+        var coordinator = EditorHandoffCoordinator()
+        let first = try handoff()
+        _ = coordinator.transition(first)
+
+        XCTAssertEqual(coordinator.acceptedHandoff?.selection, first.selection)
+        XCTAssertEqual(coordinator.acceptedHandoff?.history, first.history)
+        XCTAssertEqual(coordinator.acceptedHandoff?.style, first.style)
+        XCTAssertEqual(coordinator.acceptedHandoff?.draft, first.draft)
+        XCTAssertEqual(coordinator.acceptedHandoff?.focus, first.focus)
+
+        let later = try AnnotationHandoff(
+            sessionID: UUID(uuidString: "33333333-3333-3333-3333-333333333333")!,
+            source: .quickActions, destination: .editor, imageSize: imageSize,
+            selection: try .init(x: 20, y: 30, width: 200, height: 100),
+            history: history, draft: nil, style: style, focus: .canvas
+        )
+        XCTAssertEqual(coordinator.transition(later), .failed(.transitionAlreadyFinished))
+        XCTAssertEqual(coordinator.acceptedHandoff, first)
     }
 
     func testTheSameSessionCannotBeAcceptedAfterASessionRecordIsSeeded() throws {

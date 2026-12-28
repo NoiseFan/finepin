@@ -27,7 +27,7 @@ public struct EditorHandoffCoordinator: Sendable {
     }
 
     public private(set) var phase: Phase = .idle
-    private var acceptedSessionID: UUID?
+    public private(set) var acceptedHandoff: AnnotationHandoff?
 
     public init() {}
 
@@ -55,11 +55,7 @@ public struct EditorHandoffCoordinator: Sendable {
         guard draftFocusMatches(handoff) else {
             return fail(.draftFocusMismatch)
         }
-        guard acceptedSessionID != handoff.sessionID else {
-            return fail(.duplicateSession)
-        }
-
-        acceptedSessionID = handoff.sessionID
+        acceptedHandoff = handoff
         phase = .ready(sessionID: handoff.sessionID)
         return .ready(handoff)
     }
