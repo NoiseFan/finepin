@@ -96,6 +96,9 @@ final class SelectionOverlayView: NSView {
         wantsLayer = true
         magnifierSampler = MagnifierSampler(image: image)
 #if DEBUG
+        Self.validateMagnifierZoomKeyMapping()
+#endif
+#if DEBUG
         Self.validateShortcutHintLayout()
 #endif
     }
@@ -312,9 +315,9 @@ final class SelectionOverlayView: NSView {
             onFullScreen(event)
         case 15 where modifiers.isEmpty:
             onRestore(event)
-        case 24 where modifiers.isEmpty, 27 where modifiers.isEmpty:
+        case 24 where modifiers.isEmpty || modifiers == .shift:
             onZoomIn()
-        case 20 where modifiers.isEmpty:
+        case 27 where modifiers.isEmpty:
             onZoomOut()
         case 8 where modifiers.isEmpty:
             onCopyColor()
@@ -335,6 +338,27 @@ final class SelectionOverlayView: NSView {
         }
         needsDisplay = true
     }
+
+#if DEBUG
+    static func magnifierZoomDirection(keyCode: UInt16,
+                                       modifiers: NSEvent.ModifierFlags) -> Bool? {
+        let allowed = modifiers.intersection(.deviceIndependentFlagsMask)
+        switch keyCode {
+        case 24 where allowed.isEmpty || allowed == .shift: return true
+        case 27 where allowed.isEmpty: return false
+        default: return nil
+        }
+    }
+
+    static func validateMagnifierZoomKeyMapping() {
+        assert(magnifierZoomDirection(keyCode: 24, modifiers: []) == true)
+        assert(magnifierZoomDirection(keyCode: 24, modifiers: .shift) == true)
+        assert(magnifierZoomDirection(keyCode: 27, modifiers: []) == false)
+        assert(magnifierZoomDirection(keyCode: 20, modifiers: []) == nil)
+        assert(magnifierZoomDirection(keyCode: 24, modifiers: .command) == nil)
+        assert(magnifierZoomDirection(keyCode: 27, modifiers: .option) == nil)
+    }
+#endif
 
     func changeMagnifierZoom(increasing: Bool) {
         magnifierZoom = increasing ? magnifierZoom.zoomIn() : magnifierZoom.zoomOut()

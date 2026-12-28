@@ -173,6 +173,7 @@ final class RegionCaptureController: NSObject {
             if $0 !== panel { otherView.selection = nil }
         }
         view.selection = selectedRect
+        view.setMagnifierVisible(false)
         panel.orderFrontRegardless()
     }
 
@@ -191,6 +192,7 @@ final class RegionCaptureController: NSObject {
         panels.forEach {
             guard let view = $0.contentView as? SelectionOverlayView else { return }
             view.selection = nil
+            view.setMagnifierVisible(true)
             view.showsWaitingHint = true
         }
     }
@@ -429,6 +431,7 @@ final class RegionCaptureController: NSObject {
               selection.height > 0,
               selectedDisplay == view.displayID else { return }
         view.selection = selection
+        view.setMagnifierVisible(false)
         presentSavePanel(for: view.image, selection: selection, in: view.bounds)
     }
 
