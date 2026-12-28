@@ -100,7 +100,6 @@ final class RegionCaptureController: NSObject {
         if let firstDisplay = captured.first.flatMap({ displaySnapshots[$0.1] }) {
             captureSession.begin(display: firstDisplay)
         }
-        makeWindowSelectionController()
         panels = captured.map { screen, displayID, image in
             let panel = SelectionOverlayPanel(frame: screen.frame)
             let view = SelectionOverlayView(image: image,
