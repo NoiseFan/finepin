@@ -232,6 +232,17 @@ struct WindowSelectionTests {
         #expect(controller.endPointer(at: overlap, display: display, displayID: 1, shiftHeld: false) == .confirmed([2]))
     }
 
+    @Test func excludingTwoClosedWindowsKeepsBothOutOfTheRetryCandidates() {
+        var controller = selectingFrontWindow()
+        controller.exclude(1)
+        controller.exclude(2)
+
+        #expect(controller.releaseShift() == .selectionFailed)
+        #expect(controller.selectedWindowIDs.isEmpty)
+        controller.updatePointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1)
+        #expect(controller.hoveredWindowID == nil)
+    }
+
     @Test func closingAnUnselectedCandidateClearsHoverWithoutInvalidatingTheGroup() {
         var controller = selectingFrontWindow()
         let point = CGPoint(x: 150, y: 70)

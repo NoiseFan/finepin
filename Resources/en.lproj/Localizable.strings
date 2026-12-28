@@ -14,6 +14,7 @@
 "capture.window.failure.message" = "A selected window is no longer available. Finepin cleared the window group and returned to selection.";
 "capture.window.failure.dismiss" = "OK";
 "capture.window.pending" = "Window selected. Complete window capture is not available yet.";
+"capture.window.ready" = "Window image ready · Enter copy · ⌘S save · ⌘O open in system image editor";
 "toolbar.accessibility" = "Screenshot toolbar";
 "toolbar.selected" = "Selected";
 "toolbar.undo" = "Undo";

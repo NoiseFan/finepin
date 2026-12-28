@@ -63,6 +63,11 @@ final class SelectionOverlayView: NSView {
             needsDisplay = true
         }
     }
+    var previewImage: CGImage? {
+        didSet {
+            needsDisplay = true
+        }
+    }
 
     init(image: CGImage,
          displayID: CGDirectDisplayID,
@@ -125,9 +130,32 @@ final class SelectionOverlayView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
-        NSColor.black.withAlphaComponent(0.18).setFill()
-        dirtyRect.fill(using: .sourceOver)
+        if let previewImage {
+            NSColor.black.withAlphaComponent(0.78).setFill()
+            bounds.fill(using: .sourceOver)
+            let available = bounds.insetBy(dx: min(80, bounds.width * 0.08),
+                                           dy: min(80, bounds.height * 0.08))
+            let imageSize = CGSize(width: previewImage.width, height: previewImage.height)
+            let scale = min(available.width / max(imageSize.width, 1),
+                            available.height / max(imageSize.height, 1))
+            let previewSize = CGSize(width: imageSize.width * scale,
+                                     height: imageSize.height * scale)
+            let previewRect = CGRect(x: available.midX - previewSize.width / 2,
+                                     y: available.midY - previewSize.height / 2,
+                                     width: previewSize.width,
+                                     height: previewSize.height)
+            NSColor.white.setFill()
+            previewRect.fill(using: .sourceOver)
+            NSImage(cgImage: previewImage, size: previewSize).draw(in: previewRect)
+            NSColor.white.setStroke()
+            let border = NSBezierPath(rect: previewRect)
+            border.lineWidth = 2
+            border.stroke()
+        } else {
+            NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
+            NSColor.black.withAlphaComponent(0.18).setFill()
+            dirtyRect.fill(using: .sourceOver)
+        }
 
         if showsWaitingHint {
             let hint = String(localized: "capture.shortcut.hint")
@@ -144,7 +172,7 @@ final class SelectionOverlayView: NSView {
             }
         }
 
-        if windowSelectionMode, selection == nil {
+        if (windowSelectionMode && selection == nil) || previewImage != nil {
             for rect in selectedWindowRects {
                 NSColor.systemGreen.setStroke()
                 let path = NSBezierPath(rect: rect)

@@ -25,7 +25,10 @@ final class RegionCaptureController: NSObject {
     private var sessionActive = false
     private var sessionToken = UUID()
     private var snapshotTask: Task<Void, Never>?
+    private var windowCaptureTask: Task<Void, Never>?
     private var captureSession = RegionCaptureSession()
+    private var pendingEditorURL: URL?
+    private var editorCleanupTasks: [URL: Task<Void, Never>] = [:]
 
     @objc func captureRegion() {
         guard !sessionActive else { return }
@@ -218,6 +221,8 @@ final class RegionCaptureController: NSObject {
     }
 
     private func clearSelection() {
+        windowCaptureTask?.cancel()
+        windowCaptureTask = nil
         if let pendingCaptureURL {
             try? FileManager.default.removeItem(at: pendingCaptureURL)
             self.pendingCaptureURL = nil
@@ -240,6 +245,8 @@ final class RegionCaptureController: NSObject {
         panels.forEach {
             guard let view = $0.contentView as? SelectionOverlayView else { return }
             view.selection = nil
+            view.previewImage = nil
+            view.windowSelectionMessage = nil
             view.setMagnifierVisible(true)
             view.showsWaitingHint = true
         }
@@ -309,23 +316,28 @@ final class RegionCaptureController: NSObject {
         case let .confirmed(ids):
             let token = sessionToken
             hideAllMagnifiers()
-            Task { @MainActor [weak self] in
+            windowCaptureTask?.cancel()
+            windowCaptureTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard let image = await self.captureWindowImage(ids: ids),
-                      self.isCurrentSession(token) else {
-                    if self.isCurrentSession(token) { self.handleWindowCaptureFailure() }
+                defer { self.windowCaptureTask = nil }
+                let image = await self.captureWindowImage(ids: ids, token: token)
+                guard !Task.isCancelled, self.isCurrentSession(token) else {
+                    return
+                }
+                guard let image else {
+                    self.handleWindowCaptureFailure()
                     return
                 }
                 self.pendingWindowCaptureImage = image
                 for panel in self.panels {
                     guard let view = panel.contentView as? SelectionOverlayView else { continue }
                     view.windowSelectionMode = false
+                    view.previewImage = image
                     view.selectedWindowRects = []
                     view.hoveredWindowRect = nil
-                    view.windowSelectionMessage = nil
+                    view.windowSelectionMessage = String(localized: "capture.window.ready")
                     view.showsWaitingHint = false
                 }
-                self.presentWindowSavePanel(for: image)
             }
         case .selectionFailed:
             clearWindowSelectionState()
@@ -337,24 +349,29 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    private func captureWindowImage(ids: Set<UInt32>) async -> CGImage? {
-        guard !ids.isEmpty else { return nil }
+    private func captureWindowImage(ids: Set<UInt32>, token: UUID) async -> CGImage? {
+        guard !ids.isEmpty, isCurrentSession(token), !Task.isCancelled else { return nil }
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false,
                                                                             onScreenWindowsOnly: true)
         } catch {
-            NSLog("Finepin: unable to enumerate windows for capture: \(error)")
+            if !Task.isCancelled { NSLog("Finepin: unable to enumerate windows for capture: \(error)") }
             return nil
         }
+        guard isCurrentSession(token), !Task.isCancelled else { return nil }
 
         let contentWindows = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
         let selectedEntries = windowEntries.filter { ids.contains($0.id) }
         guard selectedEntries.count == ids.count else { return nil }
         let windows: [FinepinWindowCaptureWindow]
         do {
+            guard isCurrentSession(token), !Task.isCancelled else { return nil }
             windows = try selectedEntries.compactMap { entry in
                 guard let contentWindow = contentWindows[entry.id] else { return nil }
+                // ScreenCaptureKit does not expose a separately measured shadow
+                // alpha frame here. Keep the metadata estimate explicit until a
+                // desktop pixel readback proves the coordinate conversion.
                 let renderedFrame = contentWindow.frame.union(entry.bounds)
                 let center = CGPoint(x: renderedFrame.midX, y: renderedFrame.midY)
                 let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
@@ -366,7 +383,7 @@ final class RegionCaptureController: NSObject {
                     renderedFrame: renderedFrame,
                     screenIdentifier: "display-\(displayID)",
                     backingScale: screen?.backingScaleFactor ?? 1,
-                    shadowSource: .nativeCapture)
+                    shadowSource: .explicit)
             }
             .sorted { lhs, rhs in
                 guard let left = windowEntries.firstIndex(where: { $0.id == lhs.id }),
@@ -391,6 +408,7 @@ final class RegionCaptureController: NSObject {
 
         var images: [UInt32: CGImage] = [:]
         for placement in plan.placements {
+            guard isCurrentSession(token), !Task.isCancelled else { return nil }
             guard let contentWindow = contentWindows[placement.id] else { return nil }
             let filter = SCContentFilter(desktopIndependentWindow: contentWindow)
             let configuration = SCStreamConfiguration()
@@ -402,9 +420,10 @@ final class RegionCaptureController: NSObject {
                     contentFilter: filter,
                     configuration: configuration)
             } catch {
-                NSLog("Finepin: failed to capture window \(placement.id): \(error)")
+                if !Task.isCancelled { NSLog("Finepin: failed to capture window \(placement.id): \(error)") }
                 return nil
             }
+            guard isCurrentSession(token), !Task.isCancelled else { return nil }
         }
 
         let pixelSize = plan.canvasPixelSize
@@ -488,20 +507,31 @@ final class RegionCaptureController: NSObject {
         if alert.runModal() == .alertFirstButtonReturn, let image = pendingWindowCaptureImage {
             presentWindowSavePanel(for: image)
         } else {
+            removePendingWindowCaptureURL()
             clearWindowSelectionState()
         }
+    }
+
+    private func removePendingWindowCaptureURL() {
+        guard let pendingWindowCaptureURL else { return }
+        try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
+        self.pendingWindowCaptureURL = nil
     }
 
     private func clearWindowSelectionState() {
         windowGestureActive = false
         for panel in panels {
             guard let view = panel.contentView as? SelectionOverlayView else { continue }
-            view.windowSelectionMode = windowSelectionController != nil
+            view.windowSelectionMode = pendingWindowCaptureImage == nil
+                && windowSelectionController != nil
+            view.previewImage = pendingWindowCaptureImage
             view.selectedWindowRects = []
             view.hoveredWindowRect = nil
-            view.windowSelectionMessage = nil
-            view.setMagnifierVisible(true)
-            if selectedRect == nil { view.showsWaitingHint = true }
+            view.windowSelectionMessage = pendingWindowCaptureImage == nil
+                ? nil
+                : String(localized: "capture.window.ready")
+            view.setMagnifierVisible(pendingWindowCaptureImage == nil)
+            view.showsWaitingHint = pendingWindowCaptureImage == nil && selectedRect == nil
         }
     }
 
@@ -559,12 +589,12 @@ final class RegionCaptureController: NSObject {
                            as? [[String: Any]] ?? []).compactMap {
             $0[kCGWindowNumber as String] as? UInt32
         })
+        var updated = controller
         for entry in windowEntries where !liveIDs.contains(entry.id) {
-            closedSelected = closedSelected || controller.selectedWindowIDs.contains(entry.id)
-            var updated = controller
+            closedSelected = closedSelected || updated.selectedWindowIDs.contains(entry.id)
             updated.exclude(entry.id)
-            windowSelectionController = updated
         }
+        windowSelectionController = updated
         if closedSelected, let action = windowSelectionController?.releaseShift() {
             handleWindowAction(action)
             updateWindowHighlights()
@@ -839,13 +869,13 @@ final class RegionCaptureController: NSObject {
 
     private func copyWindowCapture(_ image: CGImage) {
         guard let data = pngData(image: image) else {
-            presentWindowCaptureFailure()
+            handleWindowCaptureFailure()
             return
         }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         guard pasteboard.setData(data, forType: .png) else {
-            presentWindowCaptureFailure()
+            handleWindowCaptureFailure()
             return
         }
         endSession()
@@ -868,14 +898,17 @@ final class RegionCaptureController: NSObject {
             image = nil
         }
         guard let image, let url = writeTemporaryPNG(image: image) else {
-            presentWindowCaptureFailure()
+            handleWindowCaptureFailure()
             return
         }
+        pendingEditorURL = url
         guard NSWorkspace.shared.open(url) else {
-            try? FileManager.default.removeItem(at: url)
-            presentWindowCaptureFailure()
+            removePendingEditorURL()
+            handleWindowCaptureFailure()
             return
         }
+        scheduleEditorCleanup(for: url)
+        pendingEditorURL = nil
         endSession()
     }
 
@@ -911,8 +944,45 @@ final class RegionCaptureController: NSObject {
     }
 
     private func handleWindowCaptureFailure() {
+        windowCaptureTask?.cancel()
+        windowCaptureTask = nil
+        removePendingEditorURL()
+        pendingWindowCaptureImage = nil
+        if let pendingWindowCaptureURL {
+            try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
+            self.pendingWindowCaptureURL = nil
+        }
         clearWindowSelectionState()
         presentWindowCaptureFailure()
+    }
+
+    private func removePendingEditorURL() {
+        guard let pendingEditorURL else { return }
+        try? FileManager.default.removeItem(at: pendingEditorURL)
+        self.pendingEditorURL = nil
+    }
+
+    private func scheduleEditorCleanup(for url: URL) {
+        editorCleanupTasks[url]?.cancel()
+        editorCleanupTasks[url] = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+            } catch {
+                return
+            }
+            try? FileManager.default.removeItem(at: url)
+            self?.editorCleanupTasks[url] = nil
+        }
+    }
+
+    private func removeAllEditorTemporaryFiles() {
+        let scheduledURLs = Array(editorCleanupTasks.keys)
+        editorCleanupTasks.values.forEach { $0.cancel() }
+        editorCleanupTasks.removeAll()
+        for url in scheduledURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+        removePendingEditorURL()
     }
 
     private func endSession() {
@@ -923,6 +993,9 @@ final class RegionCaptureController: NSObject {
     private func clearSessionState() -> NSRunningApplication? {
         snapshotTask?.cancel()
         snapshotTask = nil
+        windowCaptureTask?.cancel()
+        windowCaptureTask = nil
+        removePendingEditorURL()
         savePanel?.orderOut(nil)
         savePanel = nil
         panels.forEach { $0.orderOut(nil) }
@@ -955,6 +1028,7 @@ final class RegionCaptureController: NSObject {
     }
 
     func cleanupForTermination() {
+        removeAllEditorTemporaryFiles()
         _ = clearSessionState()
     }
 
