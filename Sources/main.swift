@@ -1,17 +1,36 @@
 import AppKit
 
-let menuConfiguration = MenuBarConfiguration.default
+@MainActor
+private final class FinepinAppDelegate: NSObject, NSApplicationDelegate {
+    private let regionCapture = RegionCaptureController()
+    private var statusItem: NSStatusItem!
+    private let menuConfiguration = MenuBarConfiguration.default
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.title = String(localized: .init(menuConfiguration.appNameLocalizationKey))
+
+        let menu = NSMenu()
+        let captureItem = menu.addItem(withTitle: String(localized: "menu.captureRegion"),
+                                       action: #selector(RegionCaptureController.captureRegion), keyEquivalent: "")
+        captureItem.target = regionCapture
+        menu.addItem(.separator())
+        let quit = menu.addItem(withTitle: String(localized: .init(menuConfiguration.quitLocalizationKey)),
+                               action: #selector(NSApplication.terminate(_:)),
+                               keyEquivalent: menuConfiguration.quitKeyEquivalent)
+        quit.target = application
+        statusItem.menu = menu
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        regionCapture.cleanupForTermination()
+    }
+}
+
 let application = NSApplication.shared
-let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-statusItem.button?.title = String(localized: .init(menuConfiguration.appNameLocalizationKey))
-
-let menu = NSMenu()
-let quit = menu.addItem(
-    withTitle: String(localized: .init(menuConfiguration.quitLocalizationKey)),
-    action: #selector(NSApplication.terminate(_:)),
-    keyEquivalent: menuConfiguration.quitKeyEquivalent
-)
-quit.target = application
-statusItem.menu = menu
-
+private let delegate = FinepinAppDelegate()
+application.delegate = delegate
 application.run()
