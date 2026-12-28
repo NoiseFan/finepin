@@ -21,14 +21,28 @@ script_dir=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=signing.sh
 source "$script_dir/signing.sh"
 
-if identity_hash=$(finepin_signing_identity_hash); then
+run_security() {
+    local operation="$1"
+    shift
+    if ! perl -e 'alarm 30; exec @ARGV' security "$@"; then
+        printf 'Finepin signing security operation failed or timed out: %s\n' "$operation" >&2
+        return 1
+    fi
+}
+
+identity_status=0
+identity_hash=$(finepin_signing_identity_hash) || identity_status=$?
+if ((identity_status == 0)); then
     if [[ -n "$identity_hash" ]]; then
         printf 'Reusing Finepin signing identity "%s" (%s).\n' "$FINEPIN_SIGN_IDENTITY" "$identity_hash"
         exit 0
     fi
-else
+elif ((identity_status == 2)); then
     printf 'More than one valid codesigning identity is named "%s". Resolve the duplicate manually.\n' "$FINEPIN_SIGN_IDENTITY" >&2
     exit 2
+else
+    printf 'Cannot query Finepin signing identities without an interactive security prompt.\n' >&2
+    exit 1
 fi
 
 if ! command -v openssl >/dev/null 2>&1; then
@@ -43,15 +57,15 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     ci_keychain=true
     keychain="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/finepin-signing.keychain-db"
     keychain_password=$(openssl rand -hex 32)
-    security delete-keychain "$keychain" >/dev/null 2>&1 || true
-    security create-keychain -p "$keychain_password" "$keychain" >/dev/null
-    security set-keychain-settings -lut 21600 "$keychain" >/dev/null
-    security unlock-keychain -p "$keychain_password" "$keychain" >/dev/null
+    run_security delete-keychain "$keychain" >/dev/null 2>&1 || true
+    run_security create-keychain -p "$keychain_password" "$keychain" >/dev/null
+    run_security set-keychain-settings -lut 21600 "$keychain" >/dev/null
+    run_security unlock-keychain -p "$keychain_password" "$keychain" >/dev/null
     keychains=("$keychain")
     if [[ -f "$HOME/Library/Keychains/login.keychain-db" ]]; then
         keychains+=("$HOME/Library/Keychains/login.keychain-db")
     fi
-    security list-keychains -d user -s "${keychains[@]}" >/dev/null
+    run_security list-keychains -d user -s "${keychains[@]}" >/dev/null
     if [[ -n "${GITHUB_ENV:-}" ]]; then
         printf 'FINEPIN_CI_KEYCHAIN=%s\n' "$keychain" >> "$GITHUB_ENV"
     fi
@@ -107,14 +121,14 @@ if ! openssl rsa -traditional -in "$private_key" -out "$traditional_private_key"
     fi
 fi
 
-security import "$certificate" -f x509 -t cert -k "$keychain" -T /usr/bin/codesign >/dev/null
-security import "$traditional_private_key" -f openssl -t priv -k "$keychain" \
+run_security import-certificate import "$certificate" -f x509 -t cert -k "$keychain" -T /usr/bin/codesign >/dev/null
+run_security import-private-key import "$traditional_private_key" -f openssl -t priv -k "$keychain" \
     -T /usr/bin/codesign >/dev/null
 if [[ "$ci_keychain" == true ]]; then
-    security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+    run_security set-key-partition-list set-key-partition-list -S apple-tool:,apple:,codesign: -s \
         -k "$keychain_password" "$keychain" >/dev/null
 fi
-security add-trusted-cert -d -r trustRoot -k "$keychain" "$certificate" >/dev/null
+run_security add-trusted-cert add-trusted-cert -d -r trustRoot -k "$keychain" "$certificate" >/dev/null
 
 if ! identity_hash=$(finepin_signing_identity_hash); then
     printf '%s\n' 'Finepin Signing was imported, but macOS did not expose one valid codesigning identity.' >&2

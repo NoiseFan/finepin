@@ -6,7 +6,9 @@ FINEPIN_SIGN_IDENTITY='Finepin Signing'
 
 finepin_signing_identity_hash() {
     local identity_name="$FINEPIN_SIGN_IDENTITY"
-    security find-identity -v -p codesigning 2>/dev/null |
+    local identity_output
+    identity_output=$(perl -e 'alarm 30; exec @ARGV' security find-identity -v -p codesigning 2>/dev/null) || return 3
+    printf '%s\n' "$identity_output" |
         awk -v expected="$identity_name" '
             index($0, "\"" expected "\"") {
                 count += 1
