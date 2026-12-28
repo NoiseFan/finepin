@@ -135,8 +135,88 @@
         "选中窗口关闭时整组失败并返回选择状态",
         "完整窗口取图、阴影和白底仍属于后续适配，当前不宣称桌面通过"
       ]
-    }
-    ,{
+    },
+    {
+      "id": "capture.window.complete-image",
+      "title": "确认窗口后生成完整窗口图",
+      "status": "planned",
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session"],
+      "steps": [
+        "准备带标题栏、内容区和已知颜色标记的测试窗口",
+        "进入窗口截图并确认单个窗口",
+        "等待窗口图生成后读取预览或编辑器画布"
+      ],
+      "assertions": [
+        "输出覆盖窗口完整边界而不是冻结桌面上的矩形裁剪",
+        "标题栏、内容区和已知颜色标记的像素均可读",
+        "生成失败时不会把部分图像作为成功输出"
+      ]
+    },
+    {
+      "id": "capture.window.occlusion-cross-screen",
+      "title": "验证遮挡命中和跨屏窗口",
+      "status": "planned",
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session", "multi-display"],
+      "steps": [
+        "在两块显示器上准备相互重叠的窗口，并让前窗遮挡后窗的一部分",
+        "分别移动指针到前窗、后窗露出区、阻挡层和跨屏边界",
+        "确认候选高亮后记录命中的窗口和目标显示器"
+      ],
+      "assertions": [
+        "阻挡层和不可选窗口不会穿透命中后方窗口",
+        "跨屏窗口的坐标、像素尺寸和目标屏缩放比例保持一致",
+        "窗口命中不会因为浮层或显示器切换而错配窗口 ID"
+      ]
+    },
+    {
+      "id": "capture.window.shadow-white-background",
+      "title": "验证窗口阴影和白色背景",
+      "status": "planned",
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session"],
+      "steps": [
+        "准备带原生阴影的测试窗口并确认窗口截图",
+        "读取输出位图四周的边界像素和背景像素",
+        "比较阴影边缘与窗口内容的层叠顺序"
+      ],
+      "assertions": [
+        "窗口输出包含可观察的原生阴影范围",
+        "阴影以外的背景为不透明 sRGB #FFFFFF",
+        "白底不会覆盖窗口内容或把阴影绘制到错误层级"
+      ]
+    },
+    {
+      "id": "capture.window.outputs",
+      "title": "验证窗口复制、保存和编辑器输出",
+      "status": "planned",
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session", "clipboard", "save-panel", "editor"],
+      "steps": [
+        "确认单窗口和 Shift 多窗口后分别选择复制、保存和打开编辑器",
+        "读取剪贴板中的 PNG、保存面板生成的文件和编辑器画布",
+        "比较三种输出的尺寸、像素和窗口集合"
+      ],
+      "assertions": [
+        "复制和保存产生可读的完整窗口 PNG",
+        "编辑器打开同一张窗口图且没有退回冻结桌面裁剪",
+        "三种输出使用同一窗口集合和同一阴影/白底规则"
+      ]
+    },
+    {
+      "id": "capture.window.failure-recovery",
+      "title": "窗口关闭或取图失败后恢复",
+      "status": "planned",
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session"],
+      "steps": [
+        "确认一个窗口后在成图前关闭其中一扇窗口，观察失败提示",
+        "触发一次取图失败并记录选择状态、焦点和窗口高亮",
+        "重新选择窗口并完成一次成功输出"
+      ],
+      "assertions": [
+        "关闭或失败会整组拒绝，不生成部分窗口图",
+        "提示结束后选择器和应用焦点恢复到可继续使用的状态",
+        "重试可以重新预选和确认窗口，旧失败不会污染下一次会话"
+      ]
+    },
+    {
       "id": "capture.region.magnifier-eyedropper",
       "title": "冻结底图放大镜与取色",
       "status": "planned",

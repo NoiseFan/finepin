@@ -21,6 +21,7 @@ private enum RunnerError: Error, CustomStringConvertible {
     case invalidManifest(String)
     case missingCase(String)
     case unsupportedCase(E2ECase)
+    case blockedCases([String])
     case missingApp(URL)
     case invalidApp(String)
     case launchFailed(String)
@@ -34,6 +35,8 @@ private enum RunnerError: Error, CustomStringConvertible {
         case .unsupportedCase(let testCase):
             let requirements = testCase.requires.joined(separator: ", ")
             return "CASE_BLOCKED id=\(testCase.id) status=\(testCase.status) requires=\(requirements)"
+        case .blockedCases(let ids):
+            return "CASE_BLOCKED summary=\(ids.joined(separator: ","))"
         case .missingApp(let url):
             return "CASE_BLOCKED reason=missing-built-app path=\(url.path)"
         }
@@ -54,7 +57,10 @@ struct FinepinE2E {
             case .list:
                 printList(plan)
             case .run(let ids):
-                try run(ids: ids, from: plan, root: root)
+                let blocked = try run(ids: ids, from: plan, root: root)
+                if !blocked.isEmpty {
+                    throw RunnerError.blockedCases(blocked)
+                }
             }
         } catch let error as RunnerError {
             fputs("\(error)\n", stderr)
@@ -73,6 +79,10 @@ struct FinepinE2E {
             let plan = try JSONDecoder().decode(PlanFile.self, from: data)
             guard plan.schemaVersion == 1, plan.suite == "finepin", !plan.cases.isEmpty else {
                 throw RunnerError.invalidManifest("Unsupported or empty E2E plan manifest at \(url.path)")
+            }
+            let validStatuses = Set(["ready", "planned", "blocked"])
+            guard plan.cases.allSatisfy({ validStatuses.contains($0.status) }) else {
+                throw RunnerError.invalidManifest("E2E plan contains an unsupported case status at \(url.path)")
             }
             return plan
         } catch let error as RunnerError {
@@ -95,7 +105,7 @@ struct FinepinE2E {
         }
     }
 
-    private static func run(ids: [String], from plan: PlanFile, root: URL) throws {
+    private static func run(ids: [String], from plan: PlanFile, root: URL) throws -> [String] {
         var selected: [E2ECase] = []
         for id in (ids.isEmpty ? plan.cases.map(\.id) : ids) {
             guard let testCase = plan.cases.first(where: { $0.id == id }) else {
@@ -104,15 +114,20 @@ struct FinepinE2E {
             selected.append(testCase)
         }
 
+        var blockedIDs: [String] = []
         for testCase in selected {
             print("CASE_START id=\(testCase.id) title=\(testCase.title)")
             print("CASE_STATUS status=\(testCase.status)")
             if testCase.status != "ready" {
-                throw RunnerError.unsupportedCase(testCase)
+                let requirements = testCase.requires.joined(separator: ",")
+                print("CASE_BLOCKED id=\(testCase.id) status=\(testCase.status) requires=\(requirements) reason=not-ready")
+                blockedIDs.append(testCase.id)
+                continue
             }
             try runLaunchIdentity(testCase, root: root)
             print("CASE_PASS id=\(testCase.id)")
         }
+        return blockedIDs
     }
 
     private static func runLaunchIdentity(_ testCase: E2ECase, root: URL) throws {
@@ -166,7 +181,7 @@ struct FinepinE2E {
 
     private static func exitCode(for error: RunnerError) -> Int32 {
         switch error {
-        case .unsupportedCase, .missingApp:
+        case .unsupportedCase, .blockedCases, .missingApp:
             return 3
         case .missingCase, .usage:
             return 2
