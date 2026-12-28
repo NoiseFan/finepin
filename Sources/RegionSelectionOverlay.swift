@@ -22,6 +22,11 @@ final class SelectionOverlayPanel: NSPanel {
 
 @MainActor
 final class SelectionOverlayView: NSView {
+    struct ShortcutHintLayout {
+        let textRect: CGRect
+        let backgroundRect: CGRect
+    }
+
     let image: CGImage
     let displayID: CGDirectDisplayID
     private let onDrag: (CGRect) -> Void
@@ -57,6 +62,9 @@ final class SelectionOverlayView: NSView {
         self.onConfirm = onConfirm
         super.init(frame: .zero)
         wantsLayer = true
+#if DEBUG
+        Self.validateShortcutHintLayout()
+#endif
     }
 
     required init?(coder: NSCoder) { nil }
@@ -75,10 +83,13 @@ final class SelectionOverlayView: NSView {
                 .font: NSFont.systemFont(ofSize: 13, weight: .medium),
                 .foregroundColor: NSColor.white
             ]
-            let hintRect = CGRect(x: 24, y: 24, width: 180, height: 22)
-            NSColor.black.withAlphaComponent(0.72).setFill()
-            hintRect.insetBy(dx: -10, dy: -5).fill(using: .sourceOver)
-            (hint as NSString).draw(in: hintRect, withAttributes: attributes)
+            if let layout = Self.shortcutHintLayout(text: hint, bounds: bounds, attributes: attributes) {
+                NSColor.black.withAlphaComponent(0.72).setFill()
+                layout.backgroundRect.fill(using: .sourceOver)
+                (hint as NSString).draw(with: layout.textRect,
+                                        options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                        attributes: attributes)
+            }
         }
 
         guard let selection else { return }
@@ -91,6 +102,45 @@ final class SelectionOverlayView: NSView {
         path.lineWidth = 2
         path.stroke()
     }
+
+    static func shortcutHintLayout(text: String,
+                                   bounds: CGRect,
+                                   attributes: [NSAttributedString.Key: Any]) -> ShortcutHintLayout? {
+        let horizontalInset: CGFloat = 24
+        let verticalInset: CGFloat = 24
+        let textPadding: CGFloat = 20
+        let maximumTextWidth = bounds.width - horizontalInset * 2 - textPadding
+        let maximumTextHeight = bounds.height - verticalInset * 2 - 10
+        guard maximumTextWidth > 0, maximumTextHeight > 0 else { return nil }
+        let measured = (text as NSString).boundingRect(
+            with: CGSize(width: maximumTextWidth, height: maximumTextHeight),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attributes
+        ).integral
+        guard measured.width > 0, measured.height > 0, measured.height <= maximumTextHeight else { return nil }
+        let textRect = CGRect(x: horizontalInset,
+                              y: horizontalInset,
+                              width: min(maximumTextWidth, measured.width),
+                              height: measured.height)
+        let backgroundRect = textRect.insetBy(dx: -10, dy: -5)
+        guard bounds.contains(backgroundRect) else { return nil }
+        return ShortcutHintLayout(textRect: textRect, backgroundRect: backgroundRect)
+    }
+
+#if DEBUG
+    static func validateShortcutHintLayout() {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: NSColor.white
+        ]
+        assert(shortcutHintLayout(text: "Press F for full screen · R to restore last region",
+                                  bounds: CGRect(x: 0, y: 0, width: 25, height: 29),
+                                  attributes: attributes) == nil)
+        assert(shortcutHintLayout(text: "按 F 选择全屏 · R 恢复上次选区",
+                                  bounds: CGRect(x: 0, y: 0, width: 240, height: 180),
+                                  attributes: attributes) != nil)
+    }
+#endif
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
