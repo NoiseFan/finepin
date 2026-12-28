@@ -31,7 +31,7 @@ final class SelectionOverlayView: NSView {
     let displayID: CGDirectDisplayID
     private let onDrag: (CGRect) -> Void
     private let onClick: (CGPoint) -> Void
-    private let onPointerDown: (CGPoint, Bool) -> Void
+    private let onPointerDown: (CGPoint, Bool) -> Bool
     private let onPointerMove: (CGPoint) -> Void
     private let onPointerUp: (CGPoint, Bool) -> Bool
     private let onShiftChanged: (Bool) -> Void
@@ -41,11 +41,13 @@ final class SelectionOverlayView: NSView {
     private let onConfirm: () -> Void
     private var dragStart: CGPoint?
     private var isDragging = false
+    private var windowGestureOwned = false
     private var trackingArea: NSTrackingArea?
     var showsWaitingHint = true { didSet { needsDisplay = true } }
     var windowSelectionMode = false { didSet { needsDisplay = true } }
     var selectedWindowRects: [CGRect] = [] { didSet { needsDisplay = true } }
     var hoveredWindowRect: CGRect? { didSet { needsDisplay = true } }
+    var windowSelectionMessage: String? { didSet { needsDisplay = true } }
     var selection: CGRect? {
         didSet {
             needsDisplay = true
@@ -56,7 +58,7 @@ final class SelectionOverlayView: NSView {
          displayID: CGDirectDisplayID,
          onDrag: @escaping (CGRect) -> Void,
          onClick: @escaping (CGPoint) -> Void,
-         onPointerDown: @escaping (CGPoint, Bool) -> Void,
+         onPointerDown: @escaping (CGPoint, Bool) -> Bool,
          onPointerMove: @escaping (CGPoint) -> Void,
          onPointerUp: @escaping (CGPoint, Bool) -> Bool,
          onShiftChanged: @escaping (Bool) -> Void,
@@ -132,6 +134,16 @@ final class SelectionOverlayView: NSView {
                 path.setLineDash([6, 4], count: 2, phase: 0)
                 path.stroke()
             }
+            if let windowSelectionMessage {
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                    .foregroundColor: NSColor.white
+                ]
+                let rect = CGRect(x: 24, y: 24, width: bounds.width - 48, height: 22)
+                NSColor.black.withAlphaComponent(0.72).setFill()
+                rect.insetBy(dx: -10, dy: -5).fill(using: .sourceOver)
+                (windowSelectionMessage as NSString).draw(in: rect, withAttributes: attributes)
+            }
         }
 
         guard let selection else { return }
@@ -188,13 +200,16 @@ final class SelectionOverlayView: NSView {
         window?.makeFirstResponder(self)
         dragStart = convert(event.locationInWindow, from: nil)
         isDragging = false
-        onPointerDown(dragStart ?? .zero, event.modifierFlags.contains(.shift))
+        windowGestureOwned = onPointerDown(dragStart ?? .zero, event.modifierFlags.contains(.shift))
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = dragStart else { return }
         let current = convert(event.locationInWindow, from: nil)
-        onPointerMove(current)
+        if windowGestureOwned {
+            onPointerMove(current)
+            return
+        }
         if !isDragging {
             let distance = hypot(current.x - start.x, current.y - start.y)
             guard distance >= 4 else { return }
@@ -210,9 +225,12 @@ final class SelectionOverlayView: NSView {
         defer { dragStart = nil; isDragging = false }
         guard let start = dragStart else { return }
         let current = convert(event.locationInWindow, from: nil)
-        let consumed = onPointerUp(current, event.modifierFlags.contains(.shift))
+        let consumed = windowGestureOwned && onPointerUp(current, event.modifierFlags.contains(.shift))
+        windowGestureOwned = false
         let distance = hypot(current.x - start.x, current.y - start.y)
-        if isDragging || distance >= 4 {
+        if consumed {
+            return
+        } else if isDragging || distance >= 4 {
             onDrag(CGRect(x: min(start.x, current.x),
                           y: min(start.y, current.y),
                           width: abs(current.x - start.x),

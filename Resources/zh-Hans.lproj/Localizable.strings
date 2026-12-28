@@ -13,3 +13,4 @@
 "capture.window.failure.title" = "无法截取窗口";
 "capture.window.failure.message" = "所选窗口已不可用。Finepin 已清除本组窗口并返回选择状态。";
 "capture.window.failure.dismiss" = "好";
+"capture.window.pending" = "已选择窗口，完整窗口截图功能尚未接入。";
