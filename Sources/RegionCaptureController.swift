@@ -1,83 +1,173 @@
 import AppKit
 import CoreGraphics
+import ImageIO
+import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 @MainActor
 final class RegionCaptureController: NSObject {
-    private var process: Process?
+    private var panels: [SelectionOverlayPanel] = []
+    private var snapshots: [CGDirectDisplayID: CGImage] = [:]
+    private var selectedDisplay: CGDirectDisplayID?
+    private var selectedRect: CGRect?
+    private var savePanel: NSSavePanel?
+    private var originApplication: NSRunningApplication?
+    private var sessionActive = false
 
     @objc func captureRegion() {
-        guard process == nil else { return }
+        guard !sessionActive else { return }
         guard hasScreenRecordingAccess() else { return }
-
-        startCapture(to: temporaryCaptureURL())
+        sessionActive = true
+        beginSession()
     }
 
     private func hasScreenRecordingAccess() -> Bool {
-        guard !CGPreflightScreenCaptureAccess() else { return true }
-
-        let alert = NSAlert()
-        alert.messageText = String(localized: "capture.permission.title")
-        alert.informativeText = String(localized: "capture.permission.message")
-        alert.addButton(withTitle: String(localized: "capture.permission.openSettings"))
-        alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
-        if alert.runModal() == .alertFirstButtonReturn,
-           let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(settingsURL)
+        guard CGPreflightScreenCaptureAccess() else {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "capture.permission.title")
+            alert.informativeText = String(localized: "capture.permission.message")
+            alert.addButton(withTitle: String(localized: "capture.permission.openSettings"))
+            alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
+            if alert.runModal() == .alertFirstButtonReturn,
+               let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(settingsURL)
+            }
+            return false
         }
-        return false
+        return true
     }
 
-    private func temporaryCaptureURL() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("Finepin-\(UUID().uuidString)")
-            .appendingPathExtension("png")
+    private func beginSession() {
+        originApplication = NSWorkspace.shared.frontmostApplication
+        Task { @MainActor [weak self] in await self?.captureSnapshots() }
     }
 
-    private func startCapture(to url: URL) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-x", "-i", "-s", "-t", "png", url.path]
-        process.terminationHandler = { [weak self] process in
-            Task { @MainActor in
-                guard let self, self.process === process else { return }
-                self.process = nil
-                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                guard process.terminationStatus == 0, size > 0 else {
-                    try? FileManager.default.removeItem(at: url)
+    private func captureSnapshots() async {
+        let screens = NSScreen.screens
+        let captured: [(NSScreen, CGDirectDisplayID, CGImage)]
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            var result: [(NSScreen, CGDirectDisplayID, CGImage)] = []
+            for screen in screens {
+                guard let displayID = displayID(for: screen),
+                      let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                    cancelSession()
                     return
                 }
-                self.presentSavePanel(for: url)
+                let filter = SCContentFilter(display: display, excludingWindows: [])
+                let configuration = SCStreamConfiguration()
+                configuration.width = display.width
+                configuration.height = display.height
+                configuration.showsCursor = false
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+                result.append((screen, displayID, image))
             }
+            captured = result
+        } catch {
+            NSLog("Finepin: failed to capture display snapshots: \(error)")
+            cancelSession()
+            return
         }
 
-        self.process = process
-        do {
-            try process.run()
-        } catch {
-            self.process = nil
-            try? FileManager.default.removeItem(at: url)
-            NSLog("Finepin: failed to start region capture: \(error)")
+        snapshots = Dictionary(uniqueKeysWithValues: captured.map { ($0.1, $0.2) })
+        panels = captured.map { screen, displayID, image in
+            let panel = SelectionOverlayPanel(frame: screen.frame)
+            let view = SelectionOverlayView(image: image,
+                                            displayID: displayID,
+                                            onDrag: { [weak self, weak panel] rect in
+                                                self?.updateSelection(rect, on: panel)
+                                            },
+                                            onClick: { [weak self, weak panel] in
+                                                self?.selectFullScreen(on: panel)
+                                            },
+                                            onCancel: { [weak self] in self?.cancelSession() },
+                                            onConfirm: { [weak self, weak panel] in
+                                                self?.confirmSelection(on: panel)
+                                            })
+            panel.contentView = view
+            panel.makeKeyAndOrderFront(nil)
+            return panel
         }
+        panels.forEach { $0.orderFrontRegardless() }
     }
 
-    private func presentSavePanel(for captureURL: URL) {
+    private func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        let key = NSDeviceDescriptionKey("NSScreenNumber")
+        return screen.deviceDescription[key] as? CGDirectDisplayID
+    }
+
+    private func updateSelection(_ rect: CGRect, on panel: SelectionOverlayPanel?) {
+        guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
+        selectedDisplay = view.displayID
+        selectedRect = rect.standardized.intersection(view.bounds)
+        view.selection = selectedRect
+        panels.filter { $0 !== panel }.forEach { $0.orderOut(nil) }
+        panel.orderFrontRegardless()
+    }
+
+    private func selectFullScreen(on panel: SelectionOverlayPanel?) {
+        guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
+        updateSelection(view.bounds, on: panel)
+        confirmSelection(on: panel)
+    }
+
+    private func confirmSelection(on panel: SelectionOverlayPanel?) {
+        guard let panel,
+              let view = panel.contentView as? SelectionOverlayView,
+              let selection = selectedRect,
+              selection.width > 0,
+              selection.height > 0,
+              selectedDisplay == view.displayID else { return }
+        view.selection = selection
+        presentSavePanel(for: view.image, selection: selection, in: view.bounds)
+    }
+
+    private func presentSavePanel(for image: CGImage, selection: CGRect, in bounds: CGRect) {
+        guard savePanel == nil, let captureURL = writeTemporaryPNG(image: image, selection: selection, in: bounds) else { return }
         let panel = NSSavePanel()
+        savePanel = panel
         panel.title = String(localized: "capture.save.title")
         panel.nameFieldStringValue = defaultFilename()
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         panel.begin { [weak self] response in
-            guard let self else {
-                try? FileManager.default.removeItem(at: captureURL)
-                return
+            Task { @MainActor in
+                guard let self else {
+                    try? FileManager.default.removeItem(at: captureURL)
+                    return
+                }
+                self.savePanel = nil
+                guard response == .OK, let destinationURL = panel.url else {
+                    try? FileManager.default.removeItem(at: captureURL)
+                    return
+                }
+                self.saveCapture(from: captureURL, to: destinationURL)
             }
-            guard response == .OK, let destinationURL = panel.url else {
-                try? FileManager.default.removeItem(at: captureURL)
-                return
-            }
-            self.saveCapture(from: captureURL, to: destinationURL)
         }
+    }
+
+    private func writeTemporaryPNG(image: CGImage, selection: CGRect, in bounds: CGRect) -> URL? {
+        let scaleX = CGFloat(image.width) / max(bounds.width, 1)
+        let scaleY = CGFloat(image.height) / max(bounds.height, 1)
+        let pixelRect = CGRect(x: selection.minX * scaleX,
+                               y: CGFloat(image.height) - selection.maxY * scaleY,
+                               width: selection.width * scaleX,
+                               height: selection.height * scaleY)
+            .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard pixelRect.width > 0, pixelRect.height > 0,
+              let cropped = image.cropping(to: pixelRect.integral) else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Finepin-\(UUID().uuidString)")
+            .appendingPathExtension("png")
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, cropped, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return url
     }
 
     private func saveCapture(from captureURL: URL, to destinationURL: URL) {
@@ -87,10 +177,29 @@ final class RegionCaptureController: NSObject {
             } else {
                 try FileManager.default.moveItem(at: captureURL, to: destinationURL)
             }
+            endSession()
         } catch {
             try? FileManager.default.removeItem(at: captureURL)
             NSLog("Finepin: failed to save region capture: \(error)")
         }
+    }
+
+    private func cancelSession() {
+        savePanel?.orderOut(nil)
+        savePanel = nil
+        endSession()
+    }
+
+    private func endSession() {
+        panels.forEach { $0.orderOut(nil) }
+        panels.removeAll()
+        snapshots.removeAll()
+        selectedDisplay = nil
+        selectedRect = nil
+        sessionActive = false
+        let application = originApplication
+        originApplication = nil
+        application?.activate()
     }
 
     private func defaultFilename() -> String {

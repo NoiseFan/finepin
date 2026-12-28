@@ -6,3 +6,4 @@
 "capture.permission.message" = "Finepin needs Screen Recording permission to capture a region. Enable it in System Settings, then try again.";
 "capture.permission.openSettings" = "Open System Settings";
 "capture.permission.cancel" = "Cancel";
+"capture.shortcut.hint" = "Press F for full screen";

@@ -6,3 +6,4 @@
 "capture.permission.message" = "Finepin 需要屏幕录制权限才能截取区域。请在系统设置中开启权限后重试。";
 "capture.permission.openSettings" = "打开系统设置";
 "capture.permission.cancel" = "取消";
+"capture.shortcut.hint" = "按 F 选择全屏";
