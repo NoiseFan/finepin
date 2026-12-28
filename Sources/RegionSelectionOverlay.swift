@@ -40,6 +40,7 @@ final class SelectionOverlayView: NSView {
     private let onCopyColor: () -> Void
     private let onCopyCapture: () -> Void
     private let onSaveCapture: () -> Void
+    private let onOpenEditor: () -> Void
     private let onFullScreen: (NSEvent) -> Void
     private let onRestore: (NSEvent) -> Void
     private let onCancel: () -> Void
@@ -76,6 +77,7 @@ final class SelectionOverlayView: NSView {
          onCopyColor: @escaping () -> Void,
          onCopyCapture: @escaping () -> Void,
          onSaveCapture: @escaping () -> Void,
+         onOpenEditor: @escaping () -> Void,
          onFullScreen: @escaping (NSEvent) -> Void,
          onRestore: @escaping (NSEvent) -> Void,
          onCancel: @escaping () -> Void) {
@@ -92,6 +94,7 @@ final class SelectionOverlayView: NSView {
         self.onCopyColor = onCopyColor
         self.onCopyCapture = onCopyCapture
         self.onSaveCapture = onSaveCapture
+        self.onOpenEditor = onOpenEditor
         self.onFullScreen = onFullScreen
         self.onRestore = onRestore
         self.onCancel = onCancel
@@ -328,6 +331,8 @@ final class SelectionOverlayView: NSView {
             onCopyCapture()
         case 1 where modifiers == .command:
             onSaveCapture()
+        case 31 where modifiers == .command:
+            onOpenEditor()
         default:
             super.keyDown(with: event)
         }
