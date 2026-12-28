@@ -24,7 +24,7 @@ source "$script_dir/signing.sh"
 run_security() {
     local operation="$1"
     shift
-    if ! perl -e 'alarm 30; exec @ARGV' security "$@"; then
+    if ! perl -e 'alarm 30; exec @ARGV' security "$operation" "$@"; then
         printf 'Finepin signing security operation failed or timed out: %s\n' "$operation" >&2
         return 1
     fi
