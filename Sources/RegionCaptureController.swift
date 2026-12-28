@@ -253,11 +253,23 @@ final class RegionCaptureController: NSObject {
                     String(localized: "capture.window.pending")
             }
         case .selectionFailed:
+            clearWindowSelectionState()
             let alert = NSAlert()
             alert.messageText = String(localized: "capture.window.failure.title")
             alert.informativeText = String(localized: "capture.window.failure.message")
             alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
             alert.runModal()
+        }
+    }
+
+    private func clearWindowSelectionState() {
+        windowGestureActive = false
+        for panel in panels {
+            guard let view = panel.contentView as? SelectionOverlayView else { continue }
+            view.selectedWindowRects = []
+            view.hoveredWindowRect = nil
+            view.windowSelectionMessage = nil
+            if selectedRect == nil { view.showsWaitingHint = true }
         }
     }
 
