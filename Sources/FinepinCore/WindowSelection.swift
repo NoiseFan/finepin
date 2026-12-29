@@ -1,5 +1,30 @@
 import CoreGraphics
 
+/// Converts window-server rectangles into the AppKit screen coordinate space
+/// used by the overlay panels. CoreGraphics window bounds use a top-left
+/// origin, while AppKit views use a bottom-left origin.
+enum FinepinWindowCoordinates {
+    static func appKitBounds(fromQuartzBounds bounds: CGRect,
+                             quartzDisplayBounds: CGRect,
+                             appKitDisplayFrame: CGRect) -> CGRect {
+        let scale = quartzDisplayBounds.width / max(appKitDisplayFrame.width, 1)
+        return CGRect(x: appKitDisplayFrame.minX
+                        + (bounds.minX - quartzDisplayBounds.minX) / scale,
+                      y: appKitDisplayFrame.minY
+                        + (quartzDisplayBounds.maxY - bounds.maxY) / scale,
+                      width: bounds.width / scale,
+                      height: bounds.height / scale)
+    }
+
+    static func appKitBounds(fromQuartzBounds bounds: CGRect,
+                             primaryDisplayMaxY: CGFloat) -> CGRect {
+        CGRect(x: bounds.minX,
+               y: primaryDisplayMaxY - bounds.maxY,
+               width: bounds.width,
+               height: bounds.height)
+    }
+}
+
 /// A frozen window entry used while a screenshot picker is waiting for input.
 /// Entries are ordered from front to back, matching the snapshot used for the
 /// picker background. Only visible surfaces participate in hit testing.

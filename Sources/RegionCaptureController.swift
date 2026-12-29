@@ -187,6 +187,35 @@ final class RegionCaptureController: NSObject {
         return screen.deviceDescription[key] as? CGDirectDisplayID
     }
 
+    private struct DisplayCoordinateSpace {
+        let quartzBounds: CGRect
+        let appKitFrame: CGRect
+    }
+
+    private func displayCoordinateSpaces() -> [DisplayCoordinateSpace] {
+        NSScreen.screens.compactMap { screen in
+            guard let id = displayID(for: screen) else { return nil }
+            return DisplayCoordinateSpace(quartzBounds: CGDisplayBounds(id),
+                                          appKitFrame: screen.frame)
+        }
+    }
+
+    private func appKitBounds(fromQuartzBounds bounds: CGRect,
+                              spaces: [DisplayCoordinateSpace]) -> CGRect {
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        if let space = spaces.first(where: { $0.quartzBounds.contains(center) }) {
+            return FinepinWindowCoordinates.appKitBounds(
+                fromQuartzBounds: bounds,
+                quartzDisplayBounds: space.quartzBounds,
+                appKitDisplayFrame: space.appKitFrame)
+        }
+        let primaryDisplayMaxY = NSScreen.main?.frame.maxY
+            ?? NSScreen.screens.map(\.frame.maxY).max()
+            ?? 0
+        return FinepinWindowCoordinates.appKitBounds(fromQuartzBounds: bounds,
+                                                     primaryDisplayMaxY: primaryDisplayMaxY)
+    }
+
     private func updateSelection(_ rect: CGRect, on panel: SelectionOverlayPanel?) {
         guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         let nextRect = rect.standardized.intersection(view.bounds)
@@ -364,6 +393,7 @@ final class RegionCaptureController: NSObject {
         let contentWindows = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
         let selectedEntries = windowEntries.filter { ids.contains($0.id) }
         guard selectedEntries.count == ids.count else { return nil }
+        let spaces = displayCoordinateSpaces()
         let windows: [FinepinWindowCaptureWindow]
         do {
             guard isCurrentSession(token), !Task.isCancelled else { return nil }
@@ -372,7 +402,9 @@ final class RegionCaptureController: NSObject {
                 // ScreenCaptureKit does not expose a separately measured shadow
                 // alpha frame here. Keep the metadata estimate explicit until a
                 // desktop pixel readback proves the coordinate conversion.
-                let renderedFrame = contentWindow.frame.union(entry.bounds)
+                let quartzRenderedFrame = contentWindow.frame
+                let renderedFrame = appKitBounds(fromQuartzBounds: quartzRenderedFrame,
+                                                 spaces: spaces).union(entry.bounds)
                 let center = CGPoint(x: renderedFrame.midX, y: renderedFrame.midY)
                 let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
                     ?? NSScreen.screens.first(where: { $0.frame.intersects(renderedFrame) })
@@ -604,11 +636,13 @@ final class RegionCaptureController: NSObject {
     private func makeWindowSelectionController() {
         let infos = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
             as? [[String: Any]] ?? []
+        let spaces = displayCoordinateSpaces()
         let currentPID = ProcessInfo.processInfo.processIdentifier
         windowEntries = infos.compactMap { info in
             guard let rawID = info[kCGWindowNumber as String] as? UInt32,
                   let boundsDictionary = info[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary) else { return nil }
+                  let quartzBounds = CGRect(dictionaryRepresentation: boundsDictionary) else { return nil }
+            let bounds = appKitBounds(fromQuartzBounds: quartzBounds, spaces: spaces)
             let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t
             guard ownerPID != currentPID else { return nil }
             let ownerName = info[kCGWindowOwnerName as String] as? String ?? ""
@@ -638,7 +672,9 @@ final class RegionCaptureController: NSObject {
                   let alpha = window[kCGWindowAlpha as String] as? CGFloat,
                   alpha > 0,
                   let boundsDictionary = window[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary) else { continue }
+                  let quartzBounds = CGRect(dictionaryRepresentation: boundsDictionary) else { continue }
+            let bounds = appKitBounds(fromQuartzBounds: quartzBounds,
+                                      spaces: displayCoordinateSpaces())
             let ownerName = window[kCGWindowOwnerName as String] as? String ?? ""
             let windowName = window[kCGWindowName as String] as? String ?? ""
             if ownerName == "Finder", windowName.isEmpty || windowName == "Desktop" { continue }

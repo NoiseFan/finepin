@@ -7,6 +7,23 @@ struct WindowSelectionTests {
     private let front = CGRect(x: 30, y: 30, width: 90, height: 70)
     private let back = CGRect(x: 70, y: 40, width: 100, height: 90)
 
+    @Test func quartzWindowBoundsConvertToAppKitBottomLeftCoordinates() {
+        let quartz = CGRect(x: 100, y: 400, width: 600, height: 300)
+        #expect(FinepinWindowCoordinates.appKitBounds(fromQuartzBounds: quartz,
+                                                       primaryDisplayMaxY: 2160)
+                == CGRect(x: 100, y: 1460, width: 600, height: 300))
+    }
+
+    @Test func quartzWindowBoundsConvertWithinSecondaryDisplayCoordinates() {
+        let quartzDisplay = CGRect(x: 3840, y: -1200, width: 2560, height: 1200)
+        let appKitDisplay = CGRect(x: 3840, y: 2160, width: 1280, height: 600)
+        let quartz = CGRect(x: 3960, y: -900, width: 400, height: 300)
+        #expect(FinepinWindowCoordinates.appKitBounds(fromQuartzBounds: quartz,
+                                                       quartzDisplayBounds: quartzDisplay,
+                                                       appKitDisplayFrame: appKitDisplay)
+                == CGRect(x: 3900, y: 2610, width: 200, height: 150))
+    }
+
     @Test func firstVisibleWindowWinsAndExposedBackWindowCanBePreselected() {
         let targets = stackedTargets()
         #expect(targets.target(at: CGPoint(x: 80, y: 50), from: display) == .window(1))
