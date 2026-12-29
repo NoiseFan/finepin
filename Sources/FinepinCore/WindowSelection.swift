@@ -58,10 +58,13 @@ struct FinepinWindowTargets {
         let bounds: CGRect
         enum Disposition { case skipped, blocking, selectable }
         let disposition: Disposition
+        let passThroughAreas: [CGRect]
         var isSelectable: Bool { disposition == .selectable }
 
         init(id: UInt32, bounds: CGRect, visible: Bool = true, excluded: Bool = false,
-             minimized: Bool = false, fullyTransparent: Bool = false, blockingSurface: Bool = false) {
+             minimized: Bool = false, fullyTransparent: Bool = false, blockingSurface: Bool = false,
+             passThroughAreas: [CGRect] = []) {
+            self.passThroughAreas = passThroughAreas
             self.id = id
             self.bounds = bounds
             if !visible || minimized || fullyTransparent || excluded {
@@ -115,7 +118,9 @@ struct FinepinWindowTargets {
 
     private func frontWindow(at point: CGPoint, from display: CGRect) -> Entry? {
         let location = CGPoint(x: display.minX + point.x, y: display.minY + point.y)
-        return frontToBack.first { $0.bounds.contains(location) }
+        return frontToBack.first { entry in
+            entry.bounds.contains(location) && !entry.passThroughAreas.contains { $0.contains(location) }
+        }
     }
 }
 
@@ -142,6 +147,8 @@ struct FinepinWindowSelection {
 struct FinepinWindowSelectionController {
     enum Action: Equatable {
         case ignored
+        case region(CGRect)
+        case desktop(CGPoint)
         case toggled(Set<UInt32>)
         case confirmed(Set<UInt32>)
         case selectionFailed
@@ -164,7 +171,7 @@ struct FinepinWindowSelectionController {
         var movedPastThreshold = false
     }
 
-    init(targets: FinepinWindowTargets, dragThreshold: CGFloat = 4) {
+    init(targets: FinepinWindowTargets, dragThreshold: CGFloat = RegionCaptureSession.dragThreshold) {
         self.targets = targets
         self.dragThreshold = dragThreshold
     }
@@ -212,22 +219,36 @@ struct FinepinWindowSelectionController {
         hoveredWindowID = nil
     }
 
-    mutating func movePointer(to point: CGPoint) {
-        guard var pointerDown else { return }
-        let distance = hypot(point.x - pointerDown.point.x, point.y - pointerDown.point.y)
-        if distance >= dragThreshold { pointerDown.movedPastThreshold = true }
-        self.pointerDown = pointerDown
+    @discardableResult
+    mutating func movePointer(to point: CGPoint, displayID: UInt32) -> CGRect? {
+        guard var down = pointerDown, down.displayID == displayID else { return nil }
+        if hypot(point.x - down.point.x, point.y - down.point.y) >= dragThreshold {
+            down.movedPastThreshold = true
+            pointerDown = down
+        }
+        guard down.movedPastThreshold, !down.shiftHeld else { return nil }
+        return RegionSelectionPolicy.finalDragRect(from: down.point, to: point, wasDragging: true)
     }
 
     mutating func endPointer(at point: CGPoint, display: CGRect, displayID: UInt32,
                              shiftHeld: Bool) -> Action {
         // Mouse-up can be the first event reporting a drag.
-        movePointer(to: point)
+        let region = movePointer(to: point, displayID: displayID)
         guard let pointerDown else { return .ignored }
         self.pointerDown = nil
         let shouldConfirm = pointerDown.shiftHeld && (!shiftHeld || shiftReleasePending)
         shiftReleasePending = false
+        if let region {
+            if region.isEmpty { updatePointer(at: point, display: display, displayID: displayID) }
+            return .region(region)
+        }
         let target = targets.target(at: point, from: display)
+        if !pointerDown.shiftHeld, pointerDown.displayID == displayID,
+           pointerDown.target == .desktop, target == .desktop,
+           RegionSelectionPolicy.shouldTreatAsClick(from: pointerDown.point, to: point,
+                                                     wasDragging: pointerDown.movedPastThreshold) {
+            return .desktop(point)
+        }
         guard !pointerDown.movedPastThreshold,
               pointerDown.displayID == displayID,
               selection.accepts(displayID),

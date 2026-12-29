@@ -56,6 +56,19 @@ struct WindowSelectionTests {
         #expect(targets.highlight(at: CGPoint(x: 80, y: 50), on: display) == nil)
     }
 
+    @Test func displaySizedDockOnlyBlocksTheReservedScreenEdges() {
+        let screen = CGRect(x: -240, y: 10, width: 240, height: 180)
+        let workArea = CGRect(x: -220, y: 30, width: 220, height: 145)
+        let targets = FinepinWindowTargets(frontToBack: [
+            .init(id: 1, bounds: screen, blockingSurface: true, passThroughAreas: [workArea]),
+            .init(id: 2, bounds: screen)
+        ])
+        #expect(targets.target(at: CGPoint(x: 80, y: 50), from: screen) == .window(2))
+        #expect(targets.target(at: CGPoint(x: 10, y: 50), from: screen) == .blocked)
+        #expect(targets.target(at: CGPoint(x: 80, y: 10), from: screen) == .blocked)
+        #expect(targets.target(at: CGPoint(x: 80, y: 170), from: screen) == .blocked)
+    }
+
     @Test func invisibleAndExcludedWindowsDoNotObscureTheFrozenStack() {
         let point = CGPoint(x: 80, y: 50)
         var targets = FinepinWindowTargets(frontToBack: [
@@ -147,7 +160,7 @@ struct WindowSelectionTests {
         var controller = FinepinWindowSelectionController(targets: stackedTargets())
         _ = controller.setShiftHeld(true)
         controller.beginPointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1, shiftHeld: true)
-        controller.movePointer(to: CGPoint(x: 84, y: 50))
+        controller.movePointer(to: CGPoint(x: 84, y: 50), displayID: 1)
         #expect(controller.endPointer(at: CGPoint(x: 84, y: 50), display: display, displayID: 1,
                                       shiftHeld: true) == .ignored)
         #expect(controller.selectedWindowIDs.isEmpty)
@@ -176,16 +189,57 @@ struct WindowSelectionTests {
                                       shiftHeld: true) == .toggled([2]))
     }
 
+    @Test func ordinaryDragStartsAtMouseDownEvenOverBlockedWindows() {
+        let start = CGPoint(x: 80, y: 50)
+        let end = CGPoint(x: 60, y: 80)
+        let region = CGRect(x: 60, y: 50, width: 20, height: 30)
+        let blocked = FinepinWindowTargets(frontToBack: [.init(id: 3, bounds: front, blockingSurface: true)])
+        for targets in [stackedTargets(), blocked, FinepinWindowTargets(frontToBack: [])] {
+            var controller = FinepinWindowSelectionController(targets: targets)
+            controller.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
+            #expect(controller.movePointer(to: end, displayID: 2) == nil)
+            #expect(controller.movePointer(to: end, displayID: 1) == region)
+            #expect(controller.endPointer(at: end, display: display, displayID: 1, shiftHeld: false)
+                    == .region(region))
+        }
+    }
+
     @Test func mouseUpChecksDistanceEvenWithoutMoveEvents() {
         var controller = FinepinWindowSelectionController(targets: stackedTargets())
         let start = CGPoint(x: 80, y: 50)
-        for end in [CGPoint(x: 84, y: 50), CGPoint(x: 83, y: 53)] {
-            controller.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
-            #expect(controller.endPointer(at: end, display: display, displayID: 1, shiftHeld: false) == .ignored)
-        }
+        controller.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
+        #expect(controller.endPointer(at: CGPoint(x: 84, y: 50), display: display, displayID: 1,
+                                      shiftHeld: false) == .region(CGRect(x: 80, y: 50, width: 4, height: 0)))
+        controller.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
+        #expect(controller.endPointer(at: CGPoint(x: 83, y: 53), display: display, displayID: 1,
+                                      shiftHeld: false) == .region(CGRect(x: 80, y: 50, width: 3, height: 3)))
         controller.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
         #expect(controller.endPointer(at: CGPoint(x: 83.9, y: 50), display: display, displayID: 1,
                                       shiftHeld: false) == .confirmed([1]))
+    }
+
+    @Test func reachingFourPointsLatchesTheDragEvenWhenReturningToTheOrigin() {
+        let start = CGPoint(x: 80, y: 50)
+        var controller = FinepinWindowSelectionController(targets: stackedTargets())
+        for delta in [0, 1] {
+            controller.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
+            _ = controller.setShiftHeld(true)
+            controller.movePointer(to: CGPoint(x: 84, y: 50), displayID: 1)
+            let end = CGPoint(x: 80 + delta, y: 50 + delta)
+            #expect(controller.endPointer(at: end, display: display, displayID: 1, shiftHeld: true)
+                    == .region(CGRect(x: 80, y: 50, width: delta, height: delta)))
+            if delta == 0 { #expect(controller.hoveredWindowID == 1) }
+        }
+    }
+
+    @Test func anOrdinaryDesktopClickReleasesThePointerForSubsequentHover() {
+        var controller = FinepinWindowSelectionController(targets: stackedTargets())
+        let point = CGPoint(x: 10, y: 10)
+        controller.beginPointer(at: point, display: display, displayID: 1, shiftHeld: false)
+        #expect(controller.endPointer(at: point, display: display, displayID: 1, shiftHeld: false)
+                == .desktop(point))
+        controller.updatePointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1)
+        #expect(controller.hoveredWindowID == 1)
     }
 
     @Test func shiftDragNeverTogglesAndReleaseConfirmsOnlyThePriorSelection() {
@@ -197,7 +251,7 @@ struct WindowSelectionTests {
         #expect(controller.selectedWindowIDs == [1])
 
         controller.beginPointer(at: start, display: display, displayID: 1, shiftHeld: true)
-        controller.movePointer(to: end)
+        #expect(controller.movePointer(to: end, displayID: 1) == nil)
         #expect(controller.releaseShift() == .ignored)
         #expect(controller.selectedWindowIDs == [1])
         #expect(controller.endPointer(at: start, display: display, displayID: 1,

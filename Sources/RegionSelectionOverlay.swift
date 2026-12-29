@@ -29,11 +29,9 @@ final class SelectionOverlayView: NSView {
 
     let image: CGImage
     let displayID: CGDirectDisplayID
-    private let onDrag: (CGRect) -> Void
-    private let onClick: (CGPoint) -> Void
-    private let onPointerDown: (CGPoint, Bool) -> Bool
+    private let onPointerDown: (CGPoint, Bool) -> Void
     private let onPointerMove: (CGPoint) -> Void
-    private let onPointerUp: (CGPoint, Bool) -> Bool
+    private let onPointerUp: (CGPoint, Bool) -> Void
     private let onShiftChanged: (Bool) -> Void
     private let onZoomIn: () -> Void
     private let onZoomOut: () -> Void
@@ -44,9 +42,6 @@ final class SelectionOverlayView: NSView {
     private let onFullScreen: (NSEvent) -> Void
     private let onRestore: (NSEvent) -> Void
     private let onCancel: () -> Void
-    private var dragStart: CGPoint?
-    private var isDragging = false
-    private var windowGestureOwned = false
     private var trackingArea: NSTrackingArea?
     var showsWaitingHint = true { didSet { needsDisplay = true } }
     var windowSelectionMode = false { didSet { needsDisplay = true } }
@@ -71,11 +66,9 @@ final class SelectionOverlayView: NSView {
 
     init(image: CGImage,
          displayID: CGDirectDisplayID,
-         onDrag: @escaping (CGRect) -> Void,
-         onClick: @escaping (CGPoint) -> Void,
-         onPointerDown: @escaping (CGPoint, Bool) -> Bool,
+         onPointerDown: @escaping (CGPoint, Bool) -> Void,
          onPointerMove: @escaping (CGPoint) -> Void,
-         onPointerUp: @escaping (CGPoint, Bool) -> Bool,
+         onPointerUp: @escaping (CGPoint, Bool) -> Void,
          onShiftChanged: @escaping (Bool) -> Void,
          onZoomIn: @escaping () -> Void,
          onZoomOut: @escaping () -> Void,
@@ -88,8 +81,6 @@ final class SelectionOverlayView: NSView {
          onCancel: @escaping () -> Void) {
         self.image = image
         self.displayID = displayID
-        self.onDrag = onDrag
-        self.onClick = onClick
         self.onPointerDown = onPointerDown
         self.onPointerMove = onPointerMove
         self.onPointerUp = onPointerUp
@@ -117,6 +108,7 @@ final class SelectionOverlayView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func updateTrackingAreas() {
         if let trackingArea { removeTrackingArea(trackingArea) }
@@ -290,44 +282,15 @@ final class SelectionOverlayView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        dragStart = convert(event.locationInWindow, from: nil)
-        isDragging = false
-        windowGestureOwned = onPointerDown(dragStart ?? .zero, event.modifierFlags.contains(.shift))
+        onPointerDown(convert(event.locationInWindow, from: nil), event.modifierFlags.contains(.shift))
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = dragStart else { return }
-        let current = convert(event.locationInWindow, from: nil)
-        if windowGestureOwned {
-            onPointerMove(current)
-            return
-        }
-        if !isDragging {
-            guard RegionSelectionPolicy.acceptedDrag(from: start, to: current) != nil else { return }
-            isDragging = true
-        }
-        onDrag(CGRect(x: min(start.x, current.x),
-                      y: min(start.y, current.y),
-                      width: abs(current.x - start.x),
-                      height: abs(current.y - start.y)))
+        onPointerMove(convert(event.locationInWindow, from: nil))
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { dragStart = nil; isDragging = false }
-        guard let start = dragStart else { return }
-        let current = convert(event.locationInWindow, from: nil)
-        let consumed = windowGestureOwned && onPointerUp(current, event.modifierFlags.contains(.shift))
-        windowGestureOwned = false
-        if consumed { return }
-        if let finalRect = RegionSelectionPolicy.finalDragRect(from: start,
-                                                               to: current,
-                                                               wasDragging: isDragging) {
-            onDrag(finalRect)
-        } else if RegionSelectionPolicy.shouldTreatAsClick(from: start,
-                                                           to: current,
-                                                           wasDragging: isDragging) {
-            onClick(current)
-        }
+        onPointerUp(convert(event.locationInWindow, from: nil), event.modifierFlags.contains(.shift))
     }
 
     override func mouseMoved(with event: NSEvent) {
