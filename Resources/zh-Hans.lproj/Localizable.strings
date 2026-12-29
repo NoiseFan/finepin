@@ -10,6 +10,8 @@
 "capture.save.failure.title" = "无法保存截图";
 "capture.save.failure.message" = "Finepin 已保留当前选区。请选择其他位置后重试。";
 "capture.save.failure.retry" = "重试";
+"capture.copy.failure.title" = "无法复制截图";
+"capture.copy.failure.message" = "选区已保留。请再次尝试复制。";
 "capture.window.failure.title" = "无法截取窗口";
 "capture.window.failure.message" = "所选窗口已不可用。Finepin 已清除本组窗口并返回选择状态。";
 "capture.window.failure.dismiss" = "好";

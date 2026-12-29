@@ -49,6 +49,23 @@
       ]
     },
     {
+      "id": "capture.region.toolbar-copy",
+      "title": "从区域截图工具栏复制并粘贴当前选区",
+      "status": "ready",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session"],
+      "steps": [
+        "从实际菜单栏进入区域截图并在已知色块上拖动选区",
+        "松手后点击可见且可用的复制按钮",
+        "在独立窗口用 Cmd+V 接收 PNG",
+        "更换色块并立即复跑"
+      ],
+      "assertions": [
+        "拖动结束前无复制按钮，按钮显示后鼠标点击才更新剪贴板",
+        "复制后本轮截图浮层全部关闭，焦点回到接收窗口",
+        "每一轮粘贴得到本轮的新 PNG，尺寸和像素与预期选区相符"
+      ]
+    },
+    {
       "id": "capture.region.save-png",
       "title": "选择屏幕区域并保存 PNG",
       "status": "planned",

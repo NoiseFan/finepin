@@ -52,10 +52,26 @@ final class SelectionOverlayView: NSView {
     private var magnifierZoom = MagnifierZoom()
     private var magnifierSample: MagnifierSampler.Sample?
     private var magnifierPlacement: MagnifierPlacement?
+    private lazy var copyToolbar = ShotToolbar(contents: .regionCopy) { [weak self] _ in
+        self?.onCopyCapture()
+    }
+    var showsRegionCopy = false {
+        didSet {
+            guard showsRegionCopy != oldValue else { return }
+            if showsRegionCopy, copyToolbar.superview == nil {
+                addSubview(copyToolbar)
+            }
+            copyToolbar.isHidden = !showsRegionCopy
+            copyToolbar.update(state: ShotToolbarState(canOutput: showsRegionCopy))
+            needsLayout = true
+        }
+    }
     var magnifierVisible = true { didSet { needsDisplay = true } }
     var selection: CGRect? {
         didSet {
             needsDisplay = true
+            if selection == nil, showsRegionCopy { showsRegionCopy = false }
+            if showsRegionCopy { needsLayout = true }
         }
     }
     var previewImage: CGImage? {
@@ -109,6 +125,19 @@ final class SelectionOverlayView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func layout() {
+        super.layout()
+        guard showsRegionCopy, let selection else { return }
+        let visibleBounds: CGRect
+        if let window, let screen = window.screen {
+            visibleBounds = convert(window.convertFromScreen(screen.visibleFrame), from: nil).intersection(bounds)
+        } else {
+            visibleBounds = bounds
+        }
+        copyToolbar.frame = ShotToolbarLayout.frame(size: copyToolbar.preferredSize,
+                                                   beside: selection, in: visibleBounds)
+    }
 
     override func updateTrackingAreas() {
         if let trackingArea { removeTrackingArea(trackingArea) }

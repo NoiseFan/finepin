@@ -3,6 +3,11 @@ import AppKit
 /// A presentational toolbar. The capture session owns the meaning of each action.
 @MainActor
 final class ShotToolbar: NSView {
+    enum Contents {
+        case all(allowsScrolling: Bool)
+        case regionCopy
+    }
+
     private let performAction: (ShotToolbarAction) -> Void
     private var buttons: [ShotToolbarAction: NSButton] = [:]
     private var toolButtons: [ShotToolbarTool: NSButton] = [:]
@@ -10,7 +15,7 @@ final class ShotToolbar: NSView {
     private var buttonActions: [ObjectIdentifier: ShotToolbarAction] = [:]
     private(set) var state = ShotToolbarState()
 
-    init(allowsScrolling: Bool = true, perform: @escaping (ShotToolbarAction) -> Void) {
+    init(contents: Contents, perform: @escaping (ShotToolbarAction) -> Void) {
         self.performAction = perform
         super.init(frame: .zero)
         wantsLayer = true
@@ -21,13 +26,21 @@ final class ShotToolbar: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(String(localized: "toolbar.accessibility"))
-        build(allowsScrolling: allowsScrolling)
+        switch contents {
+        case let .all(allowsScrolling):
+            build(allowsScrolling: allowsScrolling)
+        case .regionCopy:
+            addCopyButton()
+        }
         update(state: state)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     var preferredSize: CGSize {
         let size = ShotToolbarLayout.size(buttonCount: toolButtons.count + buttons.count, dividerCount: dividers.count)
@@ -76,6 +89,10 @@ final class ShotToolbar: NSView {
         addButton(.output(.editor), key: "toolbar.editor", icon: ShotIcons.load(output: .editor), symbol: "macwindow")
         addButton(.output(.save), key: "toolbar.save", icon: ShotIcons.load(output: .save), symbol: "folder")
         addButton(.output(.saveAs), key: "toolbar.saveAs", icon: ShotIcons.load(output: .saveAs), symbol: "square.and.arrow.down")
+        addCopyButton()
+    }
+
+    private func addCopyButton() {
         addButton(.output(.copy), key: "toolbar.copy", icon: ShotIcons.load(output: .copy), symbol: "doc.on.doc")
     }
 
@@ -95,7 +112,7 @@ final class ShotToolbar: NSView {
         let image = icon
             ?? NSImage(systemSymbolName: symbol, accessibilityDescription: title)
             ?? NSImage(size: NSSize(width: ShotToolbarLayout.iconSide, height: ShotToolbarLayout.iconSide))
-        let button = NSButton(image: image, target: self, action: #selector(buttonPressed(_:)))
+        let button = ShotToolbarButton(image: image, target: self, action: #selector(buttonPressed(_:)))
         button.identifier = NSUserInterfaceItemIdentifier(action.identifier)
         button.toolTip = title
         button.imagePosition = NSControl.ImagePosition.imageOnly
@@ -103,6 +120,7 @@ final class ShotToolbar: NSView {
         button.contentTintColor = NSColor.white.withAlphaComponent(0.9)
         button.setAccessibilityElement(true)
         button.setAccessibilityRole(.button)
+        button.setAccessibilityIdentifier(action.identifier)
         button.setAccessibilityLabel(title)
         addAction(action, to: button)
         return button
@@ -124,6 +142,10 @@ final class ShotToolbar: NSView {
         dividers.append(divider)
         addSubview(divider)
     }
+}
+
+private final class ShotToolbarButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private extension ShotToolbarTool {
