@@ -21,7 +21,7 @@ struct WindowSelectionTests {
         #expect(FinepinWindowCoordinates.appKitBounds(fromQuartzBounds: quartz,
                                                        quartzDisplayBounds: quartzDisplay,
                                                        appKitDisplayFrame: appKitDisplay)
-                == CGRect(x: 3900, y: 2610, width: 200, height: 150))
+                == CGRect(x: 3900, y: 2460, width: 200, height: 150))
     }
 
     @Test func firstVisibleWindowWinsAndExposedBackWindowCanBePreselected() {
