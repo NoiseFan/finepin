@@ -15,15 +15,18 @@ final class RegionCaptureController: NSObject {
     private var savePanel: NSSavePanel?
     private var pendingCaptureURL: URL?
     private var pendingOutput: LastSelection?
+    private var pendingWindowCaptureImage: CGImage?
+    private var pendingWindowCaptureURL: URL?
     private var windowEntries: [FinepinWindowTargets.Entry] = []
-    private var windowTargets: FinepinWindowTargets?
     private var windowSelectionController: FinepinWindowSelectionController?
-    private var windowGestureActive = false
     private var originApplication: NSRunningApplication?
     private var sessionActive = false
     private var sessionToken = UUID()
     private var snapshotTask: Task<Void, Never>?
+    private var windowCaptureTask: Task<Void, Never>?
     private var captureSession = RegionCaptureSession()
+    private var pendingEditorURL: URL?
+    private var editorCleanupTasks: [URL: Task<Void, Never>] = [:]
 
     @objc func captureRegion() {
         guard !sessionActive else { return }
@@ -97,6 +100,7 @@ final class RegionCaptureController: NSObject {
                                    pixelHeight: $0.2.height,
                                    scale: Double($0.0.backingScaleFactor)))
         })
+        makeWindowSelectionController()
         if let firstDisplay = captured.first.flatMap({ displaySnapshots[$0.1] }) {
             captureSession.begin(display: firstDisplay)
         }
@@ -104,25 +108,17 @@ final class RegionCaptureController: NSObject {
             let panel = SelectionOverlayPanel(frame: screen.frame)
             let view = SelectionOverlayView(image: image,
                                             displayID: displayID,
-                                            onDrag: { [weak self, weak panel] rect in
-                                                guard let self, self.isCurrentSession(token) else { return }
-                                                self.updateSelection(rect, on: panel)
-                                            },
-                                            onClick: { [weak self, weak panel] point in
-                                                guard let self, self.isCurrentSession(token) else { return }
-                                                self.handleClick(at: point, on: panel)
-                                            },
                                             onPointerDown: { [weak self, weak panel] point, shiftHeld in
-                                                guard let self, self.isCurrentSession(token) else { return false }
-                                                return self.beginWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.beginWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
                                             },
                                             onPointerMove: { [weak self, weak panel] point in
                                                 guard let self, self.isCurrentSession(token) else { return }
                                                 self.moveWindowPointer(to: point, on: panel)
                                             },
                                             onPointerUp: { [weak self, weak panel] point, shiftHeld in
-                                                guard let self, self.isCurrentSession(token) else { return false }
-                                                return self.endWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.endWindowPointer(at: point, on: panel, shiftHeld: shiftHeld)
                                             },
                                             onShiftChanged: { [weak self] held in
                                                 guard let self, self.isCurrentSession(token) else { return }
@@ -148,6 +144,10 @@ final class RegionCaptureController: NSObject {
                                                 guard let self, self.isCurrentSession(token) else { return }
                                                 self.confirmSelection(on: panel)
                                             },
+                                            onOpenEditor: { [weak self, weak panel] in
+                                                guard let self, self.isCurrentSession(token) else { return }
+                                                self.openEditor(on: panel)
+                                            },
                                             onFullScreen: { [weak self] event in
                                                 guard let self, self.isCurrentSession(token) else { return }
                                                 self.selectFullScreenAtMouse(event)
@@ -166,6 +166,10 @@ final class RegionCaptureController: NSObject {
             return panel
         }
         panels.forEach { $0.orderFrontRegardless() }
+        let pointer = NSEvent.mouseLocation
+        if let panel = panels.first(where: { $0.frame.contains(pointer) }) {
+            moveWindowPointer(to: panel.convertPoint(fromScreen: pointer), on: panel)
+        }
     }
 
     private func isCurrentSession(_ token: UUID) -> Bool {
@@ -177,8 +181,32 @@ final class RegionCaptureController: NSObject {
         return screen.deviceDescription[key] as? CGDirectDisplayID
     }
 
+    private func displayCoordinateSpaces() -> [FinepinWindowCoordinates.DisplaySpace] {
+        NSScreen.screens.compactMap { screen in
+            guard let id = displayID(for: screen) else { return nil }
+            return FinepinWindowCoordinates.DisplaySpace(quartzBounds: CGDisplayBounds(id),
+                                                         appKitFrame: screen.frame)
+        }
+    }
+
+    private func appKitBounds(fromQuartzBounds bounds: CGRect,
+                              spaces: [FinepinWindowCoordinates.DisplaySpace]) -> CGRect {
+        let converted = FinepinWindowCoordinates.appKitBounds(fromQuartzBounds: bounds,
+                                                               spaces: spaces)
+        if !converted.isNull, !converted.isEmpty { return converted }
+        let primaryDisplayMaxY = NSScreen.main?.frame.maxY
+            ?? NSScreen.screens.map(\.frame.maxY).max()
+            ?? 0
+        return FinepinWindowCoordinates.appKitBounds(fromQuartzBounds: bounds,
+                                                     primaryDisplayMaxY: primaryDisplayMaxY)
+    }
+
+    private var acceptsSelectionInput: Bool {
+        windowCaptureTask == nil && pendingWindowCaptureImage == nil && savePanel == nil
+    }
+
     private func updateSelection(_ rect: CGRect, on panel: SelectionOverlayPanel?) {
-        guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
+        guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         let nextRect = rect.standardized.intersection(view.bounds)
         guard nextRect.width > 0, nextRect.height > 0 else {
             if case .saving = captureSession.phase { return }
@@ -203,6 +231,7 @@ final class RegionCaptureController: NSObject {
         panels.forEach {
             guard let otherView = $0.contentView as? SelectionOverlayView else { return }
             otherView.showsWaitingHint = false
+            otherView.hoveredWindowRect = nil
             if $0 !== panel { otherView.selection = nil }
         }
         view.selection = selectedRect
@@ -216,73 +245,52 @@ final class RegionCaptureController: NSObject {
             self.pendingCaptureURL = nil
         }
         pendingOutput = nil
-        windowEntries.removeAll()
-        windowTargets = nil
-        windowSelectionController = nil
-        windowGestureActive = false
         selectedDisplay = nil
         selectedRect = nil
         if let display = displaySnapshots.values.first {
             captureSession.begin(display: display)
         }
-        panels.forEach {
-            guard let view = $0.contentView as? SelectionOverlayView else { return }
-            view.selection = nil
-            view.setMagnifierVisible(true)
-            view.showsWaitingHint = true
+        for panel in panels {
+            (panel.contentView as? SelectionOverlayView)?.selection = nil
         }
-    }
-
-    private func handleClick(at point: CGPoint, on panel: SelectionOverlayPanel?) {
-        guard let panel, isExposedDesktopPoint(point, below: panel) else { return }
-        selectFullScreen(on: panel)
-    }
-
-    private func beginWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) -> Bool {
-        guard let panel, let view = panel.contentView as? SelectionOverlayView,
-              let windowTargets else { return false }
-        refreshClosedWindows()
-        let target = windowTargets.target(at: point, from: panel.frame)
-        windowGestureActive = target != nil && target != .desktop
-            || shiftHeld || (windowSelectionController?.isSelectingMultiple ?? false)
-        windowSelectionController?.beginPointer(at: point, display: panel.frame,
-                                                displayID: view.displayID, shiftHeld: shiftHeld)
-        if windowGestureActive {
-            for panel in panels {
-                (panel.contentView as? SelectionOverlayView)?.windowSelectionMessage = nil
-            }
-        }
-        if windowGestureActive { hideAllMagnifiers() }
-        view.setMagnifierVisible(!windowGestureActive)
-        view.updateMagnifier(at: point)
         updateWindowHighlights()
-        return windowGestureActive
+    }
+
+    private func beginWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) {
+        guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
+        refreshClosedWindows()
+        windowSelectionController?.beginPointer(at: point, display: panel.frame,
+                                                displayID: view.displayID,
+                                                shiftHeld: shiftHeld && selectedRect == nil)
+        updateWindowHighlights()
     }
 
     private func moveWindowPointer(to point: CGPoint, on panel: SelectionOverlayPanel?) {
-        guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
-        view.updateMagnifier(at: point)
+        guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
+        if let rect = windowSelectionController?.movePointer(to: point, displayID: view.displayID) {
+            updateSelection(rect, on: panel)
+            return
+        }
+        guard selectedRect == nil else { return }
         refreshClosedWindows()
         windowSelectionController?.updatePointer(at: point, display: panel.frame,
-                                                 displayID: view.displayID)
+                                                displayID: view.displayID)
         updateWindowHighlights()
+        view.updateMagnifier(at: point)
     }
 
-    private func endWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) -> Bool {
-        guard let panel, let view = panel.contentView as? SelectionOverlayView else { return false }
+    private func endWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) {
+        guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         refreshClosedWindows()
         let action = windowSelectionController?.endPointer(at: point, display: panel.frame,
                                                            displayID: view.displayID,
                                                            shiftHeld: shiftHeld) ?? .ignored
-        let consumed = windowGestureActive
-        windowGestureActive = false
-        handleWindowAction(action)
+        handleWindowAction(action, on: panel)
         updateWindowHighlights()
-        return consumed
     }
 
     private func windowShiftChanged(_ held: Bool) {
-        guard sessionActive else { return }
+        guard sessionActive, acceptsSelectionInput, selectedRect == nil else { return }
         refreshClosedWindows()
         if let action = windowSelectionController?.setShiftHeld(held) {
             handleWindowAction(action)
@@ -290,20 +298,42 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    private func handleWindowAction(_ action: FinepinWindowSelectionController.Action) {
+    private func handleWindowAction(_ action: FinepinWindowSelectionController.Action,
+                                    on panel: SelectionOverlayPanel? = nil) {
         switch action {
         case .ignored, .toggled:
             return
+        case let .region(rect):
+            updateSelection(rect, on: panel)
+        case let .desktop(point):
+            guard selectedRect == nil, let panel, isExposedDesktopPoint(point, below: panel) else { return }
+            selectFullScreen(on: panel)
         case let .confirmed(ids):
-            // The complete window image/white background path is intentionally a
-            // later capture adapter. Keep the confirmed IDs visible as a stable
-            // placeholder instead of treating a screen crop as a window capture.
-            NSLog("Finepin: confirmed window selection \(ids.sorted()) (capture adapter pending)")
-            for panel in panels {
-                (panel.contentView as? SelectionOverlayView)?.windowSelectionMessage =
-                    String(localized: "capture.window.pending")
-            }
+            guard acceptsSelectionInput, selectedRect == nil else { return }
+            let token = sessionToken
             hideAllMagnifiers()
+            windowCaptureTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let image = await self.captureWindowImage(ids: ids, token: token)
+                guard !Task.isCancelled, self.isCurrentSession(token) else {
+                    return
+                }
+                self.windowCaptureTask = nil
+                guard let image else {
+                    self.handleWindowCaptureFailure()
+                    return
+                }
+                self.pendingWindowCaptureImage = image
+                for panel in self.panels {
+                    guard let view = panel.contentView as? SelectionOverlayView else { continue }
+                    view.windowSelectionMode = false
+                    view.previewImage = image
+                    view.selectedWindowRects = []
+                    view.hoveredWindowRect = nil
+                    view.windowSelectionMessage = String(localized: "capture.window.ready")
+                    view.showsWaitingHint = false
+                }
+            }
         case .selectionFailed:
             clearWindowSelectionState()
             let alert = NSAlert()
@@ -314,15 +344,191 @@ final class RegionCaptureController: NSObject {
         }
     }
 
+    private func captureWindowImage(ids: Set<UInt32>, token: UUID) async -> CGImage? {
+        guard !ids.isEmpty, isCurrentSession(token), !Task.isCancelled else { return nil }
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false,
+                                                                            onScreenWindowsOnly: true)
+        } catch {
+            if !Task.isCancelled { NSLog("Finepin: unable to enumerate windows for capture: \(error)") }
+            return nil
+        }
+        guard isCurrentSession(token), !Task.isCancelled else { return nil }
+
+        let contentWindows = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
+        let selectedEntries = windowEntries.filter { ids.contains($0.id) }
+        guard selectedEntries.count == ids.count else { return nil }
+        let spaces = displayCoordinateSpaces()
+        let windows: [FinepinWindowCaptureWindow]
+        do {
+            guard isCurrentSession(token), !Task.isCancelled else { return nil }
+            windows = try selectedEntries.compactMap { entry in
+                guard let contentWindow = contentWindows[entry.id] else { return nil }
+                // ScreenCaptureKit does not expose a separately measured shadow
+                // alpha frame here. Keep the metadata estimate explicit until a
+                // desktop pixel readback proves the coordinate conversion.
+                let quartzRenderedFrame = contentWindow.frame
+                let renderedFrame = appKitBounds(fromQuartzBounds: quartzRenderedFrame,
+                                                 spaces: spaces).union(entry.bounds)
+                let center = CGPoint(x: renderedFrame.midX, y: renderedFrame.midY)
+                let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+                    ?? NSScreen.screens.first(where: { $0.frame.intersects(renderedFrame) })
+                guard let displayID = screen.flatMap(displayID(for:)) else { return nil }
+                return try FinepinWindowCaptureWindow(
+                    id: entry.id,
+                    contentFrame: entry.bounds,
+                    renderedFrame: renderedFrame,
+                    screenIdentifier: "display-\(displayID)",
+                    backingScale: screen?.backingScaleFactor ?? 1,
+                    shadowSource: .explicit)
+            }
+            .sorted { lhs, rhs in
+                guard let left = windowEntries.firstIndex(where: { $0.id == lhs.id }),
+                      let right = windowEntries.firstIndex(where: { $0.id == rhs.id }) else { return false }
+                return left > right
+            }
+        } catch {
+            NSLog("Finepin: invalid window metadata: \(error)")
+            return nil
+        }
+
+        let availableIDs = Set(content.windows.map(\.windowID))
+        let plan: FinepinWindowCapturePlan
+        do {
+            plan = try FinepinWindowCapturePlan(windowsBackToFront: windows,
+                                                selectedIDs: ids,
+                                                availableWindowIDs: availableIDs)
+        } catch {
+            NSLog("Finepin: unable to build window capture plan: \(error)")
+            return nil
+        }
+
+        var images: [UInt32: CGImage] = [:]
+        for placement in plan.placements {
+            guard isCurrentSession(token), !Task.isCancelled else { return nil }
+            guard let contentWindow = contentWindows[placement.id] else { return nil }
+            let filter = SCContentFilter(desktopIndependentWindow: contentWindow)
+            let configuration = SCStreamConfiguration()
+            configuration.width = placement.sourcePixelSize.width
+            configuration.height = placement.sourcePixelSize.height
+            configuration.showsCursor = false
+            do {
+                images[placement.id] = try await SCScreenshotManager.captureImage(
+                    contentFilter: filter,
+                    configuration: configuration)
+            } catch {
+                if !Task.isCancelled { NSLog("Finepin: failed to capture window \(placement.id): \(error)") }
+                return nil
+            }
+            guard isCurrentSession(token), !Task.isCancelled else { return nil }
+        }
+
+        let pixelSize = plan.canvasPixelSize
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil,
+                                       width: pixelSize.width,
+                                       height: pixelSize.height,
+                                       bitsPerComponent: 8,
+                                       bytesPerRow: 0,
+                                       space: colorSpace,
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        context.setFillColor(CGColor(colorSpace: colorSpace,
+                                     components: [1, 1, 1, 1])!)
+        context.fill(CGRect(x: 0, y: 0,
+                            width: pixelSize.width,
+                            height: pixelSize.height))
+        for placement in plan.placements {
+            guard let image = images[placement.id] else { return nil }
+            context.draw(image, in: placement.pixelFrame)
+        }
+        return context.makeImage()
+    }
+
+    private func presentWindowSavePanel(for image: CGImage) {
+        guard savePanel == nil else { return }
+        guard let captureURL = writeTemporaryPNG(image: image) else {
+            presentWindowCaptureFailure()
+            return
+        }
+        if let pendingWindowCaptureURL {
+            try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
+        }
+        pendingWindowCaptureURL = captureURL
+        let panel = NSSavePanel()
+        savePanel = panel
+        let token = sessionToken
+        panel.title = String(localized: "capture.save.title")
+        panel.nameFieldStringValue = defaultFilename()
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        panel.begin { [weak self, weak panel] response in
+            Task { @MainActor in
+                guard let self, let panel else {
+                    try? FileManager.default.removeItem(at: captureURL)
+                    return
+                }
+                guard self.isCurrentSession(token), self.savePanel === panel else {
+                    try? FileManager.default.removeItem(at: captureURL)
+                    return
+                }
+                self.savePanel = nil
+                guard response == .OK, let destinationURL = panel.url else {
+                    try? FileManager.default.removeItem(at: captureURL)
+                    self.pendingWindowCaptureURL = nil
+                    return
+                }
+                do {
+                    if FileManager.default.fileExists(atPath: destinationURL.path) {
+                        _ = try FileManager.default.replaceItemAt(destinationURL,
+                                                                   withItemAt: captureURL)
+                    } else {
+                        try FileManager.default.moveItem(at: captureURL, to: destinationURL)
+                    }
+                    self.pendingWindowCaptureURL = nil
+                    self.endSession()
+                } catch {
+                    self.presentWindowSaveFailure()
+                }
+            }
+        }
+    }
+
+    private func presentWindowSaveFailure() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "capture.save.failure.title")
+        alert.informativeText = String(localized: "capture.save.failure.message")
+        alert.addButton(withTitle: String(localized: "capture.save.failure.retry"))
+        alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
+        if alert.runModal() == .alertFirstButtonReturn, let image = pendingWindowCaptureImage {
+            presentWindowSavePanel(for: image)
+        } else {
+            removePendingWindowCaptureURL()
+            clearWindowSelectionState()
+        }
+    }
+
+    private func removePendingWindowCaptureURL() {
+        guard let pendingWindowCaptureURL else { return }
+        try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
+        self.pendingWindowCaptureURL = nil
+    }
+
     private func clearWindowSelectionState() {
-        windowGestureActive = false
         for panel in panels {
             guard let view = panel.contentView as? SelectionOverlayView else { continue }
+            view.windowSelectionMode = pendingWindowCaptureImage == nil
+                && windowSelectionController != nil
+            view.previewImage = pendingWindowCaptureImage
             view.selectedWindowRects = []
             view.hoveredWindowRect = nil
-            view.windowSelectionMessage = nil
-            view.setMagnifierVisible(true)
-            if selectedRect == nil { view.showsWaitingHint = true }
+            view.windowSelectionMessage = pendingWindowCaptureImage == nil
+                ? nil
+                : String(localized: "capture.window.ready")
+            view.setMagnifierVisible(pendingWindowCaptureImage == nil)
+            view.showsWaitingHint = pendingWindowCaptureImage == nil && selectedRect == nil
         }
     }
 
@@ -344,7 +550,7 @@ final class RegionCaptureController: NSObject {
     }
 
     private func updateWindowHighlights() {
-        guard let windowTargets, let controller = windowSelectionController else { return }
+        guard acceptsSelectionInput, selectedRect == nil, let controller = windowSelectionController else { return }
         let selectedIDs = controller.selectedWindowIDs
         for panel in panels {
             guard let view = panel.contentView as? SelectionOverlayView else { continue }
@@ -357,14 +563,11 @@ final class RegionCaptureController: NSObject {
                 guard let entry = windowEntries.first(where: { $0.id == id }) else { return nil }
                 return localWindowRect(entry.bounds, in: panel.frame)
             }
-            if selectedRect == nil {
-                view.showsWaitingHint = selectedIDs.isEmpty
-                view.setMagnifierVisible(selectedIDs.isEmpty
-                    && !controller.isSelectingMultiple
-                    && view.windowSelectionMessage == nil)
-            }
+            view.showsWaitingHint = selectedIDs.isEmpty
+            view.setMagnifierVisible(selectedIDs.isEmpty
+                && !controller.isSelectingMultiple
+                && view.windowSelectionMessage == nil)
         }
-        _ = windowTargets
     }
 
     private func localWindowRect(_ bounds: CGRect, in display: CGRect) -> CGRect? {
@@ -380,12 +583,12 @@ final class RegionCaptureController: NSObject {
                            as? [[String: Any]] ?? []).compactMap {
             $0[kCGWindowNumber as String] as? UInt32
         })
+        var updated = controller
         for entry in windowEntries where !liveIDs.contains(entry.id) {
-            closedSelected = closedSelected || controller.selectedWindowIDs.contains(entry.id)
-            var updated = controller
+            closedSelected = closedSelected || updated.selectedWindowIDs.contains(entry.id)
             updated.exclude(entry.id)
-            windowSelectionController = updated
         }
+        windowSelectionController = updated
         if closedSelected, let action = windowSelectionController?.releaseShift() {
             handleWindowAction(action)
             updateWindowHighlights()
@@ -393,28 +596,38 @@ final class RegionCaptureController: NSObject {
     }
 
     private func makeWindowSelectionController() {
-        let infos = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+        let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
+        let spaces = displayCoordinateSpaces()
         let currentPID = ProcessInfo.processInfo.processIdentifier
+        let dockPIDs = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+            .map(\.processIdentifier))
+        let screens = NSScreen.screens
         windowEntries = infos.compactMap { info in
             guard let rawID = info[kCGWindowNumber as String] as? UInt32,
                   let boundsDictionary = info[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary) else { return nil }
+                  let quartzBounds = CGRect(dictionaryRepresentation: boundsDictionary) else { return nil }
+            let bounds = appKitBounds(fromQuartzBounds: quartzBounds, spaces: spaces)
             let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t
             guard ownerPID != currentPID else { return nil }
             let ownerName = info[kCGWindowOwnerName as String] as? String ?? ""
             let layer = info[kCGWindowLayer as String] as? Int ?? 0
             let alpha = info[kCGWindowAlpha as String] as? CGFloat ?? 1
             let isOnscreen = info[kCGWindowIsOnscreen as String] as? Bool ?? true
-            let blockingOwner = ["Dock", "SystemUIServer", "NotificationCenter", "ControlCenter"].contains(ownerName)
+            let isDock = ownerPID.map(dockPIDs.contains) ?? false
+            let blockingOwner = isDock || ["SystemUIServer", "NotificationCenter", "ControlCenter"].contains(ownerName)
+            // The Dock can publish a display-sized tracking window above every app.
+            // Only the reserved edges of that surface should block a window click.
+            let passThroughAreas = isDock && layer == CGWindowLevelForKey(.dockWindow)
+                ? screens.filter { bounds.contains($0.frame) }.map(\.visibleFrame)
+                : []
             return FinepinWindowTargets.Entry(id: rawID, bounds: bounds,
                                               visible: isOnscreen && alpha > 0,
-                                              blockingSurface: layer != 0 || blockingOwner)
+                                              blockingSurface: layer != 0 || blockingOwner,
+                                              passThroughAreas: passThroughAreas)
         }
-        windowTargets = FinepinWindowTargets(frontToBack: windowEntries)
-        if let windowTargets {
-            windowSelectionController = FinepinWindowSelectionController(targets: windowTargets)
-        }
+        let targets = FinepinWindowTargets(frontToBack: windowEntries)
+        windowSelectionController = FinepinWindowSelectionController(targets: targets)
     }
 
     private func isExposedDesktopPoint(_ point: CGPoint, below panel: SelectionOverlayPanel) -> Bool {
@@ -429,7 +642,9 @@ final class RegionCaptureController: NSObject {
                   let alpha = window[kCGWindowAlpha as String] as? CGFloat,
                   alpha > 0,
                   let boundsDictionary = window[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary) else { continue }
+                  let quartzBounds = CGRect(dictionaryRepresentation: boundsDictionary) else { continue }
+            let bounds = appKitBounds(fromQuartzBounds: quartzBounds,
+                                      spaces: displayCoordinateSpaces())
             let ownerName = window[kCGWindowOwnerName as String] as? String ?? ""
             let windowName = window[kCGWindowName as String] as? String ?? ""
             if ownerName == "Finder", windowName.isEmpty || windowName == "Desktop" { continue }
@@ -473,6 +688,10 @@ final class RegionCaptureController: NSObject {
     }
 
     private func confirmSelection(on panel: SelectionOverlayPanel?) {
+        if let pendingWindowCaptureImage {
+            presentWindowSavePanel(for: pendingWindowCaptureImage)
+            return
+        }
         guard let panel,
               let view = panel.contentView as? SelectionOverlayView,
               let selection = selectedRect,
@@ -617,6 +836,10 @@ final class RegionCaptureController: NSObject {
     }
 
     private func copyCapture(on panel: SelectionOverlayPanel?) {
+        if let image = pendingWindowCaptureImage {
+            copyWindowCapture(image)
+            return
+        }
         guard let panel,
               let view = panel.contentView as? SelectionOverlayView,
               let selection = selectedRect,
@@ -650,6 +873,125 @@ final class RegionCaptureController: NSObject {
         endSession()
     }
 
+    private func copyWindowCapture(_ image: CGImage) {
+        guard let data = pngData(image: image) else {
+            handleWindowCaptureFailure()
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.setData(data, forType: .png) else {
+            handleWindowCaptureFailure()
+            return
+        }
+        endSession()
+    }
+
+    private func openEditor(on panel: SelectionOverlayPanel?) {
+        guard windowCaptureTask == nil, savePanel == nil else { return }
+        // The current main branch has no Finepin editor host. This command hands
+        // the PNG to the system's registered image editor and is not an
+        // EditorHandoffCoordinator transition.
+        let image: CGImage?
+        if let pendingWindowCaptureImage {
+            image = pendingWindowCaptureImage
+        } else if let panel,
+                  let view = panel.contentView as? SelectionOverlayView,
+                  let selection = selectedRect,
+                  selectedDisplay == view.displayID,
+                  let pixelRect = pixelRect(for: selection, in: view.bounds) {
+            image = view.image.cropping(to: pixelRect)
+        } else {
+            image = nil
+        }
+        guard let image, let url = writeTemporaryPNG(image: image) else {
+            handleWindowCaptureFailure()
+            return
+        }
+        pendingEditorURL = url
+        guard NSWorkspace.shared.open(url) else {
+            removePendingEditorURL()
+            handleWindowCaptureFailure()
+            return
+        }
+        scheduleEditorCleanup(for: url)
+        pendingEditorURL = nil
+        endSession()
+    }
+
+    private func pngData(image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, UTType.png.identifier as CFString, 1, nil
+        ) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    private func writeTemporaryPNG(image: CGImage) -> URL? {
+        guard let data = pngData(image: image) else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Finepin-Window-\(UUID().uuidString)")
+            .appendingPathExtension("png")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+    }
+
+    private func presentWindowCaptureFailure() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "capture.window.failure.title")
+        alert.informativeText = String(localized: "capture.window.failure.message")
+        alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
+        alert.runModal()
+    }
+
+    private func handleWindowCaptureFailure() {
+        windowCaptureTask?.cancel()
+        windowCaptureTask = nil
+        removePendingEditorURL()
+        pendingWindowCaptureImage = nil
+        if let pendingWindowCaptureURL {
+            try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
+            self.pendingWindowCaptureURL = nil
+        }
+        clearWindowSelectionState()
+        presentWindowCaptureFailure()
+    }
+
+    private func removePendingEditorURL() {
+        guard let pendingEditorURL else { return }
+        try? FileManager.default.removeItem(at: pendingEditorURL)
+        self.pendingEditorURL = nil
+    }
+
+    private func scheduleEditorCleanup(for url: URL) {
+        editorCleanupTasks[url]?.cancel()
+        editorCleanupTasks[url] = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+            } catch {
+                return
+            }
+            try? FileManager.default.removeItem(at: url)
+            self?.editorCleanupTasks[url] = nil
+        }
+    }
+
+    private func removeAllEditorTemporaryFiles() {
+        let scheduledURLs = Array(editorCleanupTasks.keys)
+        editorCleanupTasks.values.forEach { $0.cancel() }
+        editorCleanupTasks.removeAll()
+        for url in scheduledURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+        removePendingEditorURL()
+    }
+
     private func endSession() {
         let application = clearSessionState()
         application?.activate()
@@ -658,6 +1000,9 @@ final class RegionCaptureController: NSObject {
     private func clearSessionState() -> NSRunningApplication? {
         snapshotTask?.cancel()
         snapshotTask = nil
+        windowCaptureTask?.cancel()
+        windowCaptureTask = nil
+        removePendingEditorURL()
         savePanel?.orderOut(nil)
         savePanel = nil
         panels.forEach { $0.orderOut(nil) }
@@ -668,11 +1013,14 @@ final class RegionCaptureController: NSObject {
             try? FileManager.default.removeItem(at: pendingCaptureURL)
             self.pendingCaptureURL = nil
         }
+        if let pendingWindowCaptureURL {
+            try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
+            self.pendingWindowCaptureURL = nil
+        }
         pendingOutput = nil
+        pendingWindowCaptureImage = nil
         windowEntries.removeAll()
-        windowTargets = nil
         windowSelectionController = nil
-        windowGestureActive = false
         selectedDisplay = nil
         selectedRect = nil
         sessionActive = false
@@ -685,6 +1033,7 @@ final class RegionCaptureController: NSObject {
     }
 
     func cleanupForTermination() {
+        removeAllEditorTemporaryFiles()
         _ = clearSessionState()
     }
 
