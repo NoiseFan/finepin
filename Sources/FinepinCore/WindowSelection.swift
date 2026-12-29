@@ -4,6 +4,11 @@ import CoreGraphics
 /// used by the overlay panels. CoreGraphics window bounds use a top-left
 /// origin, while AppKit views use a bottom-left origin.
 enum FinepinWindowCoordinates {
+    struct DisplaySpace: Equatable {
+        let quartzBounds: CGRect
+        let appKitFrame: CGRect
+    }
+
     static func appKitBounds(fromQuartzBounds bounds: CGRect,
                              quartzDisplayBounds: CGRect,
                              appKitDisplayFrame: CGRect) -> CGRect {
@@ -14,6 +19,17 @@ enum FinepinWindowCoordinates {
                         + (quartzDisplayBounds.maxY - bounds.maxY) / scale,
                       width: bounds.width / scale,
                       height: bounds.height / scale)
+    }
+
+    static func appKitBounds(fromQuartzBounds bounds: CGRect,
+                             spaces: [DisplaySpace]) -> CGRect {
+        spaces.compactMap { space -> CGRect? in
+            let segment = bounds.intersection(space.quartzBounds)
+            guard !segment.isNull, !segment.isEmpty else { return nil }
+            return appKitBounds(fromQuartzBounds: segment,
+                                quartzDisplayBounds: space.quartzBounds,
+                                appKitDisplayFrame: space.appKitFrame)
+        }.reduce(CGRect.null) { $0.union($1) }
     }
 
     static func appKitBounds(fromQuartzBounds bounds: CGRect,

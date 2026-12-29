@@ -187,28 +187,19 @@ final class RegionCaptureController: NSObject {
         return screen.deviceDescription[key] as? CGDirectDisplayID
     }
 
-    private struct DisplayCoordinateSpace {
-        let quartzBounds: CGRect
-        let appKitFrame: CGRect
-    }
-
-    private func displayCoordinateSpaces() -> [DisplayCoordinateSpace] {
+    private func displayCoordinateSpaces() -> [FinepinWindowCoordinates.DisplaySpace] {
         NSScreen.screens.compactMap { screen in
             guard let id = displayID(for: screen) else { return nil }
-            return DisplayCoordinateSpace(quartzBounds: CGDisplayBounds(id),
-                                          appKitFrame: screen.frame)
+            return FinepinWindowCoordinates.DisplaySpace(quartzBounds: CGDisplayBounds(id),
+                                                         appKitFrame: screen.frame)
         }
     }
 
     private func appKitBounds(fromQuartzBounds bounds: CGRect,
-                              spaces: [DisplayCoordinateSpace]) -> CGRect {
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        if let space = spaces.first(where: { $0.quartzBounds.contains(center) }) {
-            return FinepinWindowCoordinates.appKitBounds(
-                fromQuartzBounds: bounds,
-                quartzDisplayBounds: space.quartzBounds,
-                appKitDisplayFrame: space.appKitFrame)
-        }
+                              spaces: [FinepinWindowCoordinates.DisplaySpace]) -> CGRect {
+        let converted = FinepinWindowCoordinates.appKitBounds(fromQuartzBounds: bounds,
+                                                               spaces: spaces)
+        if !converted.isNull, !converted.isEmpty { return converted }
         let primaryDisplayMaxY = NSScreen.main?.frame.maxY
             ?? NSScreen.screens.map(\.frame.maxY).max()
             ?? 0

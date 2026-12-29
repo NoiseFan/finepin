@@ -24,6 +24,21 @@ struct WindowSelectionTests {
                 == CGRect(x: 3900, y: 2460, width: 200, height: 150))
     }
 
+    @Test func quartzWindowBoundsCrossingDisplaysConvertEachSegmentAtItsDisplayScale() {
+        let spaces = [
+            FinepinWindowCoordinates.DisplaySpace(
+                quartzBounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                appKitFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080)),
+            FinepinWindowCoordinates.DisplaySpace(
+                quartzBounds: CGRect(x: 1920, y: -1200, width: 2560, height: 1200),
+                appKitFrame: CGRect(x: 1920, y: 1080, width: 1280, height: 600))
+        ]
+        let quartzWindow = CGRect(x: 1800, y: -100, width: 400, height: 300)
+        #expect(FinepinWindowCoordinates.appKitBounds(fromQuartzBounds: quartzWindow,
+                                                       spaces: spaces)
+                == CGRect(x: 1800, y: 880, width: 260, height: 250))
+    }
+
     @Test func firstVisibleWindowWinsAndExposedBackWindowCanBePreselected() {
         let targets = stackedTargets()
         #expect(targets.target(at: CGPoint(x: 80, y: 50), from: display) == .window(1))
