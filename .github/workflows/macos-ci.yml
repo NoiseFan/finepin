@@ -12,8 +12,8 @@ concurrency:
 
 jobs:
   verify:
-    # Use the repository's supported GitHub-hosted macOS 15 label.
-    runs-on: macos-15
+    # Use GitHub's rolling supported macOS hosted runner label for queueing.
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - name: Check out source
