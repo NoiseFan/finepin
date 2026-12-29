@@ -12,6 +12,7 @@
 "capture.save.failure.retry" = "Retry";
 "capture.copy.failure.title" = "Couldn’t Copy Screenshot";
 "capture.copy.failure.message" = "The region is still selected. Try copying it again.";
+"capture.copy.failure.retry" = "Try Again";
 "capture.window.failure.title" = "Window Capture Unavailable";
 "capture.window.failure.message" = "A selected window is no longer available. Finepin cleared the window group and returned to selection.";
 "capture.window.failure.dismiss" = "OK";

@@ -868,10 +868,16 @@ final class RegionCaptureController: NSObject {
         let alert = NSAlert()
         alert.messageText = String(localized: "capture.copy.failure.title")
         alert.informativeText = String(localized: "capture.copy.failure.message")
+        alert.addButton(withTitle: String(localized: "capture.copy.failure.retry"))
+        alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
         let token = sessionToken
-        alert.beginSheetModal(for: panel) { [weak self] _ in
+        alert.beginSheetModal(for: panel) { [weak self] response in
             guard let self, self.isCurrentSession(token) else { return }
-            self.captureSession.cancelSaving()
+            if response == .alertFirstButtonReturn {
+                self.captureSession.cancelSaving()
+            } else {
+                self.cancelSession()
+            }
         }
     }
 
