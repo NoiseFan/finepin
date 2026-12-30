@@ -112,6 +112,62 @@ extension ScrollRegionSmoke {
         try await awaitCondition("album paused") { h.session?.state.needsRollback == true }
         try write("paused", offset: 0)
         h.run?.cancel()
+        let samples = URL(fileURLWithPath: ".build/selection-outline", isDirectory: true)
+        try FileManager.default.createDirectory(at: samples, withIntermediateDirectories: true)
+        let restore = Harness(scratch, snapshot: scene(0).makeImage()!)
+        restore.select(viewport)
+        func sample(_ name: String) throws {
+            restore.layout()
+            restore.primary.layout()
+            let overlay = bitmap(960, 600)
+            paint(restore.view, at: .zero, onto: overlay)
+            let c = scene(0)
+            c.draw(overlay.makeImage()!, in: screen)
+            let clean = ScreenshotFile.rasterOnlyPNG(c.makeImage()!.screenshotPNG()!)!
+            try clean.write(to: samples.appendingPathComponent(name + ".png"), options: .atomic)
+        }
+        let originalCrop = restore.view.selectedPixels!
+        func checkCorners(frozen: Bool) {
+            precondition(restore.view.isSelectionSizeDisabled == frozen)
+            precondition(restore.size.state.handles.count == (frozen ? 0 : 8))
+            precondition(restore.view.selectedPixels == originalCrop)
+            for scale in [1, 2] {
+                let picture = overlayImage(restore, scale: scale)
+                let blue: [UInt8] = [0, 119, 246, 255]
+                for a in [viewport.minX + 15, viewport.maxX - 15] {
+                    for b in [viewport.minY + 1, viewport.maxY - 1.0 / CGFloat(scale) - 1] {
+                        let arm = color(picture, at: CGPoint(x: a, y: b), scale: scale)
+                        if frozen { precondition((1...4).contains(arm[3])) }
+                        else { precondition(arm == blue) }
+                    }
+                }
+                let line = color(picture, at: CGPoint(x: viewport.minX, y: viewport.midY), scale: scale)
+                if scale == 2 { precondition(line == blue) }
+                else if frozen { precondition((125...132).contains(line[3])) }
+            }
+        }
+        checkCorners(frozen: false)
+        restore.entry!.performClick(nil)
+        try await awaitCondition("restore stream start") { restore.starts == 1 }
+        checkCorners(frozen: true)
+        restore.feed!.finish()
+        try await awaitCondition("restore album") { restore.events.count == 1 }
+        guard case .restore = restore.events[0] else { preconditionFailure() }
+        checkCorners(frozen: false)
+        try sample("restored")
+        restore.view.showScrollMessage(nil)
+        restore.select(CGRect(x: 410, y: 270, width: 34, height: 64))
+        try sample("narrow")
+        restore.select(CGRect(x: 310, y: 230, width: 300, height: 180))
+        let tool = restore.primary.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "tool.rectangle" }!
+        tool.performClick(nil)
+        restore.layout()
+        let canvas = restore.view.canvas!
+        canvas.document!.append(CGRect(x: 30, y: 2, width: 540, height: 356))
+        try sample("selected")
+        canvas.document!.markup.selected = nil
+        try sample("deselected")
+        print("PASS real 1x/2x selection, freeze, failed startup, restore and four detached examples")
         print("PASS detached overlay album, 7 accepted frames, 1120 x 1936 pixels")
     }
 }

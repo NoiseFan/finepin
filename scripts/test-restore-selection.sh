@@ -1,0 +1,65 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ $# -gt 1 || ( $# == 1 && "${1:-}" != --self-test ) ]]; then
+    printf 'Usage: %s [--self-test]\n' "$0" >&2
+    exit 2
+fi
+
+# Compile the real controller and overlay together. Only synthetic displays and
+# private pasteboards enter this host. Never order a panel on screen or sample
+# the user's mouse. Deliver Cancel directly to both save sheet callbacks.
+mkdir -p .build
+temp=$(mktemp -d .build/restore-test.XXXXXXXX)
+trap 'rm -rf "$temp"' EXIT
+app="$temp/RestoreSelectionSmoke.app/Contents"
+mkdir -p "$app/MacOS" "$app/Resources"
+cp -R Resources/{en.lproj,zh-Hans.lproj,icon} "$app/Resources/"
+sources=()
+for source in Sources/*.swift; do
+    case "$source" in
+        Sources/main.swift) continue ;;
+        Sources/RegionCaptureController.swift)
+            sed -e 's/panel.makeKeyAndOrderFront(nil)/_ = panel.makeFirstResponder(view)/' \
+                -e '/orderFrontRegardless()/d' \
+                -e '/NSApp.activate(/d' \
+                -e '/overlay.makeKey()/d' \
+                -e 's/NSSavePanel/RestoreSavePanel/g' \
+                -e 's/NSEvent.mouseLocation/RestoreSelectionSmoke.pointer/g' \
+                -e 's/NSEvent.pressedMouseButtons/RestoreSelectionSmoke.buttons/g' \
+                -e 's/CGWindowListCopyWindowInfo(/RestoreSelectionSmoke.forbiddenWindows(/g' \
+                -e 's/alert.beginSheetModal(for: panel) { \[weak self, weak panel\] response in/RestoreSelectionSmoke.dismissFailure { [weak self, weak panel] response in/' \
+                -e 's/NSPasteboard\.general/RestoreSelectionSmoke.board/g' \
+                -e 's/regionClipboard: NSPasteboard = \.general/regionClipboard: NSPasteboard/' \
+                "$source" > "$temp/RegionCaptureController.swift"
+            # Give the fixture read access to this file's private panel array.
+            printf '\n#sourceLocation(file: "Tests/RestoreSelectionSmoke.swift", line: 1)\n' >> "$temp/RegionCaptureController.swift"
+            cat Tests/RestoreSelectionSmoke.swift >> "$temp/RegionCaptureController.swift"
+            ;;
+        Sources/RegionSelectionOverlay.swift|Sources/EditorCanvas.swift|Sources/AnnotationTextView.swift)
+            sed 's/NSPasteboard\.general/RestoreSelectionSmoke.board/g' "$source" > "$temp/${source##*/}"
+            ;;
+        *) sources+=("$source") ;;
+    esac
+done
+if grep -Eq 'makeKeyAndOrderFront|orderFrontRegardless|NSSavePanel|NSApp\.activate|NSEvent\.(mouseLocation|pressedMouseButtons)|CGWindowListCopyWindowInfo|NSPasteboard\.general' "$temp"/*.swift; then
+    printf 'Unexpected desktop interface in the fixture.\n' >&2
+    exit 1
+fi
+xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx13.0" -parse-as-library \
+    Sources/FinepinCore/*.swift "${sources[@]}" "$temp"/*.swift -o "$app/MacOS/RestoreSelectionSmoke"
+if [[ $# == 1 ]]; then
+    status=0
+    "$app/MacOS/RestoreSelectionSmoke" "$temp/rejected" --negative-control > "$temp/failure.log" 2>&1 || status=$?
+    if [[ "$status" != 1 || -e "$temp/rejected" ]] ||
+        ! grep -Eq '^FAIL RestoreSelectionSmoke Tests/RestoreSelectionSmoke.swift:[0-9]+ negative control expected nil, actual Optional\(' "$temp/failure.log" ||
+        ! grep -Fxq 'RESTORE_CLEANUP closed=true releaseGlobally=called output=removed' "$temp/failure.log"; then
+        cat "$temp/failure.log" >&2
+        printf 'FAIL unexpected negative control result (exit %s)\n' "$status" >&2
+        exit 1
+    fi
+    printf 'PASS negative control exited 1 with diagnostics, closed overlay, released private board and removed output\n'
+fi
+"$app/MacOS/RestoreSelectionSmoke" "$temp/output"
+test ! -e "$temp/output"

@@ -4,19 +4,39 @@ import AppKit
 @main
 @MainActor
 struct CaptureSettingsTest {
-    static func main() throws {
+    struct Failure: Error {
+        let line: Int
+        var reason = "Unexpected control state"
+    }
+
+    static func check(_ condition: Bool, _ message: String = "Unexpected control state", line: Int = #line) throws {
+        guard condition else { throw Failure(line: line, reason: message) }
+    }
+
+    static func main() {
+        do { try verify() } catch {
+            print("FAIL CaptureSettingsTest.swift \(error)")
+            exit(1)
+        }
+    }
+
+    static func verify() throws {
         let args = CommandLine.arguments
+        guard args.count >= 5, let id = UUID(uuidString: args[3]) else { throw Failure(line: #line) }
         let lang = args[2]
-        let suite = "dev.finepin.test.settings.\(UUID(uuidString: args[3])!)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let suite = "dev.finepin.test.settings.\(id)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(line: #line) }
+        var preserveForReopen = false
+        defer { if !preserveForReopen { defaults.removePersistentDomain(forName: suite) } }
         let pin = PinPreferences(defaults)
         let scroll = ScrollPreferences(defaults)
         let menu = PinModeMenu(preferences: pin)
-        let view = CaptureSettingsView(pinMenu: menu, scroll: scroll)
+        let view = CaptureSettingsView(pinMenu: menu, scroll: scroll, styles: CaptureStylePreferences(defaults))
         view.appearance = NSAppearance(named: .aqua)
         view.layoutSubtreeIfNeeded()
-        let card = view.subviews.compactMap { $0 as? NSBox }.first!
-        let rows = card.contentView!
+        let cards = view.subviews.compactMap { $0 as? NSBox }
+        guard let card = cards.first, let rows = card.contentView,
+              let styles = cards.last?.contentView else { throw Failure(line: #line) }
         let buttons = rows.subviews.compactMap { $0 as? NSPopUpButton }
         let labels = rows.subviews.compactMap { $0 as? NSTextField }
         let chinese = lang == "zh-Hans"
@@ -24,79 +44,124 @@ struct CaptureSettingsTest {
         let pins = chinese ? ["静态", "动态"] : ["Static", "Live"]
         let modes = chinese ? ["手动滚动", "自动滚动"] : ["Manual scrolling", "Automatic scrolling"]
         let heading = chinese ? "截图" : "Capture"
-        precondition(String(localized: "menu.settings", table: "CaptureSettings") == (chinese ? "设置…" : "Settings…"))
-        precondition(String(localized: "settings.title", table: "CaptureSettings") == (chinese ? "设置" : "Settings"))
-        precondition(card.accessibilityLabel() == heading)
-        precondition(view.subviews.compactMap { ($0 as? NSTextField)?.stringValue } == [heading])
-        precondition(labels.map(\.stringValue) == names && buttons.count == 2)
+        try check(String(localized: "menu.settings", table: "CaptureSettings") == (chinese ? "设置…" : "Settings…"))
+        try check(String(localized: "settings.title", table: "CaptureSettings") == (chinese ? "设置" : "Settings"))
+        try check(card.accessibilityLabel() == heading)
+        try check(view.subviews.compactMap { ($0 as? NSTextField)?.stringValue } == [heading, chinese ? "默认样式" : "Default styles"])
+        try check(labels.map(\.stringValue) == names && buttons.count == 2)
         let pinButton = buttons[0], scrollButton = buttons[1]
-        precondition(pinButton.itemTitles == pins && scrollButton.itemTitles == modes)
-        precondition(menu.item.submenu?.items.map(\.title) == pins)
-        precondition(pinButton.frame.minY > scrollButton.frame.maxY)
-        precondition(pinButton.frame.minX == scrollButton.frame.minX && pinButton.frame.size == scrollButton.frame.size)
+        try check(pinButton.itemTitles == pins && scrollButton.itemTitles == modes)
+        try check(menu.item.submenu?.items.map(\.title) == pins)
+        try check(pinButton.frame.minY > scrollButton.frame.maxY)
+        try check(pinButton.frame.minX == scrollButton.frame.minX && pinButton.frame.size == scrollButton.frame.size)
         for (button, label) in zip(buttons, labels) {
-            precondition(rows.bounds.contains(button.frame) && rows.bounds.contains(label.frame))
-            precondition(!button.isHiddenOrHasHiddenAncestor && button.isEnabled)
-            precondition(!button.pullsDown && button.accessibilityLabel() == label.stringValue)
-            precondition(label.frame.maxX < button.frame.minX && label.frame.midY == button.frame.midY)
+            try check(rows.bounds.contains(button.frame) && rows.bounds.contains(label.frame))
+            try check(!button.isHiddenOrHasHiddenAncestor && button.isEnabled)
+            try check(!button.pullsDown && button.accessibilityLabel() == label.stringValue)
+            try check(label.frame.maxX < button.frame.minX && label.frame.midY == button.frame.midY)
+        }
+
+        let preferences = CaptureStylePreferences(defaults)
+        let styleRows = styles.subviews.filter {
+            $0.subviews.contains { $0 is NumberInput }
+        }
+        let fields = styleRows.compactMap { $0.subviews.compactMap { $0 as? NumberInput }.first }
+        let palettes = styleRows.map { $0.subviews.flatMap { $0.subviews.compactMap { $0 as? NSButton } } }
+        func chosen(_ button: NSButton) -> Bool {
+            button.accessibilityValue() as? String == String(localized: "toolbar.selected")
+        }
+        try check(palettes.map(\.count) == [8, 8, 0] && fields.count == 3)
+        for row in palettes.prefix(2) {
+            try check(row.map(\.tag) == ShapeStyle.palette && row.filter(chosen).count == 1)
+            try check(row.allSatisfy { $0.toolTip != nil && $0.bounds.size == NSSize(width: 20, height: 20) })
+        }
+        try check(ShapeStyle.palette.count == 8)
+        for index in ShapeStyle.palette.indices {
+            let x = palettes.prefix(2).map { view.convert($0[index].bounds, from: $0[index]).midX }
+            try check(x.first == x.last)
         }
 
         if args[4] == "fresh" {
-            precondition(pin.mode == .still && scroll.mode == .manual)
-            precondition(pinButton.title == pins[0] && scrollButton.title == modes[0])
+            try check(fields.map(\.stringValue) == ["4", "4", "16"] && chosen(palettes[0][0]) && chosen(palettes[1][0]))
+            try check(pin.mode == .still && scroll.mode == .manual)
+            try check(pinButton.title == pins[0] && scrollButton.title == modes[0])
             try render(view, buttons, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-manual.png"))
-            choose(1, in: scrollButton)
-            precondition(scroll.mode == .automatic && scrollButton.title == modes[1] && pin.mode == .still)
-            choose(1, in: pinButton)
-            let choices = menu.item.submenu!.items
-            precondition(pin.mode == .live && choices.map(\.state) == [.off, .on])
-            send(choices[0].action, to: choices[0].target, from: choices[0])
-            precondition(pin.mode == .still && choices.map(\.state) == [.on, .off] && pinButton.title == pins[0])
-            precondition(scroll.mode == .automatic && scrollButton.title == modes[1])
+            for row in palettes.prefix(2) {
+                for button in row {
+                    try send(button.action, to: button.target, from: button)
+                    try check(chosen(button) && row.filter(chosen).count == 1)
+                }
+            }
+            for (row, index) in [(0, 3), (1, 4)] {
+                let button = palettes[row][index]
+                try send(button.action, to: button.target, from: button)
+            }
+            preferences.setWidth(27, for: .rectangle)
+            preferences.setWidth(9, for: .arrow)
+            preferences.setWidth(32, for: .mosaic)
+            view.reload()
+            try check(fields.map(\.stringValue) == ["27", "9", "32"])
+            try choose(1, in: scrollButton)
+            try check(scroll.mode == .automatic && scrollButton.title == modes[1] && pin.mode == .still)
+            try choose(1, in: pinButton)
+            guard let choices = menu.item.submenu?.items else { throw Failure(line: #line) }
+            try check(pin.mode == .live && choices.map(\.state) == [.off, .on])
+            try send(choices[0].action, to: choices[0].target, from: choices[0])
+            try check(pin.mode == .still && choices.map(\.state) == [.on, .off] && pinButton.title == pins[0])
+            try check(scroll.mode == .automatic && scrollButton.title == modes[1])
+            preserveForReopen = true
         } else {
-            defer { defaults.removePersistentDomain(forName: suite) }
-            precondition(scroll.mode == .automatic && scrollButton.title == modes[1])
-            precondition(pinButton.title == pins[0])
+            try check(fields.map(\.stringValue) == ["27", "9", "32"] && chosen(palettes[0][3]) && chosen(palettes[1][4]))
+            var nextCapture = preferences.snapshot()
+            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[3], width: 27))
+            nextCapture.tool = .arrow
+            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[4], width: 9))
+            nextCapture.tool = .mosaic
+            try check(nextCapture.style.width == 32)
+            try check(scroll.mode == .automatic && scrollButton.title == modes[1])
+            try check(pinButton.title == pins[0])
             try render(view, buttons, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-automatic.png"))
             var session = ScrollPolicy(heightInPoints: 200, mode: scroll.mode)
-            precondition(session.target == nil && session.acceptFirstFrame(at: .zero))
-            precondition(session.target != nil)
+            try check(session.target == nil && session.acceptFirstFrame(at: .zero))
+            try check(session.target != nil)
             session.toggle(at: .seconds(1))
             session.cancel()
             view.reload()
-            precondition(session.mode == .manual && scroll.mode == .automatic && scrollButton.title == modes[1])
+            try check(session.mode == .manual && scroll.mode == .automatic && scrollButton.title == modes[1])
             var next = ScrollPolicy(heightInPoints: 200, mode: scroll.mode)
-            precondition(next.acceptFirstFrame(at: .zero) && next.target != nil)
-            choose(0, in: scrollButton)
-            precondition(next.mode == .automatic && scroll.mode == .manual && scrollButton.title == modes[0])
+            try check(next.acceptFirstFrame(at: .zero) && next.target != nil)
+            try choose(0, in: scrollButton)
+            try check(next.mode == .automatic && scroll.mode == .manual && scrollButton.title == modes[0])
             var manual = ScrollPolicy(heightInPoints: 200, mode: scroll.mode)
-            precondition(manual.acceptFirstFrame(at: .zero) && manual.target == nil)
+            try check(manual.acceptFirstFrame(at: .zero) && manual.target == nil)
         }
         print("PASS capture settings \(lang) \(args[4])")
     }
 
-    static func choose(_ index: Int, in button: NSPopUpButton) {
+    static func choose(_ index: Int, in button: NSPopUpButton) throws {
+        try check(button.itemArray.indices.contains(index))
         button.selectItem(at: index)
-        send(button.action, to: button.target, from: button)
+        try send(button.action, to: button.target, from: button)
     }
 
     // Deliver the actual wired selector directly, without application event dispatch.
-    static func send(_ action: Selector?, to target: AnyObject?, from sender: AnyObject) {
-        _ = (target as! NSObject).perform(action!, with: sender)
+    static func send(_ action: Selector?, to target: AnyObject?, from sender: AnyObject) throws {
+        guard let action, let target = target as? NSObject, target.responds(to: action) else { throw Failure(line: #line) }
+        _ = target.perform(action, with: sender)
     }
 
     static func render(_ view: CaptureSettingsView, _ buttons: [NSPopUpButton], to url: URL) throws {
-        precondition(view.window == nil && view.superview == nil)
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * 2,
+        try check(view.window == nil && view.superview == nil)
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * 2,
                                       pixelsHigh: Int(view.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
-                                      bitsPerPixel: 0)!
+                                      bitsPerPixel: 0) else { throw Failure(line: #line) }
         bitmap.size = view.bounds.size
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { throw Failure(line: #line) }
         let frames = buttons.map { view.convert($0.bounds, from: $0) }
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
-            let context = NSGraphicsContext(bitmapImageRep: bitmap)!
             NSGraphicsContext.current = context
             NSColor.windowBackgroundColor.setFill()
             view.bounds.fill()
@@ -114,17 +179,24 @@ struct CaptureSettingsTest {
                 context.cgContext.restoreGState()
             }
         }
+        for x in [0, bitmap.pixelsWide - 1] {
+            for y in [0, bitmap.pixelsHigh - 1] {
+                try check(bitmap.colorAt(x: x, y: y)?.alphaComponent == 1, "Incomplete offscreen background")
+            }
+        }
         for frame in frames {
             // Require dark text in the leading half, excluding the arrow and bezel.
             let start = Int(frame.minX * 2) + 16
             let top = Int((view.bounds.height - frame.maxY) * 2) + 10
+            try check(start >= 0 && start < Int(frame.midX * 2) && frame.midX * 2 < CGFloat(bitmap.pixelsWide)
+                      && top >= 0 && top + 32 <= bitmap.pixelsHigh)
             var ink = 0
             for y in top..<(top + 32) {
-                for x in start..<Int(frame.midX * 2) where bitmap.colorAt(x: x, y: y)!.brightnessComponent < 0.5 {
+                for x in start..<Int(frame.midX * 2) where (bitmap.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.5 {
                     ink += 1
                 }
             }
-            precondition(ink > 50, "Missing popup title in offscreen output")
+            try check(ink > 50, "Missing popup title in offscreen output")
         }
         guard let data = bitmap.representation(using: .png, properties: [:]),
               let png = ScreenshotFile.rasterOnlyPNG(data) else { throw CocoaError(.fileWriteUnknown) }

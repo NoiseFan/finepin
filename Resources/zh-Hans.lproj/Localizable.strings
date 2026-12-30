@@ -6,7 +6,7 @@
 "capture.permission.message" = "Finepin 需要屏幕录制权限才能截取区域。请在系统设置中开启权限后重试。";
 "capture.permission.openSettings" = "打开系统设置";
 "capture.permission.cancel" = "取消";
-"capture.shortcut.hint" = "按 F 选择全屏 · R 恢复上次选区";
+"capture.shortcut.hint" = "按住 Shift 截取多个窗口\n单击 F 全屏截图\n单击 C 复制颜色\n单击 R 复用上次选择区域";
 "capture.save.failure.title" = "无法保存截图";
 "capture.save.failure.message" = "Finepin 已保留当前选区。请选择其他位置后重试。";
 "capture.save.failure.retry" = "重试";
@@ -73,8 +73,8 @@
 "shape.width.drag" = "向右或向下拖动可调大，向左或向上拖动可调小。";
 "toolbar.fontSize" = "字号";
 "toolbar.fontSize.drag" = "向右或向下拖动增大字号，向左或向上拖动减小字号。";
-"selection.width" = "选区宽度（像素）";
-"selection.height" = "选区高度（像素）";
+"selection.width" = "选区宽度（pt）";
+"selection.height" = "选区高度（pt）";
 "selection.lock" = "锁定宽高比";
 "selection.unlock" = "解锁宽高比";
-"selection.invalid" = "请输入正整数。";
+"selection.invalid" = "宽度和高度均不得小于 0.01 pt。";

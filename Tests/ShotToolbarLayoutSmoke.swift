@@ -183,10 +183,15 @@ struct ShotToolbarLayoutSmoke {
             precondition(active.count == 1 && active.first === button("tool." + tool))
             try example(tool)
             let panel = view.subviews.compactMap { $0 as? ShapeStyleControls }.first!
-            precondition(!panel.isHidden && panel.frame.minX + 30 == toolbar.frame.minX + button("tool." + tool).frame.midX)
+            let tip: CGFloat = tool == "mosaic" ? 23 : 25
+            guard !panel.isHidden, panel.frame.minX + tip == toolbar.frame.minX + button("tool." + tool).frame.midX else {
+                FileHandle.standardError.write(Data("FAIL style panel anchor for \(tool)\n".utf8))
+                exit(EXIT_FAILURE)
+            }
         }
         let canvas = view.canvas!
         button("tool.rectangle").performClick(nil)
+        checkCanvasColors(view: view, canvas: canvas, image: context.makeImage()!)
         func mouse(_ type: NSEvent.EventType, _ position: CGFloat) -> NSEvent {
             let point = canvas.convert(CGPoint(x: position, y: position), to: nil)
             return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
@@ -218,5 +223,104 @@ struct ShotToolbarLayoutSmoke {
         input.unmarkText()
         precondition(!input.hasMarkedText() && button("undo").isEnabled && !button("redo").isEnabled)
         print("SHOT_TOOLBAR_OVERLAY_PASS")
+    }
+
+    static func checkCanvasColors(view: SelectionOverlayView, canvas: EditorCanvas, image: CGImage) {
+        let originalDocument = canvas.document
+        defer {
+            canvas.document = originalDocument
+            canvas.onChange?()
+        }
+        // One detached application-level path through each host. Editable colors
+        // are round-tripped through the production model and output raster.
+        for isCompact in [true, false] {
+            let entryCanvas = isCompact ? canvas : EditorCanvas()
+            let editor = ShapeStyleControls(compact: false) { entryCanvas.setStyle($0) }
+            let host = NSView(frame: CGRect(x: 0, y: 0, width: 420, height: 240))
+            let footer = ShotToolbar(contents: .pinOutputs) { _ in }
+            if !isCompact {
+                entryCanvas.document = EditorDocument(crop: image)
+                entryCanvas.onChange = { [weak editor, weak entryCanvas] in
+                    guard let entryCanvas else { return }
+                    editor?.update(entryCanvas.currentStyle, tool: entryCanvas.document!.markup.tool)
+                }
+                for content in [editor, footer] as [NSView] {
+                    host.addSubview(content)
+                    content.translatesAutoresizingMaskIntoConstraints = false
+                }
+                NSLayoutConstraint.activate([
+                    editor.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+                    editor.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+                    footer.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -12),
+                    footer.widthAnchor.constraint(equalToConstant: footer.preferredSize.width),
+                    footer.heightAnchor.constraint(equalToConstant: footer.preferredSize.height),
+                    footer.centerXAnchor.constraint(equalTo: host.centerXAnchor)
+                ])
+            }
+            let panel = isCompact ? view.subviews.compactMap { $0 as? ShapeStyleControls }.first! : editor
+            let colors = [0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x007AFF, 0xAF52DE, 0x356ABC] + ShapeStyle.palette
+            let buttons = panel.subviews.compactMap { $0 as? NSButton }
+            func arrange(_ color: Int) {
+                if isCompact { view.layout() } else { host.layoutSubtreeIfNeeded() }
+                let width: CGFloat = (isCompact ? 160 : 334) + (ShapeStyle.palette.contains(color) ? 0 : 22)
+                guard panel.frame.width == width else {
+                    FileHandle.standardError.write(Data("FAIL host width \(panel.frame) vs \(width)\n".utf8))
+                    exit(EXIT_FAILURE)
+                }
+                if !isCompact {
+                    precondition(host.bounds.contains(panel.frame) && panel.frame.midX == host.bounds.midX)
+                    let slider = panel.subviews.compactMap { $0 as? NSSlider }.first!
+                    precondition(panel.bounds.contains(slider.frame))
+                }
+            }
+            for (index, color) in colors.enumerated() {
+                entryCanvas.document = EditorDocument(crop: image)
+                entryCanvas.setStyle(ShapeStyle(rgb: color, width: 4))
+                arrange(color)
+                entryCanvas.document?.append(CGRect(x: 20, y: 25, width: 60, height: 70))
+                if isCompact {
+                    precondition(panel.subviews.first { $0.accessibilityIdentifier() == "rectangle.width" }!.accessibilityPerformIncrement())
+                } else {
+                    let slider = panel.subviews.compactMap { $0 as? NSSlider }.first!
+                    slider.doubleValue = log(5)
+                    precondition(slider.sendAction(slider.action, to: slider.target))
+                }
+                precondition(entryCanvas.currentStyle == ShapeStyle(rgb: color, width: 5))
+                let next = buttons[index % 8]
+                let containing = panel.superview!
+                let hit = containing.convert(CGPoint(x: next.bounds.midX, y: next.bounds.midY), from: next)
+                precondition(containing.hitTest(hit) === next)
+                next.performClick(nil)
+                arrange(next.tag)
+                entryCanvas.document?.append(CGRect(x: 120, y: 25, width: 60, height: 70))
+                precondition(entryCanvas.document?.markup.marks.map(\.style.rgb) == [color, next.tag])
+                let data = entryCanvas.document!.outputPNG()!
+                entryCanvas.document?.undo()
+                precondition(entryCanvas.document?.markup.marks.map(\.style.rgb) == [color])
+                entryCanvas.document?.redo()
+                precondition(entryCanvas.document!.outputPNG()! == data)
+                let source = CGImageSourceCreateWithData(data as CFData, nil)!
+                let png = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+                let c = CGContext(data: nil, width: png.width, height: png.height, bitsPerComponent: 8,
+                                  bytesPerRow: png.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                c.draw(png, in: CGRect(x: 0, y: 0, width: png.width, height: png.height))
+                for (x, expected) in [(20, color), (120, next.tag)] {
+                    let p = c.data!.advanced(by: 32 * c.bytesPerRow + 4 * x).assumingMemoryBound(to: UInt8.self)
+                    precondition(Int(p[0]) << 16 | Int(p[1]) << 8 | Int(p[2]) == expected)
+                }
+                entryCanvas.select(.text)
+                entryCanvas.beginText(PendingText(originalID: nil, origin: .zero, content: "Draft",
+                                                   selection: NSRange(location: 0, length: 0), style: ShapeStyle(rgb: color, width: 24)))
+                arrange(color)
+                var nextStyle = entryCanvas.currentStyle
+                nextStyle.width = 25
+                entryCanvas.setStyle(nextStyle)
+                precondition(entryCanvas.pendingText?.style == ShapeStyle(rgb: color, width: 25))
+                precondition(entryCanvas.finishText())
+                precondition(entryCanvas.document!.markup.marks.last!.style.rgb == color)
+            }
+            print("PASS real canvas, 15 colors, draft width, preset clicks, actual hit, next mark, PNG decode, undo and redo. compact=\(isCompact)")
+        }
     }
 }

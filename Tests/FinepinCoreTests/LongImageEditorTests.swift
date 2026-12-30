@@ -165,8 +165,8 @@ struct LongImageEditorTests {
         let white: [UInt8] = [255, 255, 255, 255]
         #expect(try pixel(5, 0) == [0, 0, 255, 255])
         #expect(try pixel(5, 3_999) == [0, 255, 0, 255])
-        #expect(try pixel(450, 3_800) == (marked ? [255, 59, 48, 255] : white))
-        #expect(try pixel(400, 3_800) == (marked ? [255, 59, 48, 255] : white))
+        #expect(try pixel(450, 3_800) == (marked ? [255, 74, 77, 255] : white))
+        #expect(try pixel(400, 3_800) == (marked ? [255, 74, 77, 255] : white))
         #expect(try pixel(450, 3_850) == white)
         #expect(try pixel(450, 200) == white)
         return png

@@ -23,6 +23,7 @@ public struct RegionCaptureSession: Equatable, Sendable {
     public static let dragThreshold: CGFloat = 4
 
     public private(set) var phase: RegionCapturePhase = .idle
+    private var history = LastSelectionStore()
 
     public init() {}
 
@@ -44,9 +45,14 @@ public struct RegionCaptureSession: Equatable, Sendable {
         phase = .waiting(display)
     }
 
+    public func restoreCandidate(for display: DisplaySnapshot) -> SelectionRect? {
+        guard case .waiting = phase else { return nil }
+        return history.restoreCandidate(for: display)
+    }
+
     @discardableResult
-    public mutating func select(_ selection: LastSelection) -> Bool {
-        guard selection.rect.fitsForSession(in: selection.display) else { return false }
+    public mutating func select(_ selection: LastSelection, isPreview: Bool = false) -> Bool {
+        guard selection.rect.fits(in: selection.display) else { return false }
         switch phase {
         case .waiting, .selected, .failed:
             break
@@ -54,6 +60,7 @@ public struct RegionCaptureSession: Equatable, Sendable {
             return false
         }
         phase = .selected(selection)
+        if !isPreview { history.recordSelection(selection) }
         return true
     }
 
@@ -96,6 +103,7 @@ public struct RegionCaptureSession: Equatable, Sendable {
         phase = .cancelled
     }
 
+    /// End the current capture without discarding the previous region for R.
     public mutating func reset() {
         phase = .idle
     }
@@ -135,17 +143,5 @@ public enum RegionSelectionPolicy {
                                           to end: CGPoint,
                                           wasDragging: Bool) -> Bool {
         !wasDragging && start == end
-    }
-}
-
-private extension SelectionRect {
-    func fitsForSession(in display: DisplaySnapshot) -> Bool {
-        guard [x, y, width, height].allSatisfy({ $0.isFinite }),
-              width > 0, height > 0,
-              x >= 0, y >= 0,
-              display.pixelWidth > 0, display.pixelHeight > 0,
-              display.scale.isFinite, display.scale > 0 else { return false }
-        return width <= Double(display.pixelWidth) - x
-            && height <= Double(display.pixelHeight) - y
     }
 }

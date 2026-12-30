@@ -2,7 +2,9 @@ import CoreGraphics
 import Foundation
 
 struct ShapeStyle: Codable, Equatable {
-    static let palette = [0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x007AFF, 0xAF52DE, 0x000000, 0xFFFFFF]
+    static let palette = [0xFF4A4D, 0xFF9349, 0xFFD64B, 0x1DCF69, 0x008EF7, 0xDD3AE8, 0x000000, 0xFFFFFF]
+    // Old histories used this tint for missing tool styles and for colorless mosaic payloads.
+    static let legacyRed = 0xFF3B30
     var rgb = palette[0]
     var width = 4
     var valid: Bool { (0...0xFFFFFF).contains(rgb) && (1...9999).contains(width) }
@@ -35,7 +37,7 @@ struct ShapeMark: Codable, Equatable {
 
     init(mosaic rect: CGRect, block: Int) {
         geometry = .mosaic(rect)
-        style = ShapeStyle(width: block)
+        style = ShapeStyle(rgb: ShapeStyle.legacyRed, width: block)
     }
 
     init(arrow: ArrowGeometry, style: ShapeStyle) {
@@ -91,6 +93,9 @@ struct ShapeMark: Codable, Equatable {
         default: nil
         }
     }
+
+    /// Outer radius in view points, shared by rendering and hit testing.
+    static let handleRadius: CGFloat = 6
 
     var handles: [(CGPoint, ShapeGesture.Handle)] {
         switch geometry {
@@ -200,7 +205,7 @@ struct ShapeMarkup {
             switch tool {
             case .arrow: arrowStyle
             case .text: textStyle
-            case .mosaic: ShapeStyle(width: mosaicBlock)
+            case .mosaic: ShapeStyle(rgb: ShapeStyle.legacyRed, width: mosaicBlock)
             default: rectangleStyle
             }
         }
@@ -225,6 +230,9 @@ struct ShapeMarkup {
         let invalid = AnnotationHandoff.ValidationError.invalidHistory
         guard let rgb = Int(tint.dropFirst(), radix: 16) else { throw invalid }
         style.rgb = rgb
+        // The original empty and CGRect-only formats also lack these two fields.
+        arrowStyle.rgb = ShapeStyle.legacyRed
+        textStyle.rgb = ShapeStyle.legacyRed
         let data = history.encodedAnnotations
         if data.isEmpty {
             guard history.undoCount == 0, history.redoCount == 0 else { throw invalid }
@@ -242,8 +250,8 @@ struct ShapeMarkup {
             let payload = try decoder.decode(Payload.self, from: data)
             changes = payload.changes
             rectangleStyle = payload.style
-            arrowStyle = payload.arrowStyle ?? ShapeStyle()
-            textStyle = payload.textStyle ?? ShapeStyle(width: 24)
+            if let arrow = payload.arrowStyle { arrowStyle = arrow }
+            if let text = payload.textStyle { textStyle = text }
             mosaicBlock = payload.mosaicBlock ?? MosaicSource.initialSize
             tool = payload.tool ?? .rectangle
             guard rectangleStyle.valid, arrowStyle.valid, textStyle.valid, (8...144).contains(textStyle.width),
@@ -281,12 +289,22 @@ struct ShapeMarkup {
         redo()
     }
 
+    /// Carry tool choices across a new crop or image without transferring
+    /// strokes, selection or undo history.
+    var stylesOnly: ShapeMarkup {
+        var result = ShapeMarkup()
+        result.rectangleStyle = rectangleStyle
+        result.arrowStyle = arrowStyle
+        result.textStyle = textStyle
+        result.mosaicBlock = mosaicBlock
+        return result
+    }
+
     /// Direct live pins omit ordinary annotations but must never drop a
     /// redaction. Replay edits in order to remap mixed deletion/redo indices.
     func redactionsOnly() -> ShapeMarkup {
-        var result = ShapeMarkup()
+        var result = stylesOnly
         result.tool = .mosaic
-        result.mosaicBlock = mosaicBlock
         var order: [Bool] = []
         var applied = 0
         for (number, change) in changes.enumerated() {
@@ -355,21 +373,26 @@ struct ShapeMarkup {
     }
 
     func handle(at point: CGPoint, scale: CGFloat, imageSize: CGSize?) -> ShapeGesture.Target? {
+        guard scale.isFinite, scale > 0 else { return nil }
+        if let imageSize, point.x < 0 || point.y < 0 || point.x > imageSize.width || point.y > imageSize.height {
+            return nil
+        }
         if let selected, !marks[selected].hiddenByCrop(imageSize) {
             // Small rectangles have overlapping targets. Prefer the closest
             // visible center and retain the first handle only for exact ties.
             var nearest: ShapeGesture.Handle?
             var best = CGFloat.infinity
             for (anchor, handle) in marks[selected].handles {
-                if let imageSize {
-                    let circle = CGRect(origin: anchor, size: .zero).insetBy(dx: -4 / scale, dy: -4 / scale)
-                    guard circle.intersects(CGRect(origin: .zero, size: imageSize)) else { continue }
-                }
                 let distance = hypot(anchor.x - point.x, anchor.y - point.y) * scale
-                if distance <= 6 && distance < best {
-                    nearest = handle
-                    best = distance
+                guard distance <= ShapeMark.handleRadius, distance < best else { continue }
+                if let imageSize {
+                    // A clipped rim is draggable. A tangent with no visible area is not.
+                    let dx = max(0, -anchor.x, anchor.x - imageSize.width)
+                    let dy = max(0, -anchor.y, anchor.y - imageSize.height)
+                    guard hypot(dx, dy) * scale < ShapeMark.handleRadius else { continue }
                 }
+                nearest = handle
+                best = distance
             }
             if let nearest { return .resize(selected, nearest) }
         }
