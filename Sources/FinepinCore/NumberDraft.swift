@@ -74,3 +74,42 @@ struct NumberDraft {
         if value != newValue { self = NumberDraft(value: newValue, range: range) }
     }
 }
+
+/// Start the interval at the edit event. An old wait can already be over when
+/// the new edit cancels it, so recheck ownership on the same actor as commit.
+@MainActor
+final class NumberCommitTimer {
+    typealias Instant = ContinuousClock.Instant
+    private let now: () -> Instant
+    private let wait: (Instant) async throws -> Void
+    private var pending: Task<Void, Never>?
+    private var version: UInt64 = 0
+
+    init(now: @escaping () -> Instant = { .now },
+         wait: @escaping (Instant) async throws -> Void = { try await Task.sleep(until: $0, clock: .continuous) }) {
+        self.now = now
+        self.wait = wait
+    }
+
+    func cancel() {
+        version &+= 1
+        pending?.cancel()
+        pending = nil
+    }
+
+    @discardableResult
+    func schedule(_ commit: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        cancel()
+        let deadline = now().advanced(by: .milliseconds(400))
+        let task = Task { [weak self, version, now, wait] in
+            if now() < deadline {
+                do { try await wait(deadline) } catch { return }
+            }
+            guard !Task.isCancelled, let self, self.version == version else { return }
+            self.pending = nil
+            commit()
+        }
+        pending = task
+        return task
+    }
+}

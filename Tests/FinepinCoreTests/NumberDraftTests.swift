@@ -55,3 +55,82 @@ struct NumberDraftTests {
         }
     }
 }
+
+@MainActor
+struct NumberCommitTimerTests {
+    private final class Clock {
+        var now = ContinuousClock.now
+        var deadlines: [ContinuousClock.Instant] = []
+        var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func release() {
+            let held = waiting
+            waiting.removeAll()
+            for task in held { task.resume() }
+        }
+    }
+
+    @Test func overdueFirstDispatchCommitsWithoutStartingAnotherWait() async {
+        let clock = Clock()
+        var commits = 0
+        var writes: [Int] = []
+        var draft = NumberDraft(value: 4, range: 1...9999)
+        let timer = NumberCommitTimer(now: { clock.now }, wait: { clock.deadlines.append($0) })
+        draft.edit("12")
+        let task = timer.schedule {
+            commits += 1
+            if let value = draft.confirm(final: false) { writes.append(value) }
+        }
+        // Still in the editing actor turn. The task cannot have started yet.
+        clock.now = clock.now.advanced(by: .milliseconds(436))
+        await task.value
+        #expect(clock.deadlines.isEmpty && commits == 1 && writes == [12])
+        let blur = draft.confirm()
+        #expect(blur == nil)
+    }
+
+    @Test func cancelledWakeCannotCommitOrDisarmTheNextEdit() async throws {
+        let clock = Clock()
+        var draft = NumberDraft(value: 4, range: 1...9999)
+        var commits = 0
+        var writes: [Int] = []
+        let timer = NumberCommitTimer(now: { clock.now }, wait: { deadline in
+            clock.deadlines.append(deadline)
+            await withCheckedContinuation { clock.waiting.append($0) }
+        })
+        defer { timer.cancel(); clock.release() }
+        func edit(_ value: String) -> Task<Void, Never> {
+            draft.edit(value)
+            return timer.schedule {
+                commits += 1
+                if let number = draft.confirm(final: false) { writes.append(number) }
+            }
+        }
+        func waitForRegistration() async throws {
+            for _ in 0..<100 where clock.waiting.isEmpty { await Task.yield() }
+            try #require(clock.waiting.count == 1)
+        }
+        let start = clock.now
+        let old = edit("1")
+        try await waitForRegistration()
+        clock.now = start.advanced(by: .milliseconds(400))
+        clock.release()
+        let current = edit("12")
+        await old.value
+        try await waitForRegistration()
+        #expect(commits == 0 && writes.isEmpty && draft.text == "12")
+        #expect(clock.deadlines == [start.advanced(by: .milliseconds(400)), start.advanced(by: .milliseconds(800))])
+        clock.now = start.advanced(by: .milliseconds(800))
+        clock.release()
+        await current.value
+        #expect(commits == 1 && writes == [12])
+
+        let composing = edit("123")
+        try await waitForRegistration()
+        clock.now = start.advanced(by: .milliseconds(1200))
+        clock.release()
+        timer.cancel()
+        await composing.value
+        #expect(commits == 1 && writes == [12])
+    }
+}
