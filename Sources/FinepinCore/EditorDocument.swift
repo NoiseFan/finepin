@@ -183,7 +183,20 @@ struct EditorDocument {
             context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             context.strokePath()
         } else if case .arrow(let arrow) = selected.geometry {
-            context.strokeLineSegments(between: [arrow.start, arrow.end])
+            // Start the dash pattern 3 pt inside the shaft at either orientation.
+            // If the insets meet, draw only the two endpoint handles.
+            let inset = 3 * unit
+            let dx = arrow.end.x - arrow.start.x
+            let dy = arrow.end.y - arrow.start.y
+            let length = hypot(dx, dy)
+            if length > 2 * inset {
+                let x = dx / length * inset
+                let y = dy / length * inset
+                context.strokeLineSegments(between: [
+                    CGPoint(x: arrow.start.x + x, y: arrow.start.y + y),
+                    CGPoint(x: arrow.end.x - x, y: arrow.end.y - y)
+                ])
+            }
         }
 
         // Core Graphics centers the stroke. Inset by half its width to keep
