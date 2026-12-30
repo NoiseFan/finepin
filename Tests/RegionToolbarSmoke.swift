@@ -95,10 +95,9 @@ struct RegionToolbarSmoke {
 
         for round in 1...2 {
             let view = try selectedOverlay(controller, reversed: round == 2)
-            let before = board.changeCount
-            try controls(view)[4].performClick(nil)
-            precondition(view.window?.isVisible != true && board.changeCount > before)
-            guard let png = board.data(forType: .png) else { throw Failure("no clipboard PNG") }
+            let png = try freshCopy(on: board, from: view.window) {
+                try controls(view)[4].performClick(nil)
+            }
             try checkPNG(png, reversed: round == 2)
             print("PASS copy round=\(round)")
         }
@@ -191,6 +190,26 @@ struct RegionToolbarSmoke {
                       bytes[offset + 3] == 255 else { throw Failure("unexpected pixel at (\(x), \(y))") }
             }
         }
+    }
+
+    static func freshCopy(on board: NSPasteboard, from window: NSWindow?,
+                          perform: () throws -> Void) throws -> Data {
+        guard let window, window.isVisible else { throw Failure("missing source window before copy") }
+        let sentinel = UUID().uuidString
+        board.clearContents()
+        guard board.setString(sentinel, forType: .string),
+              board.string(forType: .string) == sentinel, board.data(forType: .png) == nil else {
+            throw Failure("could not seed a fresh clipboard sentinel")
+        }
+        let before = board.changeCount
+        try perform()
+        guard board.changeCount > before, board.string(forType: .string) == nil,
+              let png = board.data(forType: .png), !png.isEmpty else {
+            throw Failure("missing fresh PNG after copy")
+        }
+        guard !window.isVisible else { throw Failure("source window did not close after copy") }
+        print("PASS fresh PNG changeCount=\(before)->\(board.changeCount), source closed")
+        return png
     }
 
     static func files(in folder: URL) throws -> [URL] {

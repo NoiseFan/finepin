@@ -59,8 +59,8 @@ extension RegionToolbarSmoke {
         precondition(editor.document?.renderedImage()?.screenshotPNG() == resized)
         try editorButtons(editor)[0].performClick(nil)
         precondition(editor.document?.markup.marks == marks)
-        try editorButtons(editor)[5].performClick(nil)
-        try assertClean(board.data(forType: .png), expected: [
+        let copy = try freshCopy(on: board, from: editor.window) { try editorButtons(editor)[5].performClick(nil) }
+        try assertClean(copy, expected: [
             ShapeMark(rect: CGRect(x: 40, y: 32, width: 111, height: 76), style: ShapeStyle()),
             ShapeMark(rect: CGRect(x: 166, y: 74, width: 61, height: 58),
                           style: ShapeStyle(rgb: 0x34C759, width: 6))
@@ -75,14 +75,14 @@ extension RegionToolbarSmoke {
             try draw(local, from: CGPoint(x: 44, y: 24), to: CGPoint(x: 60, y: 32))
             local.setStyle(ShapeStyle(rgb: 0x34C759, width: 6))
             let previous = Set(try files(in: folder))
-            try controls(fresh)[save ? 2 : 4].performClick(nil)
             let data: Data?
             if save {
+                try controls(fresh)[2].performClick(nil)
                 let new = Set(try files(in: folder)).subtracting(previous)
                 guard new.count == 1, let file = new.first else { throw Failure("no region file") }
                 data = try Data(contentsOf: file)
             } else {
-                data = board.data(forType: .png)
+                data = try freshCopy(on: board, from: fresh.window) { try controls(fresh)[4].performClick(nil) }
             }
             try assertClean(data, expected: [ShapeMark(rect: moved, style: ShapeStyle())])
         }

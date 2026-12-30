@@ -35,8 +35,9 @@ extension RegionToolbarSmoke {
             switch destination {
             case "copy":
                 try capturePreview(view, key: "FINEPIN_ARROW_PREVIEW")
-                actions[4].performClick(nil)
-                data = board.data(forType: .png)
+                data = try freshCopy(on: board, from: view.window) {
+                    actions[4].performClick(nil)
+                }
             case "file":
                 let previous = Set(try files(in: folder))
                 actions[2].performClick(nil)
@@ -54,7 +55,10 @@ extension RegionToolbarSmoke {
                 precondition(editor.selectedTool == .arrow && editor.document?.markup.style == arrowStyle)
                 let controls = try editorButtons(editor)
                 controls[1].performClick(nil)
-                precondition(editor.document?.markup.marks == before)
+                guard editor.document?.markup.marks == before, editor.document?.markup.selected == 1,
+                      editor.document?.canRedo == false else {
+                    throw Failure("missing arrow redo: expected the original ordered rectangle and flipped arrow")
+                }
                 try capturePreview(editor.superview!, key: "FINEPIN_ARROW_EDITOR_PREVIEW")
                 editor.select(.rectangle)
                 precondition(editor.document?.markup.style == ShapeStyle())
@@ -71,8 +75,9 @@ extension RegionToolbarSmoke {
                 precondition(editor.document?.markup.marks == [before[0]])
                 controls[0].performClick(nil)
                 precondition(editor.document?.markup.marks == before)
-                controls[5].performClick(nil)
-                data = board.data(forType: .png)
+                data = try freshCopy(on: board, from: editor.window) {
+                    controls[5].performClick(nil)
+                }
             }
             try verifyMixedPixels(data)
             print("PASS mixed arrow/rectangle \(destination) direction, wing, old positions, overlap, no controls")
