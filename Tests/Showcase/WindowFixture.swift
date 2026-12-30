@@ -94,6 +94,40 @@ enum WindowFixture {
 }
 
 extension WindowFixture {
+    /// Project the fixture's two local drag points directly into the saved
+    /// bitmap. Do not use the canvas viewport or its rendered output as an oracle.
+    static func verifySavedRectangle(_ png: Data, preview: CGSize) throws {
+        let bitmap = try require(NSBitmapImageRep(data: png))
+        try checkEqual(bitmap.pixelsWide, 2560)
+        try checkEqual(bitmap.pixelsHigh, 1600)
+        try check(bitmap.bitsPerSample == 8 && bitmap.samplesPerPixel == 4)
+        try check(preview.width.isFinite && preview.height.isFinite && preview.width > 306 && preview.height > 345)
+        let left = Int(96 * 2560 / preview.width)
+        let right = Int(306 * 2560 / preview.width)
+        let top = 1599 - Int(345 * 1600 / preview.height)
+        let bottom = 1599 - Int(190 * 1600 / preview.height)
+        try check(left > 8 && right < 2552 && top > 8 && bottom < 1592 && right - left > 20 && bottom - top > 20)
+        let yellow = [255, 214, 75, 255]
+        var pixel = [Int](repeating: 0, count: 4)
+        func sample(_ x: Int, _ y: Int, onEdge: Bool) throws {
+            bitmap.getPixel(&pixel, atX: x, y: y)
+            try check((pixel == yellow) == onEdge, "pixel (\(x), \(y)) expected yellow=\(onEdge), actual \(pixel)")
+        }
+        // The selected preset is 11 original pixels wide. Test both sides
+        // of every stroke away from antialiasing and the corner joins.
+        for offset in [-8, -4, 0, 4, 8] {
+            for x in (left + 10)..<(right - 10) {
+                try sample(x, top + offset, onEdge: abs(offset) <= 4)
+                try sample(x, bottom + offset, onEdge: abs(offset) <= 4)
+            }
+            for y in (top + 10)..<(bottom - 10) {
+                try sample(left + offset, y, onEdge: abs(offset) <= 4)
+                try sample(right + offset, y, onEdge: abs(offset) <= 4)
+            }
+        }
+        print("PASS 2560x1600 saved PNG rectangle x=\(left)...\(right) y=\(top)...\(bottom)")
+    }
+
     /// Render the controller's own hidden panel content into an offscreen bitmap.
     @MainActor
     static func savePreview(_ actions: WindowActionsView, in directory: URL) throws {
@@ -115,6 +149,13 @@ extension WindowFixture {
             actions.displayIgnoringOpacity(actions.bounds, in: context)
         }
         let toolbar = try require(actions.subviews.compactMap { $0 as? ShotToolbar }.first)
+        let palette = try require(actions.subviews.compactMap { $0 as? ShapeStyleControls }.first)
+        let anchor = toolbar.frame.minX + (try require(toolbar.centerX(for: .rectangle)))
+        try check(!palette.isHidden && actions.bounds.contains(palette.frame))
+        try checkEqual(palette.frame.size, CGSize(width: 160, height: 52))
+        try checkEqual(palette.frame.minX + 25, anchor)
+        try checkEqual(palette.frame.maxY + 7, toolbar.frame.minY)
+        try check(!actions.canvas.frame.intersects(toolbar.frame))
         let x = Int(2 * (toolbar.frame.minX + 12))
         let y = bitmap.pixelsHigh - Int(2 * toolbar.frame.midY)
         try check((0..<bitmap.pixelsWide).contains(x) && (0..<bitmap.pixelsHigh).contains(y))

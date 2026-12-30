@@ -60,7 +60,8 @@ final class WindowActionsView: NSView {
         // Reserve the palette even before choosing a tool. The image must
         // stay centered and stationary as controls appear and disappear.
         let margin: CGFloat = 12
-        let rail = margin + style.height + 6 + bar.height + 8
+        let paletteHeight = style.height + 6 // Include the compact panel's pointer.
+        let rail = margin + paletteHeight + 7 + bar.height + 8
         let scale = min(1, visible.width / (bar.width + 2 * margin), visible.height / (3 * rail))
         let space = visible.insetBy(dx: margin * scale, dy: rail * scale)
         let zoom = min(1 / document.scale, space.width / document.size.width, space.height / document.size.height)
@@ -72,10 +73,14 @@ final class WindowActionsView: NSView {
                                width: bar.width * scale, height: bar.height * scale)
         toolbar.bounds.size = bar
         if let tool = canvas.selectedTool, let anchor = toolbar.centerX(for: tool) {
-            styles.frame = CGRect(x: toolbar.frame.minX + (anchor - 30) * scale,
-                                  y: toolbar.frame.minY - (style.height + 6) * scale,
-                                  width: style.width * scale, height: style.height * scale)
-            styles.bounds.size = style
+            // Place the palette in the toolbar's unscaled coordinates so
+            // the pointer stays aligned even on a narrow display.
+            let native = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
+            let frame = toolbar.frame.applying(native)
+            styles.placeCompact(beside: frame, anchorX: frame.minX + anchor, in: visible.applying(native))
+            let palette = styles.frame
+            styles.frame = palette.applying(CGAffineTransform(scaleX: scale, y: scale))
+            styles.bounds.size = palette.size
         }
         needsDisplay = true
     }
