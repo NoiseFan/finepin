@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 private final class FinepinAppDelegate: NSObject, NSApplicationDelegate {
     private let regionCapture = RegionCaptureController()
+    private let pinMode = PinModeMenu()
     private var statusItem: NSStatusItem!
     private let menuConfiguration = MenuBarConfiguration.default
 
@@ -17,6 +18,7 @@ private final class FinepinAppDelegate: NSObject, NSApplicationDelegate {
         let captureItem = menu.addItem(withTitle: String(localized: "menu.captureRegion"),
                                        action: #selector(RegionCaptureController.captureRegion), keyEquivalent: "")
         captureItem.target = regionCapture
+        menu.addItem(pinMode.item)
         menu.addItem(.separator())
         let quit = menu.addItem(withTitle: String(localized: .init(menuConfiguration.quitLocalizationKey)),
                                action: #selector(NSApplication.terminate(_:)),

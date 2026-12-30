@@ -1,6 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 
+# The legacy host inspects desktop window metadata and can activate apps.
+# Only an isolated fixture-only desktop with prior authorization may run it.
+# The overlap probe is intentionally unavailable regardless of authorization.
+if [[ "${FINEPIN_AUTHORIZED_FIXTURE_DESKTOP:-0}" != 1 || "${FINEPIN_CONFIRM_OVERLAP:-0}" == 1 ]]; then
+    printf '%s\n' 'BLOCKED: use scripts/test-pin-isolated.sh for desktop-free validation.' >&2
+    exit 3
+fi
+
 cd "$(dirname "$0")/.."
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT

@@ -23,6 +23,14 @@
 "editor.output.failure" = "编辑内容已保留。你可以重试或继续编辑。";
 "editor.continue" = "继续编辑";
 "editor.open.failure" = "无法打开编辑器，已保留本次截图。";
+"pin.mode" = "置顶截图";
+"pin.mode.static" = "静态";
+"pin.mode.live" = "动态";
+"pin.live.create" = "动态固定";
+"pin.live.help" = "直接动态固定仅保留马赛克，不显示其他标注。";
+"pin.live.waiting" = "正在等待安全的实时画面，按 Esc 取消。";
+"pin.live.failure" = "动态固定失败，请检查屏幕录制权限和来源显示器后重试。";
+"pin.live.stopped" = "实时采集已停止，保留上次处理后的画面。选择动态可重试。";
 "pin.create" = "静态固定";
 "pin.close" = "关闭";
 "pin.edit" = "取消置顶";

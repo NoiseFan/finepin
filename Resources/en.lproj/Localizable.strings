@@ -23,6 +23,14 @@
 "editor.output.failure" = "Your edits are still here. Try again or continue editing.";
 "editor.continue" = "Continue Editing";
 "editor.open.failure" = "Couldn’t open the editor. Your capture is still available.";
+"pin.mode" = "Pin screenshots";
+"pin.mode.static" = "Static";
+"pin.mode.live" = "Live";
+"pin.live.create" = "Pin live region";
+"pin.live.help" = "Live pins keep mosaics and omit other annotations.";
+"pin.live.waiting" = "Waiting for a protected live frame. Press Esc to cancel.";
+"pin.live.failure" = "Live capture failed. Check Screen Recording permission and the source display, then retry.";
+"pin.live.stopped" = "Live capture stopped. The last protected frame is frozen. Choose Live to retry.";
 "pin.create" = "Pin static screenshot";
 "pin.close" = "Close";
 "pin.edit" = "Unpin";
