@@ -405,15 +405,9 @@ final class SelectionOverlayView: NSView {
             let above = toolbar.maxY + 6
             let preferAbove = toolbar.minY >= selection.maxY
             let useAbove = below < visibleBounds.minY || (preferAbove && above + size.height <= visibleBounds.maxY)
-            let buttonStep = ShotToolbarLayout.buttonSide + ShotToolbarLayout.interButtonSpacing
-            let offset: CGFloat = switch canvas.selectedTool {
-            case .mosaic: 3
-            case .text: 2
-            case .arrow: 1
-            default: 0
-            }
-            let anchor = toolbar.minX + offset * buttonStep
-            let x = max(visibleBounds.minX, min(anchor - 2, visibleBounds.maxX - size.width))
+            let anchor = toolbar.minX + (regionToolbar.centerX(for: canvas.selectedTool ?? .rectangle) ?? 0)
+            let dialCenterX: CGFloat = 30 // Center of the compact WidthDial ring.
+            let x = max(visibleBounds.minX, min(anchor - dialCenterX, visibleBounds.maxX - size.width))
             let y = max(visibleBounds.minY, min(useAbove ? above : below, visibleBounds.maxY - size.height))
             styles.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
         }
