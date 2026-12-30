@@ -279,9 +279,15 @@ final class PinSurface: NSView {
     override func mouseExited(with event: NSEvent) { pin?.checkHoverAfterExit() }
     override func menu(for event: NSEvent) -> NSMenu? { pin?.actionMenu() }
     override func mouseDown(with event: NSEvent) {
-        pin?.startDrag(at: window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation)
+        guard let pin else { return }
+        pin.startDrag(at: pin.convertPoint(toScreen: event.locationInWindow))
     }
-    override func mouseDragged(with event: NSEvent) { pin?.drag(to: NSEvent.mouseLocation) }
+    override func mouseDragged(with event: NSEvent) {
+        // Polling the global pointer can read a different position from
+        // the drag event being delivered. Use one coordinate source throughout.
+        guard let pin else { return }
+        pin.drag(to: pin.convertPoint(toScreen: event.locationInWindow))
+    }
     override func mouseUp(with event: NSEvent) { pin?.finishDrag() }
     override func scrollWheel(with event: NSEvent) {
         guard let window, event.momentumPhase.isEmpty else { return }
