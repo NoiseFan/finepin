@@ -5,8 +5,8 @@ extension ShotToolbarTool {
     var annotationTool: AnnotationHandoff.Tool? {
         switch self {
         case .circle: .ellipse
+        case .number: .stepNumber
         case .rectangle, .line, .arrow, .pen, .highlighter, .text, .mosaic, .regionHighlight: .init(rawValue: rawValue)
-        default: nil
         }
     }
 }
@@ -40,6 +40,7 @@ struct ShapeMark: Codable, Equatable {
         case freehand(FreehandGeometry)
         case arrow(ArrowGeometry)
         case text(TextAnnotation)
+        case step(StepAnnotation)
     }
 
     let geometry: Geometry
@@ -98,6 +99,16 @@ struct ShapeMark: Codable, Equatable {
         self.style = style
     }
 
+    init(step: StepAnnotation, style: ShapeStyle) {
+        geometry = .step(step)
+        self.style = style
+    }
+
+    var step: StepAnnotation? {
+        if case .step(let step) = geometry { return step }
+        return nil
+    }
+
     init(text: TextAnnotation, style: ShapeStyle) {
         geometry = .text(text)
         self.style = style
@@ -110,15 +121,17 @@ struct ShapeMark: Codable, Equatable {
 
     // Keep the existing rectangle history encoding readable without fabricating
     // a bounding rectangle for a directed segment.
-    private enum CodingKeys: CodingKey { case rect, ellipse, line, arrow, text, mosaic, regionHighlight, freehand, style }
+    private enum CodingKeys: CodingKey { case rect, ellipse, line, arrow, text, mosaic, regionHighlight, freehand, step, style }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         style = try container.decode(ShapeStyle.self, forKey: .style)
-        guard [.rect, .ellipse, .line, .arrow, .text, .mosaic, .regionHighlight, .freehand].filter(container.contains).count == 1 else {
+        guard [.rect, .ellipse, .line, .arrow, .text, .mosaic, .regionHighlight, .freehand, .step].filter(container.contains).count == 1 else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
-        if container.contains(.ellipse) {
+        if container.contains(.step) {
+            geometry = try .step(container.decode(StepAnnotation.self, forKey: .step))
+        } else if container.contains(.ellipse) {
             geometry = try .ellipse(container.decode(CGRect.self, forKey: .ellipse))
         } else if container.contains(.freehand) {
             geometry = try .freehand(container.decode(FreehandGeometry.self, forKey: .freehand))
@@ -146,6 +159,7 @@ struct ShapeMark: Codable, Equatable {
         case .regionHighlight(let rect): try container.encode(rect, forKey: .regionHighlight)
         case .ellipse(let rect): try container.encode(rect, forKey: .ellipse)
         case .rectangle(let rect): try container.encode(rect, forKey: .rect)
+        case .step(let step): try container.encode(step, forKey: .step)
         case .text(let text): try container.encode(text, forKey: .text)
         case .line(let line): try container.encode(line, forKey: .line)
         case .arrow(let arrow): try container.encode(arrow, forKey: .arrow)
@@ -191,7 +205,7 @@ struct ShapeMark: Codable, Equatable {
 
     var handles: [(CGPoint, ShapeGesture.Handle)] {
         switch geometry {
-        case .text, .freehand: []
+        case .text, .freehand, .step: []
         case .ellipse(let rect), .rectangle(let rect), .mosaic(let rect), .regionHighlight(let rect):
             RectangleHandle.allCases.map { ($0.point(in: rect), .rectangle($0)) }
         case .line(let line): [(line.start, .endpoint(.start)), (line.end, .endpoint(.end))]
@@ -201,6 +215,7 @@ struct ShapeMark: Codable, Equatable {
 
     func offset(by delta: CGSize) -> Self {
         switch geometry {
+        case .step(let step): Self(step: step.offset(by: delta), style: style)
         case .text(let text):
             Self(text: TextAnnotation(id: text.id,
                                       origin: CGPoint(x: text.origin.x + delta.width, y: text.origin.y + delta.height),
@@ -219,6 +234,7 @@ struct ShapeMark: Codable, Equatable {
     var valid: Bool {
         guard highlight == nil ? style.valid : style.validHighlight else { return false }
         switch geometry {
+        case .step(let step): return step.valid && ShapeStyle.palette.contains(style.rgb)
         case .text(let text): return text.valid && (8...144).contains(style.width)
         case .freehand(let stroke): return stroke.valid && style.width >= stroke.kind.minimumWidth
         case .line(let line): return line.valid
@@ -241,6 +257,7 @@ struct ShapeMark: Codable, Equatable {
             return rect.intersection(crop).isEmpty
         case .regionHighlight(let rect):
             return rect.intersection(crop).isEmpty
+        case .step(let step): return !step.visible(in: crop)
         case .text(let text):
             return text.bounds(style: style).intersection(crop).isEmpty
         case .ellipse(let rect):
@@ -259,6 +276,7 @@ struct ShapeMark: Codable, Equatable {
     }
 
     func hits(_ point: CGPoint, tolerance: CGFloat, toolActive: Bool = true) -> Bool {
+        if let step { return step.hits(point) }
         if case .text(let text) = geometry { return text.bounds(style: style).contains(point) }
         var radius = max(CGFloat(style.width) / 2, tolerance)
         if case .ellipse(let rect) = geometry { return EllipseGeometry(bounds: rect).hits(point, radius: radius) }
@@ -300,6 +318,7 @@ struct ShapeMarkup {
         let highlighterStyle: ShapeStyle?
         let arrowStyle: ShapeStyle?
         let textStyle: ShapeStyle?
+        let stepColor: Int?
         let mosaicBlock: Int?
         let highlightStyle: ShapeStyle?
         let editingHighlight: Bool?
@@ -323,6 +342,7 @@ struct ShapeMarkup {
     private var penStyle = ShapeStyle()
     private var highlighterStyle = ShapeStyle(rgb: ShapeStyle.palette[2], width: 20)
     private var arrowStyle = ShapeStyle()
+    private var stepColor = ShapeStyle.palette[0]
     private var textStyle = ShapeStyle(width: 24)
     private var mosaicBlock = MosaicSource.initialSize
     var tool: AnnotationHandoff.Tool = .rectangle {
@@ -336,6 +356,7 @@ struct ShapeMarkup {
             case .pen: penStyle
             case .highlighter: highlighterStyle
             case .arrow: arrowStyle
+            case .stepNumber: ShapeStyle(rgb: stepColor)
             case .text: textStyle
             case .mosaic: ShapeStyle(rgb: ShapeStyle.legacyRed, width: mosaicBlock)
             case .regionHighlight: highlightStyle
@@ -351,6 +372,7 @@ struct ShapeMarkup {
                 highlighterStyle = newValue
                 highlighterStyle.width = min(9999, max(FreehandGeometry.Kind.highlighter.minimumWidth, newValue.width))
             case .arrow: arrowStyle = newValue
+            case .stepNumber: stepColor = newValue.rgb
             case .text: textStyle = newValue
             case .mosaic: mosaicBlock = min(64, max(4, newValue.width))
             case .regionHighlight: highlightStyle = newValue
@@ -396,23 +418,25 @@ struct ShapeMarkup {
             if let pen = payload.penStyle { penStyle = pen }
             if let highlighter = payload.highlighterStyle { highlighterStyle = highlighter }
             if let arrow = payload.arrowStyle { arrowStyle = arrow }
+            if let color = payload.stepColor { stepColor = color }
             if let text = payload.textStyle { textStyle = text }
             mosaicBlock = payload.mosaicBlock ?? MosaicSource.initialSize
             if let highlight = payload.highlightStyle { highlightStyle = highlight }
             restoreTarget = payload.editingHighlight == true
             tool = payload.tool ?? .rectangle
             guard rectangleStyle.valid, ellipseStyle.valid, lineStyle.valid, arrowStyle.valid,
-                  textStyle.valid, (8...144).contains(textStyle.width),
+                  ShapeStyle.palette.contains(stepColor), textStyle.valid, (8...144).contains(textStyle.width),
                   MosaicSource.sizes.contains(mosaicBlock), highlightStyle.validHighlight,
                   penStyle.valid, highlighterStyle.valid, highlighterStyle.width >= FreehandGeometry.Kind.highlighter.minimumWidth,
-                  [.rectangle, .ellipse, .line, .arrow, .pen, .highlighter, .text, .mosaic, .regionHighlight].contains(tool),
+                  [.rectangle, .ellipse, .line, .arrow, .pen, .highlighter, .text, .mosaic, .regionHighlight, .stepNumber].contains(tool),
                   style.rgb == rgb else { throw invalid }
             selection = payload.selected
         }
         guard history.undoCount <= changes.count, changes.count - history.undoCount == history.redoCount else { throw invalid }
         for change in changes {
             guard change.index >= 0, change.index <= marks.count,
-                  change.before != change.after, change.after?.valid != false else { throw invalid }
+                  change.before != change.after, change.after?.valid != false,
+                  validStepChange(from: change.before, to: change.after) else { throw invalid }
             if let original = change.before {
                 guard marks.indices.contains(change.index), marks[change.index] == original else { throw invalid }
             }
@@ -431,7 +455,7 @@ struct ShapeMarkup {
         let payload = Payload(changes: changes, style: rectangleStyle, ellipseStyle: ellipseStyle,
                               lineStyle: lineStyle,
                               penStyle: penStyle, highlighterStyle: highlighterStyle, arrowStyle: arrowStyle,
-                              textStyle: textStyle, mosaicBlock: mosaicBlock, highlightStyle: highlightStyle,
+                              textStyle: textStyle, stepColor: stepColor, mosaicBlock: mosaicBlock, highlightStyle: highlightStyle,
                               editingHighlight: editingHighlight, tool: tool, selected: selected)
         return try .init(revision: UInt64(changes.count), undoCount: cursor, redoCount: changes.count - cursor,
                          encodedAnnotations: JSONEncoder().encode(payload))
@@ -440,7 +464,7 @@ struct ShapeMarkup {
     mutating func commit(_ mark: ShapeMark?, replacing index: Int?) {
         guard mark?.valid != false else { return }
         let previous = index.map { marks[$0] }
-        guard previous != mark else { return }
+        guard previous != mark, validStepChange(from: previous, to: mark) else { return }
         changes.removeSubrange(cursor...)
         changes.append(Change(index: index ?? marks.count, before: previous, after: mark))
         redo()

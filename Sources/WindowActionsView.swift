@@ -102,9 +102,11 @@ final class WindowActionsView: NSView {
         guard let document = canvas.document else { return }
         let composing = canvas.textInput?.hasMarkedText() == true
         let idle = !canvas.drawing && !canvas.adjustingStyle
-        styles.update(canvas.currentStyle, tool: document.markup.tool)
+        let nextStep = document.markup.nextStepNumber ?? Int.max
+        styles.update(canvas.currentStyle, tool: document.markup.tool,
+                      number: document.markup.selectedStep?.step?.number ?? nextStep)
         styles.isHidden = !canvas.toolActive
-        toolbar.update(state: ShotToolbarState(selectedTool: canvas.selectedTool,
+        toolbar.update(state: ShotToolbarState(selectedTool: canvas.selectedTool, nextStep: nextStep,
                                                canUndo: idle && !composing && (canvas.dirtyText || document.canUndo),
                                                canRedo: idle && !composing && !canvas.dirtyText && document.canRedo,
                                                canOutput: idle))

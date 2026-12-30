@@ -7,6 +7,7 @@ final class ShapeStyleControls: NSView {
     private let sizeTitle = NSTextField(labelWithString: String(localized: "toolbar.fontSize"))
     private let widthLabel = NSTextField(labelWithString: "")
     var tracking: ((Bool) -> Void)?
+    private var stepNumber: Int?
     private var textMode = false
     private var mosaicMode = false
     private var highlightMode = false
@@ -39,6 +40,7 @@ final class ShapeStyleControls: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
         if compact { return NSSize(width: mosaicMode ? 46 : 156 + extraWidth, height: 46) }
+        if stepNumber != nil { return NSSize(width: 188, height: 34) }
         return NSSize(width: mosaicMode ? 260 : 334 + extraWidth, height: 34)
     }
 
@@ -178,7 +180,10 @@ final class ShapeStyleControls: NSView {
             context.fill(CGRect(x: 55, y: bodyY + 14, width: 1, height: 18))
         }
         context.restoreGState()
-        if dial.showFeedback {
+        if let stepNumber {
+            StepBadge.draw(stepNumber, style: style, at: CGPoint(x: dialCenter, y: bodyY + 23),
+                           scale: min(1, 40 / StepBadge.width(for: stepNumber)), in: context)
+        } else if dial.showFeedback {
             // In the round mosaic control, leave the lower arrow between
             // the digits and their unit. Keep long labels clear of the palette.
             let value = (mosaicMode ? "\(dial.width)  px" : dial.valueLabel) as NSString
@@ -225,9 +230,13 @@ final class ShapeStyleControls: NSView {
         }
     }
 
-    func update(_ style: ShapeStyle, tool: AnnotationHandoff.Tool = .rectangle) {
+    func update(_ style: ShapeStyle, tool: AnnotationHandoff.Tool = .rectangle, number: Int = 1) {
         let oldSize = intrinsicContentSize
         self.style = style
+        stepNumber = tool == .stepNumber ? number : nil
+        dial.isHidden = stepNumber != nil
+        slider.isHidden = stepNumber != nil
+        widthLabel.isHidden = stepNumber != nil
         textMode = tool == .text
         mosaicMode = tool == .mosaic
         highlightMode = tool == .regionHighlight

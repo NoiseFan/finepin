@@ -97,7 +97,7 @@ struct EditorWidthChecks {
                             let frame = content.convert(button.bounds, from: button)
                             try check(!button.isHidden && frame.width > 12 && frame.height > 12, id)
                             try check(content.bounds.contains(frame), id)
-                            if button === buttons.first || button === buttons.last || id == "output.saveAs" {
+                            if button === buttons.first || button === buttons.last || id == "output.saveAs" || id == "tool.number" {
                                 try check(hasInk(in: frame, bitmap: bitmap), id)
                             }
                             for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
@@ -105,7 +105,7 @@ struct EditorWidthChecks {
                             }
                         }
                     }
-                    for id in ["pen", "highlighter"] {
+                    for id in ["pen", "highlighter", "number"] {
                         guard let button = toolbar.subviews.first(where: { $0.accessibilityIdentifier() == "tool." + id }) as? NSButton
                         else { throw Failure(line: #line) }
                         button.performClick(nil)
@@ -114,10 +114,21 @@ struct EditorWidthChecks {
                         try check(content.bounds.contains(panel.frame) && !panel.frame.intersects(toolbar.frame))
                         guard let slider = panel.subviews.compactMap({ $0 as? NSSlider }).first,
                               let action = slider.action else { throw Failure(line: #line) }
-                        for limit in [9999, id == "pen" ? 1 : 5] {
-                            slider.doubleValue = limit == 9999 ? slider.maxValue : slider.minValue
-                            try check(slider.sendAction(action, to: slider.target))
-                            try check(editor.canvas.currentStyle.width == limit)
+                        if id == "number" {
+                            try check(slider.isHidden && panel.frame.width == 188)
+                            let swatches = panel.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+                            try check(swatches.count == 8)
+                            for swatch in swatches {
+                                try check(swatch.sendAction(swatch.action, to: swatch.target))
+                                try check(editor.canvas.currentStyle.rgb == swatch.tag)
+                            }
+                        } else {
+                            try check(!slider.isHidden)
+                            for limit in [9999, id == "pen" ? 1 : 5] {
+                                slider.doubleValue = limit == 9999 ? slider.maxValue : slider.minValue
+                                try check(slider.sendAction(action, to: slider.target))
+                                try check(editor.canvas.currentStyle.width == limit)
+                            }
                         }
                         for view in panel.subviews where !view.isHidden && (view is NSButton || view is NSSlider) {
                             let frame = content.convert(view.bounds, from: view)

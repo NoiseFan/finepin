@@ -59,7 +59,8 @@
 "mosaic.render.failure" = "马赛克应用失败，请重新绘制。";
 "toolbar.tool.regionHighlight" = "高亮选区";
 "toolbar.tool.text" = "文字";
-"toolbar.tool.number" = "编号";
+"toolbar.tool.number" = "步骤编号";
+"step.comment" = "步骤说明";
 "shape.color.red" = "红色";
 "shape.color.orange" = "橙色";
 "shape.color.yellow" = "黄色";

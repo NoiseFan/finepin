@@ -7,7 +7,11 @@ import UniformTypeIdentifiers
 // slice is visible. Keep this shared PNG path independent of AppKit views.
 extension EditorDocument {
     func outputPNG() -> Data? {
-        guard let png = renderedImage()?.screenshotPNG() else { return nil }
+        let notes: [StepLegend.Entry] = markup.marks.compactMap { mark in
+            mark.step.map { ($0, mark.style) }
+        }
+        guard let image = renderedImage(),
+              let png = StepLegend.appending(to: image, entries: notes, scale: scale)?.screenshotPNG() else { return nil }
         return markup.hasMosaic ? ScreenshotFile.rasterOnlyPNG(png) : png
     }
 }

@@ -148,7 +148,7 @@ public struct AnnotationHandoff: Codable, Equatable, Sendable {
 
         public init(annotationID: UUID?, text: String, cursorOffset: Int,
                     selectionStart: Int? = nil, selectionLength: Int = 0, style: Style) throws {
-            guard style.tool == .text else { throw ValidationError.invalidStyle }
+            guard style.tool == .text || (style.tool == .stepNumber && annotationID != nil) else { throw ValidationError.invalidStyle }
             let units = text.utf16
             let textLength = units.count
             func isBoundary(_ offset: Int) -> Bool {

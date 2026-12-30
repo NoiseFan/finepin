@@ -59,7 +59,8 @@
 "mosaic.render.failure" = "The mosaic could not be applied. Please try drawing it again.";
 "toolbar.tool.regionHighlight" = "Region highlight";
 "toolbar.tool.text" = "Text";
-"toolbar.tool.number" = "Number";
+"toolbar.tool.number" = "Step number";
+"step.comment" = "Step note";
 "shape.color.red" = "Red";
 "shape.color.orange" = "Orange";
 "shape.color.yellow" = "Yellow";

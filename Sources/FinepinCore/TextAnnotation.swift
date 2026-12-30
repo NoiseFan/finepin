@@ -66,12 +66,13 @@ struct PendingText: Equatable {
     let content: String
     let selection: NSRange
     let style: ShapeStyle
+    var isStep = false
 
     func payload() throws -> AnnotationHandoff.Draft {
         try .init(annotationID: originalID, text: content, cursorOffset: selection.location,
                   selectionStart: selection.length == 0 ? nil : selection.location,
                   selectionLength: selection.length,
-                  style: .init(tool: .text, colorHex: style.hex, fontSize: Double(style.width)))
+                  style: .init(tool: isStep ? .stepNumber : .text, colorHex: style.hex, fontSize: isStep ? 12 : Double(style.width)))
     }
 
     func proposedMark(scale: CGFloat) -> ShapeMark? {
@@ -87,11 +88,20 @@ extension ShapeMarkup {
     }
 
     func hasChanges(_ draft: PendingText, scale: CGFloat) -> Bool {
+        if draft.isStep {
+            guard let step = selectedStep?.step, draft.originalID == step.id else { return false }
+            return step != step.withComment(draft.content)
+        }
         let original = draft.originalID.flatMap { id in marks.first { $0.text?.id == id } }
         return original != draft.proposedMark(scale: scale)
     }
 
     mutating func commitText(_ draft: PendingText, scale: CGFloat) {
+        if draft.isStep {
+            guard let mark = selectedStep, let step = mark.step, draft.originalID == step.id else { return }
+            commit(ShapeMark(step: step.withComment(draft.content), style: mark.style), replacing: selected)
+            return
+        }
         let index = draft.originalID.flatMap { id in marks.firstIndex { $0.text?.id == id } }
         guard draft.originalID == nil || index != nil else { return }
         commit(draft.proposedMark(scale: scale), replacing: index)

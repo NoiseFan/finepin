@@ -6,6 +6,7 @@ import AppKit
 final class AnnotationTextView: NSTextView {
     let originalID: UUID?
     let anchor: CGPoint
+    let isStep: Bool
     var style: ShapeStyle
     var onChange: (() -> Void)?
     var onFinish: (() -> Void)?
@@ -19,6 +20,7 @@ final class AnnotationTextView: NSTextView {
     init(draft: PendingText) {
         originalID = draft.originalID
         anchor = draft.origin
+        isStep = draft.isStep
         style = draft.style
         let layout = NSLayoutManager()
         let container = NSTextContainer()
@@ -43,6 +45,19 @@ final class AnnotationTextView: NSTextView {
         setSelectedRange(draft.selection)
         setAccessibilityIdentifier("annotation.input")
         setAccessibilityLabel(String(localized: "toolbar.tool.text"))
+        if isStep {
+            setAccessibilityIdentifier("step.comment")
+            setAccessibilityLabel(String(localized: "step.comment"))
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.minimumLineHeight = 17
+            paragraph.maximumLineHeight = 17
+            defaultParagraphStyle = paragraph
+            font = .systemFont(ofSize: 12)
+            textColor = NSColor(srgbRed: 246/255, green: 247/255, blue: 249/255, alpha: 1)
+            insertionPointColor = .systemBlue
+            storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+            typingAttributes[.paragraphStyle] = paragraph
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -74,7 +89,7 @@ final class AnnotationTextView: NSTextView {
 
     var confirmed: PendingText {
         let (text, selected) = hasMarkedText() ? beforeComposition ?? (string, selectedRange()) : (string, selectedRange())
-        return PendingText(originalID: originalID, origin: anchor, content: text, selection: selected, style: style)
+        return PendingText(originalID: originalID, origin: anchor, content: text, selection: selected, style: style, isStep: isStep)
     }
 
     func configure(scale: CGFloat) {
@@ -168,5 +183,70 @@ final class AnnotationTextView: NSTextView {
         guard !hasMarkedText() else { return }
         restoreConfirmed(prior.content, selection: prior.selection)
         onChange?()
+    }
+}
+
+/// This overlay stays in view points. Only the badge follows image zoom.
+@MainActor
+final class StepBubble: NSView {
+    private let input: AnnotationTextView
+    private let scroll = NSScrollView()
+    private var onRight = true
+    private var tip: CGFloat = 14
+
+    init(input: AnnotationTextView) {
+        self.input = input
+        super.init(frame: .zero)
+        scroll.drawsBackground = false
+        scroll.documentView = input
+        addSubview(scroll)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func position(around step: StepAnnotation, viewport: EditorViewport, visible: CGRect) {
+        guard let layout = input.layoutManager, let container = input.textContainer else { return }
+        let badge = step.bounds
+        let left = viewport.frame.minX + badge.minX * viewport.scale - 9
+        let right = viewport.frame.minX + badge.maxX * viewport.scale + 9
+        let y = viewport.frame.maxY - step.center.y * viewport.scale
+        let rightRoom = visible.maxX - right
+        let leftRoom = left - visible.minX
+        onRight = rightRoom >= 216 || (leftRoom < 216 && rightRoom >= leftRoom)
+        // On a crop narrower than the badge, use the available space over it.
+        let width = min(visible.width, 216, max(56, onRight ? rightRoom : leftRoom))
+        let inset = min(15, width / 4)
+        let textWidth = max(1, width - 2 * inset + 1)
+        if container.containerSize.width != textWidth {
+            container.containerSize = CGSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layout.ensureLayout(for: container)
+        let lines = max(17, layout.usedRect(for: container).height, layout.extraLineFragmentRect.maxY)
+        let height = min(visible.height, ceil(lines) + 11)
+        let x = max(visible.minX, min(onRight ? right : left - width, visible.maxX - width))
+        let bottom = max(visible.minY, min(y + 14, visible.maxY) - height)
+        frame = CGRect(x: x, y: bottom, width: width, height: height)
+        tip = min(height - 8, max(8, y - bottom))
+        scroll.frame = CGRect(x: onRight ? inset : inset - 1, y: 6, width: textWidth, height: max(1, height - 11))
+        input.frame = CGRect(x: 0, y: 0, width: textWidth, height: ceil(lines))
+        input.scrollRangeToVisible(input.selectedRange())
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let rect = CGRect(x: onRight ? 6 : 1, y: 0.5, width: max(1, bounds.width - 7), height: max(1, bounds.height - 1))
+        let body = CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        let x = onRight ? rect.minX + 1 : rect.maxX - 1
+        let tail = CGMutablePath()
+        tail.move(to: CGPoint(x: x, y: tip - 5))
+        tail.addLine(to: CGPoint(x: onRight ? 0.5 : bounds.maxX - 0.5, y: tip))
+        tail.addLine(to: CGPoint(x: x, y: tip + 5))
+        tail.closeSubpath()
+        context.addPath(body.union(tail))
+        context.setFillColor(CGColor(srgbRed: 24/255, green: 25/255, blue: 27/255, alpha: 0.91))
+        context.setStrokeColor(CGColor(srgbRed: 244/255, green: 246/255, blue: 1, alpha: 0.12))
+        context.setLineWidth(1)
+        context.drawPath(using: .fillStroke)
     }
 }

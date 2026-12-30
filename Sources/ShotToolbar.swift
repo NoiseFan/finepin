@@ -61,6 +61,7 @@ final class ShotToolbar: NSView {
             addTool(.mosaic)
             addTool(.regionHighlight)
             addTool(.text)
+            addTool(.number)
             addDivider()
             addHistoryButtons()
             addDivider()
@@ -87,6 +88,7 @@ final class ShotToolbar: NSView {
             addTool(.text)
             addTool(.mosaic)
             addTool(.regionHighlight)
+            addTool(.number)
             addDivider()
             if case .pinEditor = contents {
                 addButton(.pin, key: "pin.again", icon: ShotIcons.load(named: "Pin"), symbol: "pin.fill")
@@ -149,6 +151,9 @@ final class ShotToolbar: NSView {
     }
 
     func update(state: ShotToolbarState, scrollToolTip: String? = nil) {
+        if let button = toolButtons[.number], state.nextStep != self.state.nextStep {
+            button.image = state.nextStep == 1 ? ShotIcons.load(tool: .number) : Self.stepIcon(state.nextStep)
+        }
         self.state = state
         for (tool, button) in toolButtons {
             let selected = tool == state.selectedTool
@@ -235,6 +240,25 @@ final class ShotToolbar: NSView {
 
     private func addCopyButton() {
         addButton(.output(.copy), key: "toolbar.copy", icon: ShotIcons.load(output: .copy), symbol: "doc.on.doc")
+    }
+
+    private static func stepIcon(_ number: Int) -> NSImage {
+        let image = NSImage(size: CGSize(width: 24, height: 24), flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let label = String(number) as NSString
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+            let size = label.size(withAttributes: [.font: font])
+            let scale = min(1, 17 / max(1, size.width))
+            context.setFillColor(gray: 0, alpha: 1)
+            context.fillEllipse(in: CGRect(x: 2, y: 2, width: 20, height: 20))
+            context.setBlendMode(.destinationOut)
+            context.translateBy(x: 12, y: 12)
+            context.scaleBy(x: scale, y: scale)
+            label.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: [.font: font])
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     private func addTool(_ tool: ShotToolbarTool) {

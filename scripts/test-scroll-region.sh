@@ -40,7 +40,7 @@ if grep -Eq 'AXIsProcessTrusted|CGWindowList|postToPid|SCShareableContent|NSPast
 fi
 
 xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx13.0" -parse-as-library \
-    Sources/FinepinCore/{AnnotationHandoff,ArrowGeometry,EllipseGeometry,FreehandGeometry,EditorDocument,LivePin,LongImageExport,MagnifierCore}.swift \
+    Sources/FinepinCore/{AnnotationHandoff,ArrowGeometry,EllipseGeometry,StepAnnotation,StepBadge,StepLegend,FreehandGeometry,EditorDocument,LivePin,LongImageExport,MagnifierCore}.swift \
     Sources/FinepinCore/{MosaicSource,PinPlacement,PinStreamOwner,ScreenshotFile,SelectionSize,ShapeGesture}.swift \
     Sources/FinepinCore/{ShapeMarkup,ShotToolbarModel,TextAnnotation,ScrollCaptureSession,ScrollCaptureSessionClock}.swift \
     Sources/FinepinCore/{ScrollPolicy,ScrollPolicyMotion,ScrollPreview,ScrollStitchMatcher,ScrollStitcher}.swift \

@@ -8,6 +8,7 @@ final class EditorCanvas: NSView {
     var embedded = false
     var toolActive = true
     var textInput: AnnotationTextView?
+    var stepBubble: StepBubble?
     var beforeTextCommit: (() -> Void)?
     var textBoard = NSPasteboard.general
     var textPreview: ShapeStyle?
@@ -21,6 +22,7 @@ final class EditorCanvas: NSView {
         case .ellipse: return .circle
         case .mosaic: return .mosaic
         case .regionHighlight: return .regionHighlight
+        case .stepNumber: return .number
         case .text: return .text
         case .line: return .line
         case .arrow: return .arrow
@@ -127,7 +129,12 @@ final class EditorCanvas: NSView {
         let pixel = viewport.pixel(at: point)
         let size = document!.size
         let hit = document!.markup.hit(at: pixel, scale: viewport.scale, imageSize: size, toolActive: toolActive)
-        if let index = hit?.index, document!.markup.marks[index].text != nil {
+        if let index = hit?.index, document!.markup.marks[index].step != nil, event.clickCount >= 2 {
+            document?.markup.selected = index
+            beginStep()
+            return
+        }
+        if let index = hit?.index, document!.markup.marks[index].text != nil, selectedTool != .number {
             if event.clickCount >= 2 || selectedTool == .text || !toolActive {
                 chooseText(index, editAt: event.clickCount >= 2 ? event.locationInWindow : nil)
                 return
@@ -140,9 +147,10 @@ final class EditorCanvas: NSView {
             return
         }
         let canCreate = toolActive && selectedTool != .text
+        let captureScale = document!.scale
         gesture = ShapeGesture(at: pixel, scale: viewport.scale, markup: &document!.markup,
                                canCreate: canCreate, imageSize: size, overText: pendingTextTap != nil,
-                               toolActive: toolActive)
+                               toolActive: toolActive, captureScale: captureScale)
         onChange?()
     }
 
@@ -167,9 +175,11 @@ final class EditorCanvas: NSView {
             cancelStroke()
             chooseText(index, editAt: nil)
         } else {
+            let placed = gesture?.placesStep == true
             let source = document!.mosaic
             let committed = gesture?.commit(to: &document!.markup, source: source)
             cancelStroke()
+            if placed, committed == true { beginStep() }
             if committed == false, let window {
                 let alert = NSAlert()
                 alert.messageText = String(localized: "mosaic.render.failure")
@@ -194,7 +204,12 @@ final class EditorCanvas: NSView {
 
     func setStyle(_ style: ShapeStyle) {
         guard !drawing, window?.attachedSheet == nil else { return }
-        if selectedTool == .text {
+        if selectedTool == .number {
+            document?.markup.setStepColor(style.rgb)
+            if let input = textInput, input.isStep { input.style = currentStyle }
+            window?.makeFirstResponder(inputTarget)
+            onChange?()
+        } else if selectedTool == .text {
             setTextStyle(style)
         } else if selectedTool == .regionHighlight {
             guard style.validHighlight else { return }

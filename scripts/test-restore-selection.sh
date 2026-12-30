@@ -11,7 +11,7 @@ fi
 # private pasteboards enter this host. Never order a panel on screen or sample
 # the user's mouse. Deliver Cancel directly to both save sheet callbacks.
 if grep -nE 'precondition|fatalError|assert(ionFailure)?\(|[][:alnum:]_)}]!([^=]|$)|func main\(.*\)[^{]*throws' \
-    Tests/RestoreSelectionSmoke.swift Tests/Showcase/{RegionMaskChecks,WindowMaskChecks}.swift; then
+    Tests/RestoreSelectionSmoke.swift Tests/Showcase/{RegionMaskChecks,WindowMaskChecks,StepChecks}.swift; then
     echo 'Fixture checks must throw and clean up before exiting.' >&2
     exit 1
 fi
@@ -61,6 +61,19 @@ for source in Sources/*.swift; do
             cat Tests/Showcase/RegionMaskChecks.swift >> "$temp/RegionCaptureController.swift"
             printf '\n#sourceLocation(file: "Tests/Showcase/WindowMaskChecks.swift", line: 1)\n' >> "$temp/RegionCaptureController.swift"
             cat Tests/Showcase/WindowMaskChecks.swift >> "$temp/RegionCaptureController.swift"
+            printf '\n#sourceLocation(file: "Tests/Showcase/StepChecks.swift", line: 1)\n' >> "$temp/RegionCaptureController.swift"
+            cat Tests/Showcase/StepChecks.swift >> "$temp/RegionCaptureController.swift"
+            ;;
+        Sources/ScreenshotEditor.swift)
+            # Preserve the first responder checks while replacing desktop activation
+            # and system dialogs with a hidden window and controlled callbacks.
+            sed -e '/NSApp.activate(/d' -e '/window.makeKeyAndOrderFront(/d' \
+                -e 's/window.isVisible/!window.isVisible/g' \
+                -e 's/window.isKeyWindow/!window.isVisible/g' -e 's/NSApp.isActive/!window.isVisible/g' \
+                -e 's/NSSavePanel/RestoreSavePanel/g' \
+                -e 's/alert.beginSheetModal(for: window) { \[weak self\] response in/RestoreSelectionSmoke.dismissFailure { [weak self] response in/' \
+                "$source" > "$temp/ScreenshotEditor.swift"
+            printf '\nextension ScreenshotEditor { var stepCanvas: EditorCanvas { canvas } }\n' >> "$temp/ScreenshotEditor.swift"
             ;;
         Sources/RegionSelectionOverlay.swift|Sources/EditorCanvas.swift|Sources/AnnotationTextView.swift)
             sed 's/NSPasteboard\.general/RestoreSelectionSmoke.board/g' "$source" > "$temp/${source##*/}"

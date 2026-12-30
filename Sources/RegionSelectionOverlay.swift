@@ -270,7 +270,10 @@ final class SelectionOverlayView: NSView {
     private func updateToolbar() {
         let active = canvas?.toolActive == true
         let markup = canvas?.document?.markup
-        if let markup, let canvas { styles.update(canvas.currentStyle, tool: markup.tool) }
+        let nextStep = markup?.nextStepNumber ?? 1
+        if let markup, let canvas {
+            styles.update(canvas.currentStyle, tool: markup.tool, number: markup.selectedStep?.step?.number ?? nextStep)
+        }
         if styles.superview != nil {
             styles.isHidden = !active || !showsRegionToolbar || isSelectionSizeDisabled
             needsLayout = true
@@ -280,7 +283,7 @@ final class SelectionOverlayView: NSView {
         let composing = canvas?.textInput?.hasMarkedText() == true
         pinButton.isEnabled = showsRegionToolbar && !waitingForPin && canvas?.drawing != true && !composing
         regionToolbar.setRegionScrollVisible(offersScroll)
-        regionToolbar.update(state: ShotToolbarState(selectedTool: canvas?.selectedTool,
+        regionToolbar.update(state: ShotToolbarState(selectedTool: canvas?.selectedTool, nextStep: nextStep,
                                                      canUndo: !composing && (dirty || markup?.canUndo == true),
                                                      canRedo: !composing && !dirty && markup?.canRedo == true,
                                                      canScroll: offersScroll && !waitingForPin && !composing
@@ -698,9 +701,8 @@ final class SelectionOverlayView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard !waitingForPin, !isSelectionSizeDisabled else { return }
-        if canvas?.textInput != nil {
-            _ = canvas?.finishText()
-            return
+        if let input = canvas?.textInput {
+            guard canvas?.finishText() == true, input.isStep else { return }
         }
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
