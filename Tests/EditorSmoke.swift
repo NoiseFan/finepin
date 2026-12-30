@@ -108,8 +108,12 @@ extension RegionToolbarSmoke {
 
         let preview = try selectedOverlay(controller, select: false)
         let combined = windowFixture()
-        controller.presentWindowPreview(combined, outputScale: 2)
-        preview.keyDown(with: command(31, on: preview.window!))
+        guard let targetPanel = preview.window else { throw Failure("missing target panel") }
+        controller.presentWindowPreview(combined, outputScale: 2, on: preview.displayID)
+        guard let fixed = targetPanel.contentView as? WindowActionsView,
+              fixed.canvas.performKeyEquivalent(with: command(31, on: targetPanel)) else {
+            throw Failure("window editor command was not handled")
+        }
         let full = try focusedCanvas()
         precondition(full.document?.image === combined)
         precondition(preview.pixelScale == 1 && full.document?.scale == 2)

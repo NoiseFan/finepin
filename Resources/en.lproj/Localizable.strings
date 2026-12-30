@@ -16,8 +16,7 @@
 "capture.window.failure.title" = "Window Capture Unavailable";
 "capture.window.failure.message" = "A selected window is no longer available. Finepin cleared the window group and returned to selection.";
 "capture.window.failure.dismiss" = "OK";
-"capture.window.pending" = "Window selected. Complete window capture is not available yet.";
-"capture.window.ready" = "Window image ready · Enter copy · ⌘S save · ⌘O open in Finepin";
+"capture.window.canvas" = "Window screenshot canvas";
 "editor.title" = "Finepin Editor";
 "editor.canvas" = "Screenshot canvas";
 "editor.output.failure" = "Your edits are still here. Try again or continue editing.";

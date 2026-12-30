@@ -256,9 +256,6 @@ struct ScrollRegionSmoke {
         h.select(screen)
         precondition(h.entry!.isHidden && !h.view.handleScrollKey(key(1)))
         h.select(region)
-        h.view.previewImage = page()
-        precondition(h.entry!.isHidden && !h.view.handleScrollKey(key(1)))
-        h.view.previewImage = nil
         let chinese = CommandLine.arguments.last == "(zh-Hans)"
         precondition(!h.entry!.isHidden && h.entry!.toolTip == (chinese ? "滚动截图（S）" : "Scrolling capture (S)"))
         precondition(!h.view.handleScrollKey(key(1, command: true)))

@@ -75,7 +75,6 @@ final class SelectionOverlayView: NSView {
     var windowSelectionMode = false { didSet { needsDisplay = true } }
     var selectedWindowRects: [CGRect] = [] { didSet { needsDisplay = true } }
     var hoveredWindowRect: CGRect? { didSet { needsDisplay = true } }
-    var windowSelectionMessage: String? { didSet { needsDisplay = true } }
     private var magnifierSampler: MagnifierSampler?
     private var magnifierZoom = MagnifierZoom()
     private var magnifierSample: MagnifierSampler.Sample?
@@ -145,7 +144,7 @@ final class SelectionOverlayView: NSView {
     var isSelectionSizeDisabled: Bool { sizeControl.isDisabled }
 
     private var offersScroll: Bool {
-        guard onScroll != nil, previewImage == nil, let selection, let selectedPixels else { return false }
+        guard onScroll != nil, let selection, let selectedPixels else { return false }
         return selection != bounds && selectedPixels.size != imageSize
     }
 
@@ -337,12 +336,6 @@ final class SelectionOverlayView: NSView {
             if showsRegionToolbar { needsLayout = true }
         }
     }
-    var previewImage: CGImage? {
-        didSet {
-            if showsRegionToolbar { updateToolbar(); needsLayout = true }
-            needsDisplay = true
-        }
-    }
 
     init(image: CGImage,
          displayID: CGDirectDisplayID,
@@ -462,34 +455,11 @@ final class SelectionOverlayView: NSView {
             drawSelectionBorder(in: selection)
             return
         }
-        if let previewImage {
-            NSColor.black.withAlphaComponent(0.78).setFill()
-            bounds.fill(using: .sourceOver)
-            let available = bounds.insetBy(dx: min(80, bounds.width * 0.08),
-                                           dy: min(80, bounds.height * 0.08))
-            let imageSize = CGSize(width: previewImage.width, height: previewImage.height)
-            let scale = min(available.width / max(imageSize.width, 1),
-                            available.height / max(imageSize.height, 1))
-            let previewSize = CGSize(width: imageSize.width * scale,
-                                     height: imageSize.height * scale)
-            let previewRect = CGRect(x: available.midX - previewSize.width / 2,
-                                     y: available.midY - previewSize.height / 2,
-                                     width: previewSize.width,
-                                     height: previewSize.height)
-            NSColor.white.setFill()
-            previewRect.fill(using: .sourceOver)
-            NSImage(cgImage: previewImage, size: previewSize).draw(in: previewRect)
-            NSColor.white.setStroke()
-            let border = NSBezierPath(rect: previewRect)
-            border.lineWidth = 2
-            border.stroke()
-        } else {
-            NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
-            NSColor.black.withAlphaComponent(0.18).setFill()
-            dirtyRect.fill(using: .sourceOver)
-        }
+        NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
+        NSColor.black.withAlphaComponent(0.18).setFill()
+        dirtyRect.fill(using: .sourceOver)
 
-        if (windowSelectionMode && selection == nil) || previewImage != nil {
+        if windowSelectionMode && selection == nil {
             for rect in selectedWindowRects {
                 NSColor.systemGreen.setStroke()
                 let path = NSBezierPath(rect: rect)
@@ -502,16 +472,6 @@ final class SelectionOverlayView: NSView {
                 path.lineWidth = 2
                 path.setLineDash([6, 4], count: 2, phase: 0)
                 path.stroke()
-            }
-            if let windowSelectionMessage {
-                let attributes: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-                    .foregroundColor: NSColor.white
-                ]
-                let rect = CGRect(x: 24, y: 24, width: bounds.width - 48, height: 22)
-                NSColor.black.withAlphaComponent(0.72).setFill()
-                rect.insetBy(dx: -10, dy: -5).fill(using: .sourceOver)
-                (windowSelectionMessage as NSString).draw(in: rect, withAttributes: attributes)
             }
         }
 
@@ -532,7 +492,7 @@ final class SelectionOverlayView: NSView {
 
     private var acceptsMagnifierInput: Bool {
         magnifierMode != .hidden && selection == nil && !showsRegionToolbar && !isSelectionSizeDisabled
-            && previewImage == nil && selectedWindowRects.isEmpty && windowSelectionMessage == nil
+            && selectedWindowRects.isEmpty
             && !waitingForPin && scrollCapture == nil
     }
 
@@ -541,7 +501,7 @@ final class SelectionOverlayView: NSView {
     var magnifierColorHex: String? { isWaitingForCapture ? magnifierSample?.colorHex : nil }
 
     func updateWaitingState(hasSelection: Bool, selectingMultiple: Bool) {
-        if hasSelection || windowSelectionMessage != nil {
+        if hasSelection {
             magnifierMode = .hidden
         } else {
             magnifierMode = selectingMultiple ? .emptyShift : .visible
