@@ -1,3 +1,5 @@
+import CoreGraphics
+
 /// Pure state and geometry for the region screenshot toolbar.
 public enum ShotToolbarTool: String, CaseIterable, Equatable, Hashable, Sendable {
     case rectangle, circle, line, arrow, pen, highlighter, mosaic, regionHighlight, text, number
@@ -52,5 +54,15 @@ public enum ShotToolbarLayout {
         let gaps = max(0, items - 1)
         return (2 * horizontalInset + buttons * buttonSide + dividers * dividerWidth
             + gaps * interButtonSpacing, toolbarHeight)
+    }
+
+    public static func frame(size: CGSize, beside selection: CGRect, in visibleBounds: CGRect) -> CGRect {
+        let gap: CGFloat = 8
+        let x = min(max(selection.maxX - size.width, visibleBounds.minX), visibleBounds.maxX - size.width)
+        let below = selection.minY - gap - size.height
+        let above = selection.maxY + gap
+        let preferredY = below >= visibleBounds.minY ? below : above
+        let y = min(max(preferredY, visibleBounds.minY), visibleBounds.maxY - size.height)
+        return CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
 }

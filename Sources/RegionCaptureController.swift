@@ -205,7 +205,7 @@ final class RegionCaptureController: NSObject {
         windowCaptureTask == nil && pendingWindowCaptureImage == nil && savePanel == nil
     }
 
-    private func updateSelection(_ rect: CGRect, on panel: SelectionOverlayPanel?) {
+    private func updateSelection(_ rect: CGRect, on panel: SelectionOverlayPanel?, isFinal: Bool = true) {
         guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         let nextRect = rect.standardized.intersection(view.bounds)
         guard nextRect.width > 0, nextRect.height > 0 else {
@@ -220,7 +220,7 @@ final class RegionCaptureController: NSObject {
             selectedDisplay = previousDisplay
             return
         }
-        if selectedRect != nextRect {
+        if selectedRect != nextRect || previousDisplay != selectedDisplay {
             if let pendingCaptureURL {
                 try? FileManager.default.removeItem(at: pendingCaptureURL)
                 self.pendingCaptureURL = nil
@@ -235,6 +235,7 @@ final class RegionCaptureController: NSObject {
             if $0 !== panel { otherView.selection = nil }
         }
         view.selection = selectedRect
+        view.showsRegionCopy = isFinal
         hideAllMagnifiers()
         panel.orderFrontRegardless()
     }
@@ -268,7 +269,7 @@ final class RegionCaptureController: NSObject {
     private func moveWindowPointer(to point: CGPoint, on panel: SelectionOverlayPanel?) {
         guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         if let rect = windowSelectionController?.movePointer(to: point, displayID: view.displayID) {
-            updateSelection(rect, on: panel)
+            updateSelection(rect, on: panel, isFinal: false)
             return
         }
         guard selectedRect == nil else { return }
@@ -836,6 +837,7 @@ final class RegionCaptureController: NSObject {
     }
 
     private func copyCapture(on panel: SelectionOverlayPanel?) {
+        guard savePanel == nil else { return }
         if let image = pendingWindowCaptureImage {
             copyWindowCapture(image)
             return
@@ -846,24 +848,37 @@ final class RegionCaptureController: NSObject {
               selectedDisplay == view.displayID else { return }
         guard captureSession.beginSaving() else { return }
         guard let data = pngData(image: view.image, selection: selection, in: view.bounds) else {
-            captureSession.failSaving()
-            presentSaveFailureAlert()
+            showCopyFailure(on: panel)
             return
         }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         guard pasteboard.setData(data, forType: .png) else {
-            captureSession.failSaving()
-            presentSaveFailureAlert()
+            showCopyFailure(on: panel)
             return
         }
-        if let pendingOutput {
-            lastSelectionStore.commitSuccessfulOutput(pendingOutput)
-        } else if let output = makeLastSelection(selection: selection, in: view.bounds) {
+        if let output = makeLastSelection(selection: selection, in: view.bounds) {
             lastSelectionStore.commitSuccessfulOutput(output)
         }
         guard captureSession.succeed(.copiedToClipboard) else { return }
         endSession()
+    }
+
+    private func showCopyFailure(on panel: SelectionOverlayPanel) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "capture.copy.failure.title")
+        alert.informativeText = String(localized: "capture.copy.failure.message")
+        alert.addButton(withTitle: String(localized: "capture.copy.failure.retry"))
+        alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
+        let token = sessionToken
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, self.isCurrentSession(token) else { return }
+            if response == .alertFirstButtonReturn {
+                self.captureSession.cancelSaving()
+            } else {
+                self.cancelSession()
+            }
+        }
     }
 
     private func cancelSession() {

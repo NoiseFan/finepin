@@ -25,14 +25,21 @@ finepin_resolve_artifact_paths
 
 runner_dir="$FINEPIN_E2E_PATH"
 runner="$runner_dir/finepin-e2e"
-source_file="$finepin_project_dir/E2E/FinepinE2E.swift"
+sources=("$finepin_project_dir"/E2E/*.swift)
 manifest="$finepin_project_dir/E2E/plans.json"
 module_cache="$runner_dir/ModuleCache"
 
 mkdir -p "$runner_dir" "$module_cache"
-if [[ ! -x "$runner" || "$source_file" -nt "$runner" || "$manifest" -nt "$runner" ]]; then
+rebuild=false
+for source_file in "$script_dir/e2e.sh" "$manifest" "${sources[@]}"; do
+    if [[ ! -x "$runner" || "$source_file" -nt "$runner" ]]; then
+        rebuild=true
+        break
+    fi
+done
+if "$rebuild"; then
     xcrun swiftc -swift-version 6 -parse-as-library -module-cache-path "$module_cache" \
-        -framework AppKit -framework ApplicationServices "$source_file" -o "$runner"
+        -framework AppKit -framework ApplicationServices "${sources[@]}" -o "$runner"
 fi
 
 export FINEPIN_E2E_ROOT="$finepin_project_dir"

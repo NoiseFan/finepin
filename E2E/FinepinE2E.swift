@@ -16,34 +16,39 @@ private struct E2ECase: Decodable {
     let assertions: [String]
 }
 
-private enum RunnerError: Error, CustomStringConvertible {
+private enum ReadyCase: String {
+    case launchIdentity = "app.launch.identity"
+    case regionToolbarCopy = "capture.region.toolbar-copy"
+}
+
+enum RunnerError: Error, CustomStringConvertible {
     case usage(String)
     case invalidManifest(String)
     case missingCase(String)
-    case unsupportedCase(E2ECase)
     case blockedCases([String])
     case missingApp(URL)
     case invalidApp(String)
     case launchFailed(String)
     case assertionFailed(String)
+    case desktopBlocked(String)
 
     var description: String {
         switch self {
         case .usage(let message), .invalidManifest(let message), .missingCase(let message),
                 .invalidApp(let message), .launchFailed(let message), .assertionFailed(let message):
             return message
-        case .unsupportedCase(let testCase):
-            let requirements = testCase.requires.joined(separator: ", ")
-            return "CASE_BLOCKED id=\(testCase.id) status=\(testCase.status) requires=\(requirements)"
         case .blockedCases(let ids):
             return "CASE_BLOCKED summary=\(ids.joined(separator: ","))"
         case .missingApp(let url):
             return "CASE_BLOCKED reason=missing-built-app path=\(url.path)"
+        case .desktopBlocked(let reason):
+            return "CASE_BLOCKED reason=\(reason)"
         }
     }
 }
 
 @main
+@MainActor
 struct FinepinE2E {
     static func main() {
         do {
@@ -83,6 +88,9 @@ struct FinepinE2E {
             let validStatuses = Set(["ready", "planned", "blocked"])
             guard plan.cases.allSatisfy({ validStatuses.contains($0.status) }) else {
                 throw RunnerError.invalidManifest("E2E plan contains an unsupported case status at \(url.path)")
+            }
+            if let orphan = plan.cases.first(where: { $0.status == "ready" && ReadyCase(rawValue: $0.id) == nil }) {
+                throw RunnerError.invalidManifest("Ready E2E case has no runner: \(orphan.id)")
             }
             return plan
         } catch let error as RunnerError {
@@ -124,24 +132,31 @@ struct FinepinE2E {
                 blockedIDs.append(testCase.id)
                 continue
             }
-            try runLaunchIdentity(testCase, root: root)
+            switch ReadyCase(rawValue: testCase.id) {
+            case .launchIdentity:
+                try runLaunchIdentity(testCase, root: root)
+            case .regionToolbarCopy:
+                try RegionToolbarCopyE2E.run(appURL: validatedApp())
+            case nil:
+                throw RunnerError.invalidManifest("Ready E2E case has no runner: \(testCase.id)")
+            }
             print("CASE_PASS id=\(testCase.id)")
         }
         return blockedIDs
     }
 
-    private static func runLaunchIdentity(_ testCase: E2ECase, root: URL) throws {
+    private static func validatedApp() throws -> URL {
         guard let configuredApp = ProcessInfo.processInfo.environment["FINEPIN_APP"], !configuredApp.isEmpty else {
             throw RunnerError.missingApp(URL(fileURLWithPath: "<FINEPIN_APP is unset>"))
         }
-        let appURL = URL(fileURLWithPath: configuredApp)
+        let appURL = URL(fileURLWithPath: configuredApp).standardizedFileURL.resolvingSymlinksInPath()
         let executable = appURL.appendingPathComponent("Contents/MacOS/Finepin")
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw RunnerError.missingApp(appURL)
         }
 
         let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
-        guard let info = NSDictionary(contentsOf: infoURL) as? [String: Any] else {
+        guard let info = Bundle(url: appURL)?.infoDictionary else {
             throw RunnerError.invalidApp("Unable to read app Info.plist at \(infoURL.path)")
         }
         guard info["CFBundleIdentifier"] as? String == "dev.finepin.app" else {
@@ -150,7 +165,11 @@ struct FinepinE2E {
         guard info["CFBundleExecutable"] as? String == "Finepin" else {
             throw RunnerError.invalidApp("Unexpected CFBundleExecutable in \(infoURL.path)")
         }
+        return appURL
+    }
 
+    private static func runLaunchIdentity(_ testCase: E2ECase, root: URL) throws {
+        let executable = try validatedApp().appendingPathComponent("Contents/MacOS/Finepin")
         let process = Process()
         process.executableURL = executable
         process.currentDirectoryURL = root
@@ -181,7 +200,7 @@ struct FinepinE2E {
 
     private static func exitCode(for error: RunnerError) -> Int32 {
         switch error {
-        case .unsupportedCase, .blockedCases, .missingApp:
+        case .blockedCases, .missingApp, .desktopBlocked:
             return 3
         case .missingCase, .usage:
             return 2
