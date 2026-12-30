@@ -23,6 +23,7 @@ struct ShapeMark: Codable, Equatable {
     enum Geometry: Equatable {
         case rectangle(CGRect)
         case mosaic(CGRect)
+        case line(LineGeometry)
         case arrow(ArrowGeometry)
         case text(TextAnnotation)
     }
@@ -38,6 +39,19 @@ struct ShapeMark: Codable, Equatable {
     init(mosaic rect: CGRect, block: Int) {
         geometry = .mosaic(rect)
         style = ShapeStyle(rgb: ShapeStyle.legacyRed, width: block)
+    }
+
+    init(line: LineGeometry, style: ShapeStyle) {
+        geometry = .line(line)
+        self.style = style
+    }
+
+    var shaft: LineGeometry? {
+        switch geometry {
+        case .line(let line): line
+        case .arrow(let arrow): arrow.line
+        default: nil
+        }
     }
 
     init(arrow: ArrowGeometry, style: ShapeStyle) {
@@ -57,18 +71,20 @@ struct ShapeMark: Codable, Equatable {
 
     // Keep the existing rectangle history encoding readable without fabricating
     // a bounding rectangle for a directed segment.
-    private enum CodingKeys: CodingKey { case rect, arrow, text, mosaic, style }
+    private enum CodingKeys: CodingKey { case rect, line, arrow, text, mosaic, style }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         style = try container.decode(ShapeStyle.self, forKey: .style)
-        guard [.rect, .arrow, .text, .mosaic].filter(container.contains).count == 1 else {
+        guard [.rect, .line, .arrow, .text, .mosaic].filter(container.contains).count == 1 else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
         if container.contains(.mosaic) {
             geometry = try .mosaic(container.decode(CGRect.self, forKey: .mosaic))
         } else if container.contains(.text) {
             geometry = try .text(container.decode(TextAnnotation.self, forKey: .text))
+        } else if container.contains(.line) {
+            geometry = try .line(container.decode(LineGeometry.self, forKey: .line))
         } else if container.contains(.arrow) {
             geometry = try .arrow(container.decode(ArrowGeometry.self, forKey: .arrow))
         } else {
@@ -83,6 +99,7 @@ struct ShapeMark: Codable, Equatable {
         case .mosaic(let rect): try container.encode(rect, forKey: .mosaic)
         case .rectangle(let rect): try container.encode(rect, forKey: .rect)
         case .text(let text): try container.encode(text, forKey: .text)
+        case .line(let line): try container.encode(line, forKey: .line)
         case .arrow(let arrow): try container.encode(arrow, forKey: .arrow)
         }
     }
@@ -102,8 +119,8 @@ struct ShapeMark: Codable, Equatable {
         case .text: []
         case .rectangle(let rect), .mosaic(let rect):
             RectangleHandle.allCases.map { ($0.point(in: rect), .rectangle($0)) }
-        case .arrow(let arrow):
-            [(arrow.start, .arrow(.start)), (arrow.end, .arrow(.end))]
+        case .line(let line): [(line.start, .endpoint(.start)), (line.end, .endpoint(.end))]
+        case .arrow(let arrow): [(arrow.start, .endpoint(.start)), (arrow.end, .endpoint(.end))]
         }
     }
 
@@ -116,6 +133,7 @@ struct ShapeMark: Codable, Equatable {
         case .mosaic(let rect):
             Self(mosaic: rect.offsetBy(dx: delta.width.rounded(), dy: delta.height.rounded()), block: style.width)
         case .rectangle(let rect): Self(rect: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
+        case .line(let line): Self(line: line.offset(by: delta), style: style)
         case .arrow(let arrow): Self(arrow: arrow.offset(by: delta), style: style)
         }
     }
@@ -124,6 +142,7 @@ struct ShapeMark: Codable, Equatable {
         guard style.valid else { return false }
         switch geometry {
         case .text(let text): return text.valid && (8...144).contains(style.width)
+        case .line(let line): return line.valid
         case .arrow(let arrow): return arrow.valid
         case .mosaic(let rect):
             guard MosaicSource.sizes.contains(style.width), rect == rect.integral else { return false }
@@ -148,16 +167,17 @@ struct ShapeMark: Codable, Equatable {
             let outer = rect.insetBy(dx: -width / 2, dy: -width / 2)
             if outer.intersection(crop).isEmpty { return true }
             return min(rect.width, rect.height) > width && rect.insetBy(dx: width / 2, dy: width / 2).contains(crop)
+        case .line(let line):
+            return line.hidden(in: crop, width: width)
         case .arrow(let arrow):
-            if crop.contains(arrow.start) || crop.contains(arrow.end) { return false }
-            let stroke = arrow.path.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .miter, miterLimit: 10)
-            return !stroke.intersects(CGPath(rect: crop, transform: nil))
+            return arrow.line.hidden(in: crop, width: width, wings: arrow.wings)
         }
     }
 
     func hits(_ point: CGPoint, tolerance: CGFloat, toolActive: Bool = true) -> Bool {
         if case .text(let text) = geometry { return text.bounds(style: style).contains(point) }
         var radius = max(CGFloat(style.width) / 2, tolerance)
+        if case .line(let line) = geometry { return line.hits(point, radius: radius) }
         if case .arrow(let arrow) = geometry { return arrow.hits(point, radius: radius) }
         guard let rect else { return false }
         if case .mosaic = geometry {
@@ -184,6 +204,7 @@ struct ShapeMarkup {
     private struct Payload: Codable {
         let changes: [Change]
         let style: ShapeStyle
+        let lineStyle: ShapeStyle?
         let arrowStyle: ShapeStyle?
         let textStyle: ShapeStyle?
         let mosaicBlock: Int?
@@ -196,6 +217,7 @@ struct ShapeMarkup {
     private(set) var marks: [ShapeMark] = []
     var selected: Int?
     private var rectangleStyle = ShapeStyle()
+    private var lineStyle = ShapeStyle()
     private var arrowStyle = ShapeStyle()
     private var textStyle = ShapeStyle(width: 24)
     private var mosaicBlock = MosaicSource.initialSize
@@ -203,6 +225,7 @@ struct ShapeMarkup {
     var style: ShapeStyle {
         get {
             switch tool {
+            case .line: lineStyle
             case .arrow: arrowStyle
             case .text: textStyle
             case .mosaic: ShapeStyle(rgb: ShapeStyle.legacyRed, width: mosaicBlock)
@@ -211,6 +234,7 @@ struct ShapeMarkup {
         }
         set {
             switch tool {
+            case .line: lineStyle = newValue
             case .arrow: arrowStyle = newValue
             case .text: textStyle = newValue
             case .mosaic: mosaicBlock = min(64, max(4, newValue.width))
@@ -250,12 +274,13 @@ struct ShapeMarkup {
             let payload = try decoder.decode(Payload.self, from: data)
             changes = payload.changes
             rectangleStyle = payload.style
+            if let line = payload.lineStyle { lineStyle = line }
             if let arrow = payload.arrowStyle { arrowStyle = arrow }
             if let text = payload.textStyle { textStyle = text }
             mosaicBlock = payload.mosaicBlock ?? MosaicSource.initialSize
             tool = payload.tool ?? .rectangle
-            guard rectangleStyle.valid, arrowStyle.valid, textStyle.valid, (8...144).contains(textStyle.width),
-                  MosaicSource.sizes.contains(mosaicBlock), [.rectangle, .arrow, .text, .mosaic].contains(tool),
+            guard rectangleStyle.valid, lineStyle.valid, arrowStyle.valid, textStyle.valid, (8...144).contains(textStyle.width),
+                  MosaicSource.sizes.contains(mosaicBlock), [.rectangle, .line, .arrow, .text, .mosaic].contains(tool),
                   style.rgb == rgb else { throw invalid }
             selection = payload.selected
         }
@@ -274,7 +299,7 @@ struct ShapeMarkup {
     }
 
     func history() throws -> AnnotationHandoff.History {
-        let payload = Payload(changes: changes, style: rectangleStyle, arrowStyle: arrowStyle,
+        let payload = Payload(changes: changes, style: rectangleStyle, lineStyle: lineStyle, arrowStyle: arrowStyle,
                               textStyle: textStyle, mosaicBlock: mosaicBlock, tool: tool, selected: selected)
         return try .init(revision: UInt64(changes.count), undoCount: cursor, redoCount: changes.count - cursor,
                          encodedAnnotations: JSONEncoder().encode(payload))
@@ -294,6 +319,7 @@ struct ShapeMarkup {
     var stylesOnly: ShapeMarkup {
         var result = ShapeMarkup()
         result.rectangleStyle = rectangleStyle
+        result.lineStyle = lineStyle
         result.arrowStyle = arrowStyle
         result.textStyle = textStyle
         result.mosaicBlock = mosaicBlock

@@ -146,6 +146,26 @@ struct NumberInputTest {
         try check(preferences.width(.arrow) == 19 && preferences.color(.arrow) == 3 && !window.isVisible)
         print("PASS marked input, full-width confirmation and palette focus transfer")
 
+        let line = try find(NumberInput.self, "settings.line.width")
+        let lineIssue = try find(NSTextField.self, "settings.line.error")
+        let lineBlue = try find(NSButton.self, "settings.line.blue")
+        lineBlue.performClick(nil)
+        let lineEditor = try focus(line)
+        try check(lineEditor.string == "4" && preferences.color(.line) == 4)
+        for value in [1, 9999, 8, 0, 10000] {
+            input(String(value), into: lineEditor)
+            command(#selector(NSResponder.insertNewline(_:)), lineEditor)
+            if (1...9999).contains(value) {
+                try check(preferences.width(.line) == value && lineIssue.stringValue.isEmpty)
+            } else {
+                try check(preferences.width(.line) == 8 && lineIssue.stringValue.contains("9999 px"))
+            }
+        }
+        try check(window.makeFirstResponder(nil))
+        try check(line.stringValue == "10000" && preferences.width(.line) == 8 && preferences.color(.line) == 4)
+        try check(preferences.width(.arrow) == 19 && preferences.color(.arrow) == 3 && !window.isVisible)
+        print("PASS line width bounds, Return, invalid input and independent color")
+
         let text = try find(NumberInput.self, "settings.text.width")
         let issue = try find(NSTextField.self, "settings.text.error")
         let textEditor = try focus(text)
@@ -215,6 +235,7 @@ struct NumberInputTest {
         try check(settings.fixtureWindow === window && window.contentView === view && !window.isVisible)
         print("T13 reopened", text.stringValue, "error", issue.stringValue, "saved", preferences.width(.text))
         try check(text.stringValue == "144" && issue.stringValue.isEmpty && preferences.color(.text) == 5)
+        try check(line.stringValue == "8" && lineIssue.stringValue.isEmpty && preferences.color(.line) == 4)
         let pending = try focus(text)
         input("31", into: pending)
         window.close()

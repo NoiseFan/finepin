@@ -49,7 +49,7 @@ enum RectangleHandle: CaseIterable {
 struct ShapeGesture {
     enum Handle: Equatable {
         case rectangle(RectangleHandle)
-        case arrow(ArrowGeometry.Endpoint)
+        case endpoint(LineGeometry.Endpoint)
     }
 
     enum Target: Equatable {
@@ -70,6 +70,7 @@ struct ShapeGesture {
     let imageWidth: CGFloat
     private let bounds: CGRect?
     private let mosaicBlock: Int?
+    private let stroke: (tool: AnnotationHandoff.Tool, style: ShapeStyle)?
     private(set) var last: CGPoint
     private(set) var preview: ShapeMark?
 
@@ -84,6 +85,7 @@ struct ShapeGesture {
         imageWidth = imageSize?.width ?? 0
         bounds = imageSize.map { CGRect(origin: .zero, size: $0) }
         target = hit ?? .create
+        stroke = hit == nil && (markup.tool == .line || markup.tool == .arrow) ? (markup.tool, markup.style) : nil
         mosaicBlock = hit == nil && markup.tool == .mosaic ? markup.style.width : nil
     }
 
@@ -96,14 +98,25 @@ struct ShapeGesture {
             preview = clipped.isEmpty ? nil : ShapeMark(mosaic: clipped.integral, block: mosaicBlock)
             return
         }
-        guard hypot(delta.width, delta.height) * scale >= 2 else { preview = nil; return }
+        // Only new straight lines accept every nonzero distance. Preserve
+        // the 2 pt jitter threshold for arrows and existing editing gestures.
+        guard stroke?.tool == .line || hypot(delta.width, delta.height) * scale >= 2 else {
+            preview = nil
+            return
+        }
+        if let stroke {
+            let line = LineGeometry(start: start, end: point)
+            guard line.valid else { preview = nil; return }
+            if stroke.tool == .arrow {
+                let arrow = ArrowGeometry(start: line.start, end: line.end, width: stroke.style.width, imageWidth: imageWidth)
+                preview = ShapeMark(arrow: arrow, style: stroke.style)
+            } else {
+                preview = ShapeMark(line: line, style: stroke.style)
+            }
+            return
+        }
         switch target {
         case .create:
-            if markup.tool == .arrow {
-                let arrow = ArrowGeometry(start: start, end: point, width: markup.style.width, imageWidth: imageWidth)
-                preview = ShapeMark(arrow: arrow, style: markup.style)
-                return
-            }
             let side = max(abs(delta.width), abs(delta.height))
             let dx = shift ? (delta.width < 0 ? -side : side) : delta.width
             let dy = shift ? (delta.height < 0 ? -side : side) : delta.height
@@ -119,7 +132,10 @@ struct ShapeGesture {
                 preview = ShapeMark(mosaic: resized.integral, block: mark.style.width)
             case (.rectangle(let rect), .rectangle(let point)):
                 preview = ShapeMark(rect: point.resized(rect, delta: delta, constrained: shift), style: mark.style)
-            case (.arrow(let arrow), .arrow(let endpoint)):
+            case (.line(let line), .endpoint(let endpoint)):
+                let moved = line.moving(endpoint, by: delta)
+                preview = moved.valid ? ShapeMark(line: moved, style: mark.style) : nil
+            case (.arrow(let arrow), .endpoint(let endpoint)):
                 let moved = arrow.moving(endpoint, by: delta)
                 preview = moved.valid ? ShapeMark(arrow: moved, style: mark.style) : nil
             default: preview = nil

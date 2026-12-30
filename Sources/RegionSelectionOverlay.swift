@@ -394,14 +394,20 @@ final class SelectionOverlayView: NSView {
                                                     in: visibleBounds, avoiding: scrollCapture.preview.occupiedFrames)
             return
         }
-        let preferred = ShotToolbarLayout.frame(size: regionToolbar.preferredSize, beside: selection, in: visibleBounds)
+        guard !visibleBounds.isEmpty else { return }
+        let native = regionToolbar.preferredSize
+        // A narrow display must still expose the first tool and the Copy button.
+        let scale = min(1, visibleBounds.width / native.width)
+        let size = CGSize(width: native.width * scale, height: native.height * scale)
+        let preferred = ShotToolbarLayout.frame(size: size, beside: selection, in: visibleBounds)
         let actions = PinPlacement.actionFrames(for: selection, toolbar: preferred, in: visibleBounds)
         regionToolbar.frame = actions.toolbar
+        regionToolbar.bounds.size = native
         pinButton.frame = actions.pin
         if let canvas {
             canvas.frame = selection
             let toolbar = regionToolbar.frame
-            let anchor = toolbar.minX + (regionToolbar.centerX(for: canvas.selectedTool ?? .rectangle) ?? 0)
+            let anchor = toolbar.minX + (regionToolbar.centerX(for: canvas.selectedTool ?? .rectangle) ?? 0) * scale
             styles.placeCompact(beside: toolbar, anchorX: anchor, in: visibleBounds,
                                 preferAbove: toolbar.minY >= selection.maxY)
         }

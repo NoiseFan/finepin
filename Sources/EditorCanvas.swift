@@ -19,13 +19,14 @@ final class EditorCanvas: NSView {
         switch document.markup.tool {
         case .mosaic: return .mosaic
         case .text: return .text
+        case .line: return .line
         case .arrow: return .arrow
         default: return .rectangle
         }
     }
 
     func select(_ tool: ShotToolbarTool) {
-        guard [.rectangle, .arrow, .text, .mosaic].contains(tool),
+        guard [.rectangle, .line, .arrow, .text, .mosaic].contains(tool),
               let selected = AnnotationHandoff.Tool(rawValue: tool.rawValue), finishText() else { return }
         cancelStroke()
         toolActive = tool != selectedTool

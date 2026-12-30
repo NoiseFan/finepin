@@ -29,11 +29,11 @@ struct ShotToolbarLayoutSmoke {
         precondition(size.width < 1_000)
         print("SHOT_TOOLBAR_LAYOUT_PASS width=\(Int(size.width)) height=\(Int(size.height))")
 
-        let tools = ["tool.rectangle", "tool.arrow", "tool.text", "tool.mosaic"]
+        let tools = ["tool.rectangle", "tool.line", "tool.arrow", "tool.text", "tool.mosaic"]
         let outputs = ["output.save", "output.saveAs", "output.copy"]
         let fixtures: [(ShotToolbar.Contents, CGFloat, [String])] = [
-            (.editorActions, 426, tools + ["undo", "redo", "cancel"] + outputs),
-            (.pinEditor, 301, tools + ["pin.again", "undo", "redo"]),
+            (.editorActions, 466, tools + ["undo", "redo", "cancel"] + outputs),
+            (.pinEditor, 341, tools + ["pin.again", "undo", "redo"]),
             (.pinOutputs, 136, outputs),
             (.scrollActions, 216, ["cancel", "output.editor", "scroll", "output.save", "output.copy"])
         ]
@@ -57,9 +57,9 @@ struct ShotToolbarLayoutSmoke {
         var actions: [ShotToolbarAction] = []
         let region = ShotToolbar(contents: .regionActions) { actions.append($0) }
         let buttons = region.subviews.compactMap { $0 as? NSButton }
-        precondition(region.preferredSize == CGSize(width: 438, height: 44))
+        precondition(region.preferredSize == CGSize(width: 474, height: 44))
         precondition(buttons.map { $0.accessibilityIdentifier() } == [
-            "tool.rectangle", "tool.arrow", "tool.mosaic", "tool.text", "undo", "redo",
+            "tool.rectangle", "tool.line", "tool.arrow", "tool.mosaic", "tool.text", "undo", "redo",
             "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"
         ])
         precondition(buttons.suffix(4).allSatisfy { !$0.isEnabled })
@@ -74,23 +74,23 @@ struct ShotToolbarLayoutSmoke {
             precondition(button.accessibilityRole() == .button && button.identifier?.rawValue == button.accessibilityIdentifier())
             button.performClick(nil)
         }
-        precondition(actions == [.tool(.rectangle), .tool(.arrow), .tool(.mosaic), .tool(.text), .undo, .redo,
+        precondition(actions == [.tool(.rectangle), .tool(.line), .tool(.arrow), .tool(.mosaic), .tool(.text), .undo, .redo,
                                  .cancel, .output(.editor), .output(.save), .output(.saveAs), .output(.copy)])
         print("SHOT_TOOLBAR_REGION_ACTIONS_PASS")
     }
 
     static func checkGeometry(_ toolbar: ShotToolbar, in view: SelectionOverlayView, scrolling: Bool) {
         let buttons = toolbar.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
-        let centers: [CGFloat] = [26, 62, 98, 134, 183, 219, 268, 304, 340, 376, 412, 448]
-        precondition(toolbar.bounds.size == CGSize(width: scrolling ? 474 : 438, height: 44))
+        let centers: [CGFloat] = [26, 62, 98, 134, 170, 219, 255, 304, 340, 376, 412, 448, 484]
+        precondition(toolbar.bounds.size == CGSize(width: scrolling ? 510 : 474, height: 44))
         precondition(toolbar.layer?.cornerRadius == 22 && toolbar.layer?.borderWidth == 1)
         precondition(toolbar.layer?.shadowOpacity == 0.3 && toolbar.layer?.shadowRadius == 10)
         precondition(toolbar.layer?.shadowOffset == CGSize(width: 0, height: -5))
         let dividers = toolbar.subviews.filter { !($0 is NSButton) }
-        precondition(dividers.map(\.frame) == [CGRect(x: 158, y: 14, width: 1, height: 16),
-                                               CGRect(x: 243, y: 14, width: 1, height: 16)])
+        precondition(dividers.map(\.frame) == [CGRect(x: 194, y: 14, width: 1, height: 16),
+                                               CGRect(x: 279, y: 14, width: 1, height: 16)])
         let outputs = ["output.save", "output.saveAs", "output.copy"]
-        let ids = ["tool.rectangle", "tool.arrow", "tool.mosaic", "tool.text", "undo", "redo", "cancel", "output.editor"]
+        let ids = ["tool.rectangle", "tool.line", "tool.arrow", "tool.mosaic", "tool.text", "undo", "redo", "cancel", "output.editor"]
         precondition(buttons.map { $0.accessibilityIdentifier() } == ids + (scrolling ? ["scroll"] : []) + outputs)
         for (button, x) in zip(buttons, centers) {
             precondition(button.frame == CGRect(x: x - 18, y: 4, width: 36, height: 36))
@@ -101,13 +101,13 @@ struct ShotToolbarLayoutSmoke {
                 }
             }
         }
-        for x: CGFloat in [155, 162, 240, 247] {
+        for x: CGFloat in [191, 198, 276, 283] {
             precondition(view.hitTest(view.convert(CGPoint(x: x, y: 22), from: toolbar)) === toolbar)
         }
     }
 
     static func checkIcons(_ toolbar: ShotToolbar) {
-        let names = ["Rectangle", "Arrow", "Mosaic", "Text", "Undo", "Redo", "Close",
+        let names = ["Rectangle", "Line", "Arrow", "Mosaic", "Text", "Undo", "Redo", "Close",
                      "OpenInEditor", "ScrollingCapture", "SaveToFolder", "Download", "Copy"]
         let buttons = toolbar.subviews.compactMap { $0 as? NSButton }
         precondition(buttons.count == names.count)
@@ -157,7 +157,7 @@ struct ShotToolbarLayoutSmoke {
             precondition(toolbar.frame.maxY == (full ? screen.maxY : crop.minY - 8))
             precondition(button("scroll").isHidden == !scrolling)
             checkGeometry(toolbar, in: view, scrolling: scrolling)
-            try render(toolbar, name)
+            try ShotToolbarAlbum.render(toolbar, name, scale: scale)
         }
         checkIcons(toolbar)
         precondition(!button("undo").isEnabled && !button("redo").isEnabled)
@@ -171,7 +171,7 @@ struct ShotToolbarLayoutSmoke {
         try example("hidden", scrolling: false)
         select(crop)
         precondition(!button("scroll").isHidden && button("scroll").isEnabled)
-        for tool in ["rectangle", "arrow", "mosaic", "text"] {
+        for tool in ["rectangle", "line", "arrow", "mosaic", "text"] {
             button("tool." + tool).performClick(nil)
             precondition(toolbar.state.selectedTool?.rawValue == tool)
             let active = toolbar.subviews.filter { $0.accessibilityValue() as? String == String(localized: "toolbar.selected") }
@@ -187,6 +187,7 @@ struct ShotToolbarLayoutSmoke {
         let canvas = view.canvas!
         button("tool.rectangle").performClick(nil)
         checkCanvasColors(view: view, canvas: canvas, image: context.makeImage()!)
+        button("tool.line").performClick(nil)
         func mouse(_ type: NSEvent.EventType, _ position: CGFloat) -> NSEvent {
             let point = canvas.convert(CGPoint(x: position, y: position), to: nil)
             return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,

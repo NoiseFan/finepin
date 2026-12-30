@@ -70,46 +70,53 @@ struct CaptureSettingsTest {
         func chosen(_ button: NSButton) -> Bool {
             button.accessibilityValue() as? String == String(localized: "toolbar.selected")
         }
-        try check(palettes.map(\.count) == [8, 8, 8, 0] && fields.count == 4)
-        for row in palettes.prefix(3) {
+        try check(palettes.map(\.count) == [8, 8, 8, 8, 0] && fields.count == 5)
+        for row in palettes.prefix(4) {
             try check(row.map(\.tag) == ShapeStyle.palette && row.filter(chosen).count == 1)
             try check(row.allSatisfy { $0.toolTip != nil && $0.bounds.size == NSSize(width: 20, height: 20) })
         }
         try check(ShapeStyle.palette.count == 8)
         for index in ShapeStyle.palette.indices {
-            let x = palettes.prefix(3).map { view.convert($0[index].bounds, from: $0[index]).midX }
+            let x = palettes.prefix(4).map { view.convert($0[index].bounds, from: $0[index]).midX }
             try check(Set(x).count == 1)
         }
 
-        try check(fields[2].accessibilityIdentifier() == "settings.text.width")
-        try check(fields[2].accessibilityLabel() == (chinese ? "字号" : "Font size"))
-        try check(fields[3].accessibilityIdentifier() == "settings.mosaic.width")
-        try check(styleRows[2].frame.minY > styleRows[3].frame.minY)
-        try check(styleRows[2].subviews.compactMap { $0 as? NSImageView }.first?.image?.isTemplate == true)
-        let labelsForText = styleRows[2].subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        try check(fields[1].accessibilityIdentifier() == "settings.line.width")
+        try check(fields[1].accessibilityLabel() == (chinese ? "直线 · 线宽" : "Line · Stroke width"))
+        try check(fields[2].accessibilityIdentifier() == "settings.arrow.width")
+        try check(styleRows[1].frame.minY == styleRows[2].frame.maxY)
+        try check(styleRows[1].subviews.compactMap { $0 as? NSImageView }.first?.image?.isTemplate == true)
+        try check(styleRows[1].subviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains("px"))
+        try check(fields[3].accessibilityIdentifier() == "settings.text.width")
+        try check(fields[3].accessibilityLabel() == (chinese ? "字号" : "Font size"))
+        try check(fields[4].accessibilityIdentifier() == "settings.mosaic.width")
+        try check(styleRows[3].frame.minY > styleRows[4].frame.minY)
+        try check(styleRows[3].subviews.compactMap { $0 as? NSImageView }.first?.image?.isTemplate == true)
+        let labelsForText = styleRows[3].subviews.compactMap { ($0 as? NSTextField)?.stringValue }
         try check(labelsForText.contains("pt") && !labelsForText.contains(chinese ? "字号" : "Font size"))
 
         if args[4] == "fresh" {
-            try check(fields.map(\.stringValue) == ["4", "4", "24", "16"] && chosen(palettes[0][0]) && chosen(palettes[1][0]) && chosen(palettes[2][0]))
+            try check(fields.map(\.stringValue) == ["4", "4", "4", "24", "16"] && palettes.prefix(4).allSatisfy { chosen($0[0]) })
             try check(pin.mode == .still && scroll.mode == .manual)
             try check(pinButton.title == pins[0] && scrollButton.title == modes[0])
             try render(view, buttons, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-manual.png"))
-            for row in palettes.prefix(3) {
+            for row in palettes.prefix(4) {
                 for button in row {
                     try send(button.action, to: button.target, from: button)
                     try check(chosen(button) && row.filter(chosen).count == 1)
                 }
             }
-            for (row, index) in [(0, 3), (1, 4), (2, 5)] {
+            for (row, index) in [(0, 3), (1, 4), (2, 1), (3, 5)] {
                 let button = palettes[row][index]
                 try send(button.action, to: button.target, from: button)
             }
             preferences.setWidth(27, for: .rectangle)
+            preferences.setWidth(8, for: .line)
             preferences.setWidth(9, for: .arrow)
             preferences.setWidth(30, for: .text)
             preferences.setWidth(32, for: .mosaic)
             view.reload()
-            try check(fields.map(\.stringValue) == ["27", "9", "30", "32"])
+            try check(fields.map(\.stringValue) == ["27", "8", "9", "30", "32"])
             try choose(1, in: scrollButton)
             try check(scroll.mode == .automatic && scrollButton.title == modes[1] && pin.mode == .still)
             try choose(1, in: pinButton)
@@ -120,11 +127,14 @@ struct CaptureSettingsTest {
             try check(scroll.mode == .automatic && scrollButton.title == modes[1])
             preserveForReopen = true
         } else {
-            try check(fields.map(\.stringValue) == ["27", "9", "30", "32"] && chosen(palettes[0][3]) && chosen(palettes[1][4]) && chosen(palettes[2][5]))
+            try check(fields.map(\.stringValue) == ["27", "8", "9", "30", "32"])
+            try check(chosen(palettes[0][3]) && chosen(palettes[1][4]) && chosen(palettes[2][1]) && chosen(palettes[3][5]))
             var nextCapture = preferences.snapshot()
             try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[3], width: 27))
+            nextCapture.tool = .line
+            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[4], width: 8))
             nextCapture.tool = .arrow
-            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[4], width: 9))
+            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[1], width: 9))
             nextCapture.tool = .text
             try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[5], width: 30))
             nextCapture.tool = .mosaic

@@ -231,7 +231,10 @@ extension RegionToolbarSmoke {
         try selectText(in: quick)
         try clickTextCanvas(canvas, at: CGPoint(x: 30, y: 30))
         canvas.textInput!.insertText("A🙂B", replacementRange: canvas.textInput!.selectedRange())
-        buttons[1].performClick(nil)
+        guard let arrow = buttons.first(where: { $0.accessibilityIdentifier() == "tool.arrow" }) else {
+            throw Failure("missing arrow tool")
+        }
+        arrow.performClick(nil)
         try draw(canvas, from: CGPoint(x: 50, y: 90), to: CGPoint(x: 170, y: 90))
         let initial = canvas.document!.markup.marks
         guard initial.count == 3, let prior = initial[1].text, initial[0].rect != nil,

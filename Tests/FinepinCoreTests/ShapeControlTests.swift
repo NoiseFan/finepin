@@ -32,7 +32,8 @@ struct ShapeControlTests {
         for width in [4, 40] {
             let style = ShapeStyle(rgb: ink.rgb, width: width)
             let arrow = ArrowGeometry(start: start, end: end, width: width, imageWidth: doc.size.width)
-            for mark in [ShapeMark(rect: rect, style: style), ShapeMark(arrow: arrow, style: style)] {
+            for mark in [ShapeMark(rect: rect, style: style), ShapeMark(line: arrow.line, style: style),
+                         ShapeMark(arrow: arrow, style: style)] {
                 doc.markup = ShapeMarkup()
                 doc.markup.commit(mark, replacing: nil)
                 let current = doc.markup.style
@@ -142,8 +143,8 @@ struct ShapeControlTests {
             #expect(rgb(target, left, y) == 0xFFFFFF)
             #expect(rgb(target, left - 10, y) == blue.rgb)
             #expect(rgb(target, right + 9, y) == blue.rgb)
-            #expect(doc.markup.hit(at: start, scale: scale) == .resize(0, .arrow(.start)))
-            #expect(doc.markup.hit(at: end, scale: scale) == .resize(0, .arrow(.end)))
+            #expect(doc.markup.hit(at: start, scale: scale) == .resize(0, .endpoint(.start)))
+            #expect(doc.markup.hit(at: end, scale: scale) == .resize(0, .endpoint(.end)))
         }
     }
 
@@ -182,9 +183,9 @@ struct ShapeControlTests {
         #expect(doc.markup.handle(at: CGPoint(x: rect.maxX, y: rect.maxY), scale: 1, imageSize: doc.size) == nil)
         let arrow = ArrowGeometry(start: tiny.origin, end: CGPoint(x: 44, y: 40), width: 4, imageWidth: 240)
         doc.markup.commit(ShapeMark(arrow: arrow, style: ink), replacing: nil)
-        #expect(doc.markup.hit(at: CGPoint(x: 42, y: 40), scale: 1) == .resize(2, .arrow(.start)))
-        #expect(doc.markup.hit(at: CGPoint(x: 43, y: 40), scale: 1) == .resize(2, .arrow(.end)))
-        #expect(doc.markup.hit(at: CGPoint(x: 50, y: 40), scale: 1) == .resize(2, .arrow(.end)))
+        #expect(doc.markup.hit(at: CGPoint(x: 42, y: 40), scale: 1) == .resize(2, .endpoint(.start)))
+        #expect(doc.markup.hit(at: CGPoint(x: 43, y: 40), scale: 1) == .resize(2, .endpoint(.end)))
+        #expect(doc.markup.hit(at: CGPoint(x: 50, y: 40), scale: 1) == .resize(2, .endpoint(.end)))
         #expect(doc.markup.hit(at: CGPoint(x: 50.1, y: 40), scale: 1) == .move(1))
     }
 

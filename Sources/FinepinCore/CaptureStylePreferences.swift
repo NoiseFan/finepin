@@ -4,7 +4,7 @@ import Foundation
 /// A color is a palette slot, so a palette update keeps the selected hue.
 struct CaptureStylePreferences {
     enum Tool: String, CaseIterable {
-        case rectangle, arrow, text, mosaic
+        case rectangle, line, arrow, text, mosaic
 
         var range: ClosedRange<Int> {
             switch self {
@@ -60,6 +60,7 @@ struct CaptureStylePreferences {
         for tool in Tool.allCases {
             switch tool {
             case .rectangle: markup.tool = .rectangle
+            case .line: markup.tool = .line
             case .arrow: markup.tool = .arrow
             case .text: markup.tool = .text
             case .mosaic: markup.tool = .mosaic
