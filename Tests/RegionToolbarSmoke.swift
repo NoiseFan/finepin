@@ -25,7 +25,8 @@ struct RegionToolbarSmoke {
         defer { previous?.activate() }
         let app = NSApplication.shared
         let interactive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_SAVE_AS"] == "1"
-        app.setActivationPolicy(interactive ? .regular : .accessory)
+        let editorInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_EDITOR"] == "1"
+        app.setActivationPolicy(interactive || editorInteractive ? .regular : .accessory)
         app.finishLaunching()
 
         let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -44,12 +45,13 @@ struct RegionToolbarSmoke {
             first.cacheDisplay(in: first.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
         }
-        buttons[2].performClick(nil)
+        buttons[3].performClick(nil)
         let sheet = try saveSheet()
         // Stale or simultaneous button presses cannot publish while the panel owns input.
         buttons[0].performClick(nil)
         buttons[1].performClick(nil)
-        buttons[3].performClick(nil)
+        buttons[2].performClick(nil)
+        buttons[4].performClick(nil)
         precondition(sheet.isVisible && first.window?.isVisible == true && board.changeCount == originalCount)
         sheet.cancel(nil)
         try wait("cancel Save As") { !sheet.isVisible && first.window?.firstResponder === first }
@@ -58,7 +60,7 @@ struct RegionToolbarSmoke {
         precondition(cancelled.isEmpty)
         print("PASS save-as-cancel preserved selection and keyboard focus")
 
-        buttons[1].performClick(nil)
+        buttons[2].performClick(nil)
         let saved = try files(in: folder).filter { $0.lastPathComponent.hasPrefix("Finepin-") }
         precondition(saved.count == 1 && first.window?.isVisible != true)
         let chosen = saved[0]
@@ -68,7 +70,7 @@ struct RegionToolbarSmoke {
 
         if interactive {
             let second = try selectedOverlay(controller)
-            try controls(second)[2].performClick(nil)
+            try controls(second)[3].performClick(nil)
             _ = try saveSheet()
             let destination = folder.appendingPathComponent("Chosen.png")
             fputs("Use Shift-Cmd-G to open \(folder.path), then save Chosen.png within 90 seconds.\n", stderr)
@@ -82,7 +84,7 @@ struct RegionToolbarSmoke {
 
         let third = try selectedOverlay(controller)
         // Retained controls from a completed session must not target this one.
-        buttons[3].performClick(nil)
+        buttons[4].performClick(nil)
         precondition(third.window?.isVisible == true && board.changeCount == originalCount)
         try controls(third)[0].performClick(nil)
         let count = try files(in: folder).count
@@ -92,7 +94,7 @@ struct RegionToolbarSmoke {
         for round in 1...2 {
             let view = try selectedOverlay(controller, reversed: round == 2)
             let before = board.changeCount
-            try controls(view)[3].performClick(nil)
+            try controls(view)[4].performClick(nil)
             precondition(view.window?.isVisible != true && board.changeCount > before)
             guard let png = board.data(forType: .png) else { throw Failure("no clipboard PNG") }
             try checkPNG(png, reversed: round == 2)
@@ -101,7 +103,7 @@ struct RegionToolbarSmoke {
         let badFolder = RegionCaptureController(outputDirectory: chosen, regionClipboard: board)
         defer { badFolder.cleanupForTermination() }
         let failed = try selectedOverlay(badFolder)
-        try controls(failed)[1].performClick(nil)
+        try controls(failed)[2].performClick(nil)
         try wait("failure alert") { failed.window?.attachedSheet?.isVisible == true }
         precondition(failed.selection == originalRect && failed.showsRegionToolbar)
         failed.window?.attachedSheet?.defaultButtonCell?.performClick(nil)
@@ -113,9 +115,10 @@ struct RegionToolbarSmoke {
         let unchanged = try Data(contentsOf: chosen)
         precondition(unchanged == expected)
         print("PASS failed save retained crop, offered Save As and preserved existing file")
+        try exerciseEditor(controller, board: board, folder: folder, badFolder: badFolder, interactive: editorInteractive)
     }
 
-    static func selectedOverlay(_ controller: RegionCaptureController, reversed: Bool = false) throws -> SelectionOverlayView {
+    static func selectedOverlay(_ controller: RegionCaptureController, reversed: Bool = false, select: Bool = true) throws -> SelectionOverlayView {
         guard let screen = NSScreen.main else { throw Failure("no desktop session") }
         let size = CGSize(width: 640, height: 420)
         let frame = CGRect(x: screen.visibleFrame.midX - 320, y: screen.visibleFrame.midY - 210,
@@ -130,6 +133,7 @@ struct RegionToolbarSmoke {
         controller.presentSelection(for: [.init(frame: frame, scale: 1, id: CGMainDisplayID(), image: context.makeImage()!)])
         guard let panel = NSApp.windows.compactMap({ $0 as? SelectionOverlayPanel }).first(where: { $0.isVisible }),
               let view = panel.contentView as? SelectionOverlayView else { throw Failure("selection panel missing") }
+        if !select { return view }
         func mouse(_ kind: NSEvent.EventType, x: Int, y: Int) -> NSEvent {
             NSEvent.mouseEvent(with: kind, location: CGPoint(x: x, y: y), modifierFlags: [], timestamp: 0,
                               windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
@@ -147,7 +151,7 @@ struct RegionToolbarSmoke {
         guard let toolbar = view.subviews.compactMap({ $0 as? ShotToolbar }).first,
               !toolbar.isHidden, view.bounds.contains(toolbar.frame) else { throw Failure("toolbar missing or clipped") }
         let buttons = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(buttons.map { $0.accessibilityIdentifier() } == ["cancel", "output.save", "output.saveAs", "output.copy"])
+        precondition(buttons.map { $0.accessibilityIdentifier() } == ["cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
         let gap = view.convert(CGPoint(x: buttons[0].frame.maxX + 2, y: toolbar.bounds.midY), from: toolbar)
         precondition(view.hitTest(gap) === toolbar)
         for button in buttons {

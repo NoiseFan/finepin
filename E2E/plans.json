@@ -119,6 +119,22 @@
       ]
     },
     {
+      "id": "capture.region.editor",
+      "title": "区域截图交给 Finepin 编辑器并导出",
+      "status": "planned",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session", "clipboard", "save-panel"],
+      "steps": [
+        "从菜单进入区域截图，框选已知图案，分别使用工具栏编辑按钮和 ⌘O",
+        "在画布拖出两个矩形，撤销、重做，撤销后再绘制，分别执行复制、保存和另存为",
+        "取消保存面板、重试失败输出，关闭编辑器后再进入截图"
+      ],
+      "assertions": [
+        "画布获得焦点前所有浮层均已关闭，底图尺寸和像素保持不变",
+        "撤销后新绘会清除重做分支，失败和面板取消不丢失历史",
+        "导出保留矩形及原选区尺寸，排除界面元素，退出后恢复原应用焦点"
+      ]
+    },
+    {
       "id": "capture.window.preselect",
       "title": "预选并确认窗口",
       "status": "planned",
@@ -161,7 +177,7 @@
       "steps": [
         "准备带标题栏、内容区和已知颜色标记的测试窗口",
         "进入窗口截图并确认单个窗口",
-        "等待窗口图生成后读取 Finepin 预览或系统注册图像编辑器打开的 PNG"
+        "等待窗口图生成后检查 Finepin 预览及原生编辑器未编辑时导出的 PNG"
       ],
       "assertions": [
         "输出覆盖窗口完整边界而不是冻结桌面上的矩形裁剪",
@@ -203,17 +219,17 @@
     },
     {
       "id": "capture.window.outputs",
-      "title": "验证窗口复制、保存和系统图像编辑器输出",
+      "title": "验证窗口复制、保存和 Finepin 编辑器输出",
       "status": "planned",
       "requires": ["window-capture-product-flow", "screen-recording", "desktop-session", "clipboard", "save-panel", "editor"],
       "steps": [
         "确认单窗口和 Shift 多窗口后分别选择复制、保存和打开编辑器",
-        "读取剪贴板中的 PNG、保存面板生成的文件和系统注册图像编辑器打开的 PNG",
+        "读取剪贴板中的 PNG、保存面板生成的文件和 Finepin 编辑器未编辑时导出的 PNG",
         "比较三种输出的尺寸、像素和窗口集合"
       ],
       "assertions": [
         "复制和保存产生可读的完整窗口 PNG",
-        "系统注册图像编辑器读取同一张窗口 PNG，Finepin editor host 尚未实现且不作为当前通过条件",
+        "⌘O 将完整合成图交给 Finepin 编辑器，浮层关闭，焦点交给画布，不更新上次区域选区",
         "三种输出使用同一窗口集合和同一阴影/白底规则"
       ]
     },
