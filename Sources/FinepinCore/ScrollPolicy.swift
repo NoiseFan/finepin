@@ -201,8 +201,11 @@ struct ScrollPolicy: Sendable {
             return nil
         }
         checkTimeout(at: now)
-        guard phase == .capturing, pending == nil, motion.waitingSince == nil else { return nil }
+        guard phase == .capturing else { return nil }
+        // AX can report movement between the final post and the result,
+        // even when the observation itself has no readable position.
         trackPosition(position)
+        guard pending == nil, motion.waitingSince == nil else { return nil }
         if position?.atBottom == true {
             motion.wait(at: now)
             return nil
@@ -227,6 +230,7 @@ struct ScrollPolicy: Sendable {
               observedAt > observationFloor, observedAt <= now else { return nil }
         if mode == .automatic {
             guard let start = automaticObservationAfter, observedAt > start else { return nil }
+            trackPosition(position)
         }
         observationFloor = observedAt
         let match = Match(observedAt: observedAt, position: position)
@@ -242,6 +246,9 @@ struct ScrollPolicy: Sendable {
         let posted = motion.hasPosted
         motion.reset()
         defer { positionChanged = false }
+        // During rollback even a plausible forward seam may be old content.
+        // Only a return to the reliable reference unlocks future appends.
+        guard !needsRollback || result == .unchanged else { return false }
         switch result {
         case .imageLimit, .appendedAtLimit:
             endCapture(.stopped(.imageLimit))
@@ -261,8 +268,8 @@ struct ScrollPolicy: Sendable {
         if mode == .manual {
             guard let input = lastManualInput, match.observedAt > input else { return result == .appended }
         }
-        trackPosition(match.position)
-        if let position = match.position, position.atBottom {
+        if let position = match.position, position.atBottom,
+           mode == .manual || lastPosition == position.value {
             if bottomCandidate == position && result == .unchanged {
                 endCapture(.stopped(.bottom))
             } else {
@@ -302,6 +309,7 @@ struct ScrollPolicy: Sendable {
             // Do not start a new unchanged interval with that same batch.
             positionChanged = true
             stallStart = nil
+            bottomCandidate = nil
         }
         lastPosition = value
     }
