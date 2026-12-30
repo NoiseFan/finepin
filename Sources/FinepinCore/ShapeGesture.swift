@@ -71,7 +71,8 @@ struct ShapeGesture {
     private let bounds: CGRect?
     private let mosaicBlock: Int?
     private let stroke: (tool: AnnotationHandoff.Tool, style: ShapeStyle)?
-    var createsShaft: Bool { stroke != nil }
+    private var freehand: FreehandGeometry?
+    var needsUnclampedPointer: Bool { stroke != nil || freehand != nil }
     private(set) var last: CGPoint
     private(set) var preview: ShapeMark?
 
@@ -88,11 +89,25 @@ struct ShapeGesture {
         bounds = imageSize.map { CGRect(origin: .zero, size: $0) }
         target = hit ?? .create
         stroke = hit == nil && (markup.tool == .line || markup.tool == .arrow) ? (markup.tool, markup.style) : nil
+        if hit == nil, let kind = FreehandGeometry.Kind(rawValue: markup.tool.rawValue) {
+            freehand = FreehandGeometry(kind, at: start)
+        }
         mosaicBlock = hit == nil && markup.tool == .mosaic ? markup.style.width : nil
     }
 
     mutating func update(to point: CGPoint, shift: Bool, markup: ShapeMarkup) {
         last = point
+        if freehand != nil {
+            // Once the pointer crosses the jitter threshold, preserve even a
+            // closed loop. Releasing or toggling Shift at the last sample is inert.
+            let started = preview != nil
+            preview = nil
+            freehand?.append(point)
+            if let freehand, started || hypot(point.x - start.x, point.y - start.y) * scale >= 2 {
+                preview = ShapeMark(freehand: freehand, style: markup.style)
+            }
+            return
+        }
         if let stroke {
             let raw = LineGeometry(start: start, end: point)
             guard raw.valid else { preview = nil; return }

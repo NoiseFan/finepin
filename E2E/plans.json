@@ -172,6 +172,22 @@
       ]
     },
     {
+      "id": "capture.region.freehand",
+      "title": "画笔与荧光笔的绘制、移动和交接",
+      "status": "planned",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session", "clipboard", "save-panel", "editor"],
+      "steps": [
+        "在设置中保存两种工具的独立颜色和宽度。从区域截图快捷操作和直接打开编辑器分别测试",
+        "画 U 形、闭合笔迹和相交的两笔荧光笔，在 U 形内部空白新增一笔，再点击原笔迹并改色",
+        "从虚线和笔迹上分别拖动，按 Esc 取消移动。完成一次移动并撤销，在编辑器重做后复制和保存"
+      ],
+      "assertions": [
+        "两工具各自沿用配置。半透明荧光笔单笔自交不加深，多笔重叠处混色。虚线随色板变化且没有操控点",
+        "已提交笔迹保留颜色和宽度。实际笔迹优先于周边容差，命中总宽度至少 8 pt。整笔平移一步可撤销",
+        "交接后各点和图像对齐。复制与保存的像素一致，没有虚线或工具栏"
+      ]
+    },
+    {
       "id": "capture.region.ellipse",
       "title": "椭圆、Shift 正圆与八点编辑",
       "status": "planned",

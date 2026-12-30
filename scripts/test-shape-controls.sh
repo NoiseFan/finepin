@@ -19,7 +19,7 @@ for name in EditorCanvas AnnotationTextView; do
     sed 's/NSPasteboard\.general/ShapeControlShowcase.board/g' "Sources/$name.swift" > "$temp/$name.swift"
 done
 sources=(
-    Sources/FinepinCore/{AnnotationHandoff,ArrowGeometry,EllipseGeometry,EditorDocument,LongImageExport,MosaicSource}.swift
+    Sources/FinepinCore/{AnnotationHandoff,ArrowGeometry,EllipseGeometry,FreehandGeometry,EditorDocument,LongImageExport,MosaicSource}.swift
     Sources/FinepinCore/{ScreenshotFile,ShapeGesture,ShapeMarkup,ShotToolbarModel,TextAnnotation}.swift
     Sources/EditorCanvas+Text.swift "$temp"/*.swift
     Tests/Showcase/{LakeScene,ShapeControlShowcase}.swift

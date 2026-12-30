@@ -4,11 +4,12 @@ import Foundation
 /// A color is a palette slot, so a palette update keeps the selected hue.
 struct CaptureStylePreferences {
     enum Tool: String, CaseIterable {
-        case rectangle, circle, line, arrow, text, mosaic, regionHighlight
+        case rectangle, circle, line, arrow, pen, highlighter, text, mosaic, regionHighlight
 
         var range: ClosedRange<Int> {
             switch self {
             case .text: 8...144
+            case .highlighter: FreehandGeometry.Kind.highlighter.minimumWidth...9999
             case .mosaic: MosaicSource.sizes
             case .regionHighlight: 0...9999
             default: 1...9999
@@ -17,6 +18,7 @@ struct CaptureStylePreferences {
         var initialWidth: Int {
             switch self {
             case .text: 24
+            case .highlighter: 20
             case .mosaic: MosaicSource.initialSize
             case .regionHighlight: 0
             default: 4
@@ -43,7 +45,7 @@ struct CaptureStylePreferences {
 
     func color(_ tool: Tool) -> Int {
         guard tool != .mosaic, let value = integer(for: tool.colorKey),
-              ShapeStyle.palette.indices.contains(value) else { return 0 }
+              ShapeStyle.palette.indices.contains(value) else { return tool == .highlighter ? 2 : 0 }
         return value
     }
 
@@ -65,6 +67,8 @@ struct CaptureStylePreferences {
             case .circle: markup.tool = .ellipse
             case .line: markup.tool = .line
             case .arrow: markup.tool = .arrow
+            case .pen: markup.tool = .pen
+            case .highlighter: markup.tool = .highlighter
             case .text: markup.tool = .text
             case .mosaic: markup.tool = .mosaic
             case .regionHighlight: markup.tool = .regionHighlight

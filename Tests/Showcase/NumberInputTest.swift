@@ -85,7 +85,7 @@ struct NumberInputTest {
         let circle = try find(NumberInput.self, "settings.circle.width")
         let last = try find(NumberInput.self, "settings.regionHighlight.width")
         let full = view.bounds
-        try check(full.size == CGSize(width: 474, height: 686))
+        try check(full.size == CGSize(width: 474, height: 794))
         if let size = small {
             guard let scroll = window.contentView as? NSScrollView else { throw Failure(line: #line) }
             try check(content() === view && view.bounds == full && scroll.hasVerticalScroller)
@@ -96,7 +96,7 @@ struct NumberInputTest {
             let start = try focus(field)
             command(#selector(NSResponder.insertTab(_:)), start)
             try check(circle.currentEditor() != nil && circle.visibleRect.contains(circle.bounds))
-            let order = ["circle", "line", "arrow", "text", "mosaic", "regionHighlight"]
+            let order = ["circle", "line", "arrow", "pen", "highlighter", "text", "mosaic", "regionHighlight"]
             for name in order {
                 let next = try find(NumberInput.self, "settings.\(name).width")
                 guard let editor = next.currentEditor() as? NSTextView else { throw Failure(line: #line) }
@@ -135,6 +135,24 @@ struct NumberInputTest {
         command(#selector(NSResponder.cancelOperation(_:)), ellipse)
         try check(circle.stringValue == "9999" && preferences.width(.rectangle) == 4)
         print("PASS independent ellipse range")
+        for tool in [CaptureStylePreferences.Tool.pen, .highlighter] {
+            let width = try find(NumberInput.self, "settings.\(tool.rawValue).width")
+            let issue = try find(NSTextField.self, "settings.\(tool.rawValue).error")
+            let minimum = tool == .pen ? 1 : 5
+            try check(width.stringValue == (tool == .pen ? "4" : "20"))
+            for limit in [9999, minimum] {
+                let active = try focus(width)
+                input(String(limit), into: active)
+                command(#selector(NSResponder.insertNewline(_:)), active)
+                try check(preferences.width(tool) == limit && issue.stringValue.isEmpty)
+                input(limit == minimum ? String(minimum - 1) : "10000", into: active)
+                command(#selector(NSResponder.insertNewline(_:)), active)
+                try check(issue.stringValue.contains("9999 px") && preferences.width(tool) == limit)
+                command(#selector(NSResponder.cancelOperation(_:)), active)
+                try check(width.stringValue == String(limit))
+            }
+        }
+        print("PASS pen and highlighter ranges")
         let editor = try focus(field)
         try check(editor.string == "4")
         for invalid in ["12px", "-12", "1.2.3", " 5"] {

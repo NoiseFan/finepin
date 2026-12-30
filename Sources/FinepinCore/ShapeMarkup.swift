@@ -5,7 +5,7 @@ extension ShotToolbarTool {
     var annotationTool: AnnotationHandoff.Tool? {
         switch self {
         case .circle: .ellipse
-        case .rectangle, .line, .arrow, .text, .mosaic, .regionHighlight: .init(rawValue: rawValue)
+        case .rectangle, .line, .arrow, .pen, .highlighter, .text, .mosaic, .regionHighlight: .init(rawValue: rawValue)
         default: nil
         }
     }
@@ -37,6 +37,7 @@ struct ShapeMark: Codable, Equatable {
         case regionHighlight(CGRect)
         case mosaic(CGRect)
         case line(LineGeometry)
+        case freehand(FreehandGeometry)
         case arrow(ArrowGeometry)
         case text(TextAnnotation)
     }
@@ -74,6 +75,11 @@ struct ShapeMark: Codable, Equatable {
         style = ShapeStyle(rgb: ShapeStyle.legacyRed, width: block)
     }
 
+    init(freehand: FreehandGeometry, style: ShapeStyle) {
+        geometry = .freehand(freehand)
+        self.style = style
+    }
+
     init(line: LineGeometry, style: ShapeStyle) {
         geometry = .line(line)
         self.style = style
@@ -104,16 +110,18 @@ struct ShapeMark: Codable, Equatable {
 
     // Keep the existing rectangle history encoding readable without fabricating
     // a bounding rectangle for a directed segment.
-    private enum CodingKeys: CodingKey { case rect, ellipse, line, arrow, text, mosaic, regionHighlight, style }
+    private enum CodingKeys: CodingKey { case rect, ellipse, line, arrow, text, mosaic, regionHighlight, freehand, style }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         style = try container.decode(ShapeStyle.self, forKey: .style)
-        guard [.rect, .ellipse, .line, .arrow, .text, .mosaic, .regionHighlight].filter(container.contains).count == 1 else {
+        guard [.rect, .ellipse, .line, .arrow, .text, .mosaic, .regionHighlight, .freehand].filter(container.contains).count == 1 else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
         if container.contains(.ellipse) {
             geometry = try .ellipse(container.decode(CGRect.self, forKey: .ellipse))
+        } else if container.contains(.freehand) {
+            geometry = try .freehand(container.decode(FreehandGeometry.self, forKey: .freehand))
         } else if container.contains(.regionHighlight) {
             geometry = try .regionHighlight(container.decode(CGRect.self, forKey: .regionHighlight))
         } else if container.contains(.mosaic) {
@@ -133,6 +141,7 @@ struct ShapeMark: Codable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(style, forKey: .style)
         switch geometry {
+        case .freehand(let stroke): try container.encode(stroke, forKey: .freehand)
         case .mosaic(let rect): try container.encode(rect, forKey: .mosaic)
         case .regionHighlight(let rect): try container.encode(rect, forKey: .regionHighlight)
         case .ellipse(let rect): try container.encode(rect, forKey: .ellipse)
@@ -145,7 +154,15 @@ struct ShapeMark: Codable, Equatable {
 
     var rect: CGRect? {
         switch geometry {
+        case .freehand(let stroke): stroke.bounds(width: CGFloat(style.width))
         case .ellipse(let rect), .rectangle(let rect), .mosaic(let rect), .regionHighlight(let rect): rect
+        default: nil
+        }
+    }
+
+    var movableGuide: CGRect? {
+        switch geometry {
+        case .ellipse, .freehand: rect
         default: nil
         }
     }
@@ -162,8 +179,11 @@ struct ShapeMark: Codable, Equatable {
         guard scale > 0, scale.isFinite else { return false }
         let unit = 1 / scale
         let radius = unit / 2
+        // A square inset of half the stroke would discard the rounded corners.
+        // Keep the full corner radius for the exact dashed-path check.
+        let inset = 2 * unit + radius
         guard bounds.insetBy(dx: -radius, dy: -radius).contains(point),
-              !bounds.insetBy(dx: radius, dy: radius).contains(point) else { return false }
+              !bounds.insetBy(dx: inset, dy: inset).contains(point) else { return false }
         return guide(in: bounds, unit: unit)
             .copy(dashingWithPhase: 0, lengths: [3 * unit, 2 * unit])
             .copy(strokingWithWidth: unit, lineCap: .butt, lineJoin: .miter, miterLimit: 10).contains(point)
@@ -171,7 +191,7 @@ struct ShapeMark: Codable, Equatable {
 
     var handles: [(CGPoint, ShapeGesture.Handle)] {
         switch geometry {
-        case .text: []
+        case .text, .freehand: []
         case .ellipse(let rect), .rectangle(let rect), .mosaic(let rect), .regionHighlight(let rect):
             RectangleHandle.allCases.map { ($0.point(in: rect), .rectangle($0)) }
         case .line(let line): [(line.start, .endpoint(.start)), (line.end, .endpoint(.end))]
@@ -190,6 +210,7 @@ struct ShapeMark: Codable, Equatable {
         case .ellipse(let rect): Self(ellipse: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
         case .rectangle(let rect): Self(rect: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
         case .regionHighlight(let rect): Self(highlight: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
+        case .freehand(let stroke): Self(freehand: stroke.offset(by: delta), style: style)
         case .line(let line): Self(line: line.offset(by: delta), style: style)
         case .arrow(let arrow): Self(arrow: arrow.offset(by: delta), style: style)
         }
@@ -199,6 +220,7 @@ struct ShapeMark: Codable, Equatable {
         guard highlight == nil ? style.valid : style.validHighlight else { return false }
         switch geometry {
         case .text(let text): return text.valid && (8...144).contains(style.width)
+        case .freehand(let stroke): return stroke.valid && style.width >= stroke.kind.minimumWidth
         case .line(let line): return line.valid
         case .arrow(let arrow): return arrow.valid
         case .mosaic(let rect):
@@ -228,6 +250,7 @@ struct ShapeMark: Codable, Equatable {
             let outer = rect.insetBy(dx: -width / 2, dy: -width / 2)
             if outer.intersection(crop).isEmpty { return true }
             return min(rect.width, rect.height) > width && rect.insetBy(dx: width / 2, dy: width / 2).contains(crop)
+        case .freehand(let stroke): return stroke.hidden(in: crop, width: width)
         case .line(let line):
             return line.hidden(in: crop, width: width)
         case .arrow(let arrow):
@@ -239,6 +262,7 @@ struct ShapeMark: Codable, Equatable {
         if case .text(let text) = geometry { return text.bounds(style: style).contains(point) }
         var radius = max(CGFloat(style.width) / 2, tolerance)
         if case .ellipse(let rect) = geometry { return EllipseGeometry(bounds: rect).hits(point, radius: radius) }
+        if case .freehand(let stroke) = geometry { return stroke.hits(point, radius: radius) }
         if case .line(let line) = geometry { return line.hits(point, radius: radius) }
         if case .arrow(let arrow) = geometry { return arrow.hits(point, radius: radius) }
         guard let rect else { return false }
@@ -272,6 +296,8 @@ struct ShapeMarkup {
         let style: ShapeStyle
         let ellipseStyle: ShapeStyle?
         let lineStyle: ShapeStyle?
+        let penStyle: ShapeStyle?
+        let highlighterStyle: ShapeStyle?
         let arrowStyle: ShapeStyle?
         let textStyle: ShapeStyle?
         let mosaicBlock: Int?
@@ -294,6 +320,8 @@ struct ShapeMarkup {
     private var rectangleStyle = ShapeStyle()
     private var ellipseStyle = ShapeStyle()
     private var lineStyle = ShapeStyle()
+    private var penStyle = ShapeStyle()
+    private var highlighterStyle = ShapeStyle(rgb: ShapeStyle.palette[2], width: 20)
     private var arrowStyle = ShapeStyle()
     private var textStyle = ShapeStyle(width: 24)
     private var mosaicBlock = MosaicSource.initialSize
@@ -305,6 +333,8 @@ struct ShapeMarkup {
             switch tool {
             case .ellipse: ellipseStyle
             case .line: lineStyle
+            case .pen: penStyle
+            case .highlighter: highlighterStyle
             case .arrow: arrowStyle
             case .text: textStyle
             case .mosaic: ShapeStyle(rgb: ShapeStyle.legacyRed, width: mosaicBlock)
@@ -316,6 +346,10 @@ struct ShapeMarkup {
             switch tool {
             case .ellipse: ellipseStyle = newValue
             case .line: lineStyle = newValue
+            case .pen: penStyle = newValue
+            case .highlighter:
+                highlighterStyle = newValue
+                highlighterStyle.width = min(9999, max(FreehandGeometry.Kind.highlighter.minimumWidth, newValue.width))
             case .arrow: arrowStyle = newValue
             case .text: textStyle = newValue
             case .mosaic: mosaicBlock = min(64, max(4, newValue.width))
@@ -359,6 +393,8 @@ struct ShapeMarkup {
             rectangleStyle = payload.style
             if let ellipse = payload.ellipseStyle { ellipseStyle = ellipse }
             if let line = payload.lineStyle { lineStyle = line }
+            if let pen = payload.penStyle { penStyle = pen }
+            if let highlighter = payload.highlighterStyle { highlighterStyle = highlighter }
             if let arrow = payload.arrowStyle { arrowStyle = arrow }
             if let text = payload.textStyle { textStyle = text }
             mosaicBlock = payload.mosaicBlock ?? MosaicSource.initialSize
@@ -368,7 +404,8 @@ struct ShapeMarkup {
             guard rectangleStyle.valid, ellipseStyle.valid, lineStyle.valid, arrowStyle.valid,
                   textStyle.valid, (8...144).contains(textStyle.width),
                   MosaicSource.sizes.contains(mosaicBlock), highlightStyle.validHighlight,
-                  [.rectangle, .ellipse, .line, .arrow, .text, .mosaic, .regionHighlight].contains(tool),
+                  penStyle.valid, highlighterStyle.valid, highlighterStyle.width >= FreehandGeometry.Kind.highlighter.minimumWidth,
+                  [.rectangle, .ellipse, .line, .arrow, .pen, .highlighter, .text, .mosaic, .regionHighlight].contains(tool),
                   style.rgb == rgb else { throw invalid }
             selection = payload.selected
         }
@@ -392,7 +429,8 @@ struct ShapeMarkup {
 
     func history() throws -> AnnotationHandoff.History {
         let payload = Payload(changes: changes, style: rectangleStyle, ellipseStyle: ellipseStyle,
-                              lineStyle: lineStyle, arrowStyle: arrowStyle,
+                              lineStyle: lineStyle,
+                              penStyle: penStyle, highlighterStyle: highlighterStyle, arrowStyle: arrowStyle,
                               textStyle: textStyle, mosaicBlock: mosaicBlock, highlightStyle: highlightStyle,
                               editingHighlight: editingHighlight, tool: tool, selected: selected)
         return try .init(revision: UInt64(changes.count), undoCount: cursor, redoCount: changes.count - cursor,
@@ -433,6 +471,8 @@ struct ShapeMarkup {
         result.rectangleStyle = rectangleStyle
         result.ellipseStyle = ellipseStyle
         result.lineStyle = lineStyle
+        result.penStyle = penStyle
+        result.highlighterStyle = highlighterStyle
         result.arrowStyle = arrowStyle
         result.textStyle = textStyle
         result.mosaicBlock = mosaicBlock
@@ -552,17 +592,18 @@ struct ShapeMarkup {
     func hit(at point: CGPoint, scale: CGFloat, imageSize: CGSize? = nil, toolActive: Bool = true) -> ShapeGesture.Target? {
         if let handle = handle(at: point, scale: scale, imageSize: imageSize) { return handle }
         for tolerance in [CGFloat.zero, 4 / scale] {
-            for index in marks.indices.reversed() where !marks[index].hiddenByCrop(imageSize) {
+            for index in marks.indices.reversed() {
                 let mark = marks[index]
-                if mark.hits(point, tolerance: tolerance, toolActive: toolActive) { return .move(index) }
+                if mark.hits(point, tolerance: tolerance, toolActive: toolActive), !mark.hiddenByCrop(imageSize) {
+                    return .move(index)
+                }
                 // The interior accepts new drawing with an active tool, but
                 // must never pick a stroke behind the visible mosaic.
                 if case .mosaic(let rect) = mark.geometry, rect.contains(point) { break }
             }
         }
-        // Only the visible dashes of the selected box can move an oval.
-        // Real strokes and their hit tolerances take precedence.
-        if let selected, case .ellipse(let rect) = marks[selected].geometry,
+        // Real strokes and their hit tolerances take precedence over guides.
+        if let selected, let rect = marks[selected].movableGuide,
            !marks[selected].hiddenByCrop(imageSize), !mosaicsAboveSelection.contains(where: { $0.contains(point) }),
            ShapeMark.hitsGuide(in: rect, at: point, scale: scale) {
             return .move(selected)

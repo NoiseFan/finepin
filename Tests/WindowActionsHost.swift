@@ -324,6 +324,58 @@ struct WindowActionsHost {
         try RegionHighlightChecks.run(preferences: preferences, image: single, album: album)
         try await checkRedactions(controller, image: single, folder: folder)
         try await checkEllipseOutputs(controller, image: single, folder: folder, album: album)
+        try await checkFreehandOutputs(controller, image: single, folder: folder, album: album)
+    }
+
+    private static func checkFreehandOutputs(_ controller: RegionCaptureController, image: CGImage,
+                                             folder: URL, album: URL) async throws {
+        func annotated() async throws -> WindowActionsView {
+            let actions = try require(await controller.fixture(image, shift: false))
+            let canvas = actions.canvas
+            let controls = try require(actions.subviews.compactMap { $0 as? ShapeStyleControls }.first)
+            try click("tool.pen", actions)
+            try check(canvas.selectedTool == .pen && canvas.currentStyle == ShapeStyle())
+            try WindowFixture.draw(canvas, from: CGPoint(x: 295, y: 965), to: CGPoint(x: 1030, y: 640))
+            try click("tool.highlighter", actions)
+            let ink = ShapeStyle(rgb: 0xFFD64B, width: 20)
+            try check(canvas.selectedTool == .highlighter && canvas.currentStyle == ink && !controls.isHidden)
+            let dial = try require(controls.subviews.first { $0.accessibilityIdentifier() == "highlighter.width" })
+            try check(dial.accessibilityValue() as? String == "20 px")
+            let center = dial.convert(CGPoint(x: dial.bounds.midX, y: dial.bounds.midY), to: nil)
+            dial.mouseDown(with: try WindowFixture.event(.leftMouseDown, at: center))
+            for (dx, expected) in [(-128, 5), (40000, 9999), (8, 22), (0, 20)] {
+                let point = CGPoint(x: center.x + CGFloat(dx), y: center.y)
+                dial.mouseDragged(with: try WindowFixture.event(.leftMouseDragged, at: point))
+                try checkEqual(canvas.currentStyle.width, expected)
+            }
+            dial.mouseUp(with: try WindowFixture.event(.leftMouseUp, at: center))
+            dial.mouseExited(with: try WindowFixture.event(.mouseMoved, at: center))
+            try WindowFixture.draw(canvas, from: CGPoint(x: 275, y: 510), to: CGPoint(x: 1075, y: 510))
+            try checkEqual(canvas.document?.markup.marks.map(\.style), [ShapeStyle(), ink])
+            try check(canvas.document?.markup.selected == 1)
+            let blue = try require(controls.subviews.first { $0.accessibilityIdentifier() == "highlighter.blue" } as? NSButton)
+            blue.performClick(nil)
+            try check(canvas.document?.markup.marks.last?.style == ink && canvas.currentStyle.rgb == ShapeStyle.palette[4])
+            return actions
+        }
+
+        let copy = try await annotated()
+        try WindowFixture.savePreview(copy, in: album, tool: .highlighter, name: "freehand.png")
+        var plain = try require(copy.canvas.document)
+        plain.markup.selected = nil
+        let expected = try require(plain.outputPNG())
+        try check(expected != image.screenshotPNG())
+        let prior = board.changeCount
+        try click("output.copy", copy)
+        try check(controller.fixtureClosed && board.changeCount != prior && board.data(forType: .png) == expected)
+        let existing = try Set(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))
+        let save = try await annotated()
+        try click("output.save", save)
+        let created = try Set(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)).subtracting(existing)
+        let file = try require(created.first)
+        try check(controller.fixtureClosed && created.count == 1 && Data(contentsOf: file) == expected)
+        try FileManager.default.removeItem(at: file)
+        print("PASS freehand styles and dial bounds, private Copy and file Save match the unselected document")
     }
 
     private static func checkEllipseOutputs(_ controller: RegionCaptureController, image: CGImage,

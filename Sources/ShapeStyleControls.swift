@@ -235,7 +235,8 @@ final class ShapeStyleControls: NSView {
         if !currentColor.isHidden { currentColor.show(style, tool: tool) }
         if oldSize != intrinsicContentSize { invalidateIntrinsicContentSize() }
         dial.textMode = textMode
-        dial.range = mosaicMode ? MosaicSource.sizes : (textMode ? 8...144 : (highlightMode ? 0...9999 : 1...9999))
+        let minimum = tool == .highlighter ? FreehandGeometry.Kind.highlighter.minimumWidth : (highlightMode ? 0 : 1)
+        dial.range = mosaicMode ? MosaicSource.sizes : (textMode ? 8...144 : minimum...9999)
         sizeTitle.isHidden = !textMode && !mosaicMode
         sizeTitle.frame = mosaicMode ? NSRect(x: 8, y: 9, width: 90, height: 18) : NSRect(x: 185, y: 9, width: 54, height: 18)
         slider.frame = textMode ? NSRect(x: 234, y: 6, width: 55, height: 22) : NSRect(x: 244, y: 6, width: 80, height: 22)
@@ -258,7 +259,7 @@ final class ShapeStyleControls: NSView {
         slider.setAccessibilityLabel(title)
         dial.setAccessibilityLabel(title)
         slider.tracksPixels = mosaicMode
-        slider.minValue = mosaicMode ? 4 : (textMode ? 8 : 0)
+        slider.minValue = mosaicMode || textMode ? Double(dial.range.lowerBound) : log(Double(max(1, dial.range.lowerBound)))
         slider.maxValue = mosaicMode ? 64 : (textMode ? 144 : log(highlightMode ? 10000.0 : 9999.0))
         slider.setAccessibilityIdentifier("\(tool.rawValue).width")
         dial.setAccessibilityIdentifier("\(tool.rawValue).width")

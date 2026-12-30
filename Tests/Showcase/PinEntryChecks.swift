@@ -82,7 +82,9 @@ extension ShotToolbarLayoutSmoke {
                                  context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!
             }
             precondition(pin.frame == CGRect(x: 508, y: 268, width: 32, height: 32))
-            precondition(bar.frame == CGRect(x: 2, y: 216, width: 546, height: 44))
+            let scaledHeight = 44 * screen.width / 618
+            precondition(abs(bar.frame.minX) < 0.01 && abs(bar.frame.width - screen.width) < 0.01)
+            precondition(abs(bar.frame.maxY - 260) < 0.01 && abs(bar.frame.height - scaledHeight) < 0.01)
             try check("fullscreen")
             pin.highlight(true)
             try check("pressed")
@@ -101,7 +103,8 @@ extension ShotToolbarLayoutSmoke {
                 guard let panel = view.subviews.compactMap({ $0 as? ShapeStyleControls }).first,
                       let dial = panel.subviews.first(where: { $0.accessibilityIdentifier() == "rectangle.width" }),
                       panel.frame.size == CGSize(width: 160, height: 52), dial.frame.midX == 28.5,
-                      panel.frame.minX + (panel.frame.minY > bar.frame.maxY ? 28 : 25) == bar.frame.minX + 26 else { fail("shared panel layout") }
+                      panel.frame.minX == max(0, bar.frame.minX + 26 * bar.frame.width / bar.bounds.width
+                          - (panel.frame.minY > bar.frame.maxY ? 28 : 25)) else { fail("shared panel layout") }
                 let point = CGPoint(x: dial.bounds.midX, y: dial.bounds.midY)
                 let center = view.convert(point, from: dial)
                 let old = Set(view.subviews.map(ObjectIdentifier.init))
@@ -226,6 +229,9 @@ extension ShotToolbarLayoutSmoke {
             NSGraphicsContext.saveGraphicsState()
             c.translateBy(x: rect.minX, y: view.isFlipped ? rect.maxY : rect.minY)
             if view.isFlipped { c.scaleBy(x: 1, y: -1) }
+            if !view.bounds.isEmpty {
+                c.scaleBy(x: rect.width / view.bounds.width, y: rect.height / view.bounds.height)
+            }
             NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: view.isFlipped)
             if let layer = view.layer, layer.backgroundColor != nil { layer.render(in: c) }
             view.draw(view.bounds)
@@ -266,7 +272,8 @@ extension ShotToolbarLayoutSmoke {
         let scrolling = buttons.contains { $0.accessibilityIdentifier() == "scroll" }
         let reference = ShotToolbar(contents: .regionActions, regionScroll: scrolling) { _ in }
         reference.update(state: bar.state)
-        reference.frame.size = reference.preferredSize
+        reference.frame = bar.frame
+        reference.bounds = bar.bounds
         reference.layout()
         let fresh = reference.subviews.compactMap { $0 as? NSButton }
         precondition(fresh.count == buttons.count)
@@ -275,21 +282,28 @@ extension ShotToolbarLayoutSmoke {
             precondition(actual.accessibilityIdentifier() == id && actual.frame == expected.frame)
             let frame = root.convert(actual.bounds, from: actual)
             precondition(root.hitTest(CGPoint(x: frame.midX, y: frame.midY)) === actual || (root as? SelectionOverlayView)?.waitingForPin == true)
-            let sample = pinBitmap(expected.bounds.size)
+            // Draw at the same fractional pixel origin and scale as the live bar.
+            let sample = pinBitmap(root.bounds.size)
             sample.setFillColor(reference.layer!.backgroundColor!)
-            sample.fill(expected.bounds)
+            sample.fill(root.bounds)
             NSGraphicsContext.saveGraphicsState()
-            sample.translateBy(x: 0, y: expected.bounds.height)
-            sample.scaleBy(x: 1, y: -1)
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: sample, flipped: true)
+            sample.translateBy(x: frame.minX, y: expected.isFlipped ? frame.maxY : frame.minY)
+            let zoom = frame.width / expected.bounds.width
+            let vertical = frame.height / expected.bounds.height
+            sample.scaleBy(x: zoom, y: expected.isFlipped ? -vertical : vertical)
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: sample, flipped: expected.isFlipped)
             expected.draw(expected.bounds)
             NSGraphicsContext.restoreGraphicsState()
-            let left = Int(frame.minX * scale)
-            let top = Int((root.bounds.height - frame.maxY) * scale)
-            for row in 0..<sample.height {
-                let expectedBytes = sample.data!.advanced(by: row * sample.bytesPerRow + Int(6 * scale) * 4)
-                let actualBytes = rendered.data!.advanced(by: (top + row) * rendered.bytesPerRow + (left + Int(6 * scale)) * 4)
-                precondition(memcmp(expectedBytes, actualBytes, Int(24 * scale) * 4) == 0, "\(id) row \(row)")
+            let left = Int(ceil((frame.minX + 6 * zoom) * scale))
+            let right = Int(floor((frame.maxX - 6 * zoom) * scale))
+            let top = Int(ceil((root.bounds.height - frame.maxY) * scale))
+            let bottom = Int(floor((root.bounds.height - frame.minY) * scale))
+            precondition(left >= 0 && top >= 0 && left < right && top < bottom)
+            precondition(right <= rendered.width && bottom <= rendered.height)
+            for row in top..<bottom {
+                let expectedBytes = sample.data!.advanced(by: row * sample.bytesPerRow + left * 4)
+                let actualBytes = rendered.data!.advanced(by: row * rendered.bytesPerRow + left * 4)
+                precondition(memcmp(expectedBytes, actualBytes, (right - left) * 4) == 0, "\(id) row \(row)")
             }
         }
     }

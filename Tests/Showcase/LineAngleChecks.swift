@@ -185,5 +185,7 @@ extension LineSmoke {
         print("PASS two snapped strokes, editor redo, resize, original PNG and private pasteboard", scale)
         try checkEllipses(quick: quick, editor: editor, scale: scale, folder: folder,
                           mouse: mouse, key: key, output: output)
+        try checkFreehand(quick: quick, editor: editor, scale: scale, folder: folder,
+                          mouse: mouse, key: key, output: output)
     }
 }

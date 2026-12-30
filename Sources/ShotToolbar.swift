@@ -56,6 +56,8 @@ final class ShotToolbar: NSView {
             addTool(.circle)
             addTool(.line)
             addTool(.arrow)
+            addTool(.pen)
+            addTool(.highlighter)
             addTool(.mosaic)
             addTool(.regionHighlight)
             addTool(.text)
@@ -80,6 +82,8 @@ final class ShotToolbar: NSView {
             addTool(.circle)
             addTool(.line)
             addTool(.arrow)
+            addTool(.pen)
+            addTool(.highlighter)
             addTool(.text)
             addTool(.mosaic)
             addTool(.regionHighlight)
@@ -109,6 +113,28 @@ final class ShotToolbar: NSView {
     var preferredSize: CGSize {
         let count = toolButtons.count + buttons.count - (buttons[.scroll]?.isHidden == true ? 1 : 0)
         return metrics.size(buttonCount: count, dividerCount: dividers.count)
+    }
+
+    private var fitsEditorWidth = false
+
+    /// Keep each button in its native coordinate system, as in Quick Actions.
+    /// Let Auto Layout scale the whole row when the editor is narrower.
+    func fitEditorWidth(in content: NSView) {
+        fitsEditorWidth = true
+        let native = preferredSize
+        let preferred = widthAnchor.constraint(equalToConstant: native.width)
+        // The toolbar must not force the content view past the window edges.
+        preferred.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            preferred,
+            widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -16),
+            heightAnchor.constraint(equalTo: widthAnchor, multiplier: native.height / native.width)
+        ])
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if fitsEditorWidth && newSize.width > 0 && newSize.height > 0 { bounds.size = preferredSize }
     }
 
     func centerX(for tool: ShotToolbarTool) -> CGFloat? {
