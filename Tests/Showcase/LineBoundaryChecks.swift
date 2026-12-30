@@ -3,7 +3,7 @@ import AppKit
 extension LineSmoke {
     // Render the real in-flight canvas into an original-size bitmap. The
     // overlay supplies the background separately for embedded canvases.
-    private static func preview(_ canvas: EditorCanvas) throws -> Data {
+    static func preview(_ canvas: EditorCanvas) throws -> Data {
         guard canvas.drawing, let viewport = canvas.viewport, let image = canvas.document?.image,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,

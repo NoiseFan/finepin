@@ -287,6 +287,7 @@ struct LineSmoke {
         }
         try checkEdges(second, image: image, scale: scale, event: event)
         try checkEdges(editor, image: image, scale: scale, event: event)
+        try checkAngles(quick: second, editor: editor, scale: scale, folder: folder, output: verifyOutput)
         try check(preferences.width(.line) == 8 && preferences.color(.line) == 4)
         print("PASS line controls, two canvases, gestures, history, clean PNG", scale, args.last ?? "")
     }

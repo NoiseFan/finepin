@@ -12,6 +12,22 @@ struct LineGeometry: Codable, Equatable {
         start != end && [start.x, start.y, end.x, end.y].allSatisfy(\.isFinite)
     }
 
+    func snappedTo15Degrees() -> Self {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let distance = hypot(dx, dy)
+        let step = CGFloat.pi / 12
+        // Source y increases downwards. Round the magnitude, then restore
+        // the sign. Allow a few ulps for half steps after atan2 and division.
+        let units = abs(atan2(dy, dx)) / step
+        let index = (units + 32 * CGFloat.ulpOfOne).rounded(.toNearestOrAwayFromZero)
+        let angle = index * step
+        // Exact axial components avoid clipping an edge-aligned line to zero.
+        let x = index == 6 ? 0 : distance * cos(angle)
+        let y = index == 0 || index == 12 ? 0 : distance * sin(angle)
+        return Self(start: start, end: CGPoint(x: start.x + x, y: start.y + (dy < 0 ? -y : y)))
+    }
+
     // A new stroke starts inside the crop. Stop both coordinates at the
     // first edge the segment reaches, keeping its direction and a visible tip.
     func clipped(to bounds: CGRect) -> Self {

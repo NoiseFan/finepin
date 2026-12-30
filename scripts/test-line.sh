@@ -28,14 +28,14 @@ if grep -Eq 'AXIsProcessTrusted|CGWindowList|postToPid|SCShareableContent|NSPast
 fi
 
 if grep -nE 'precondition|fatalError|assert(ionFailure)?\(|[][:alnum:]_)}]!([^=]|$)|func main\(.*\)[^{]*throws' \
-    Tests/LineSmoke.swift Tests/Showcase/{LineBoundaryChecks,ShotToolbarAlbum}.swift; then
+    Tests/LineSmoke.swift Tests/Showcase/{LineAngleChecks,LineBoundaryChecks,ShotToolbarAlbum}.swift; then
     echo 'Line fixtures must throw and clean up before exiting.' >&2
     exit 1
 fi
 xcrun swiftc -swift-version 6 -warnings-as-errors -target "$(uname -m)-apple-macosx13.0" -parse-as-library \
     Sources/FinepinCore/*.swift Sources/{EditorCanvas+Text,PinControls,SelectionSizeControl}.swift \
     Sources/{ShapeStyleControls,ShotIcons,ShotToolbar,ScrollRegionPNG,ScrollPreviewView,WindowActionsView}.swift "$temp"/*.swift \
-    Tests/LineSmoke.swift Tests/Showcase/{LineBoundaryChecks,ShotToolbarAlbum}.swift \
+    Tests/LineSmoke.swift Tests/Showcase/{LineAngleChecks,LineBoundaryChecks,ShotToolbarAlbum}.swift \
     -o "$app/MacOS/LineSmoke"
 for language in en zh-Hans; do
     for scale in 1 2; do
