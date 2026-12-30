@@ -1,17 +1,11 @@
-import CoreImage
 import ScreenCaptureKit
 
 extension ScrollStream {
     convenience init(source: PinSource) {
-        self.init(source: source, current: {
-            guard CGPreflightScreenCaptureAccess() else { return nil }
-            return PinScreenCapture.signature(for: source.displayID)
-        }, connect: { source, feed in
+        self.init(source: source, current: { source.currentCaptureSignature }, connect: { source, feed in
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             try Task.checkCancellation()
-            guard let display = content.displays.first(where: { $0.displayID == source.displayID }),
-                  source.matchesDisplay(width: display.width, height: display.height),
-                  let filter = PinScreenCapture.excludingOwnWindows(display, content: content) else {
+            guard let filter = source.streamFilter(in: content) else {
                 throw ScrollStreamCapture.Error.unavailable
             }
             return ScrollStreamCapture(source: source, filter: filter, feed: feed)
@@ -27,13 +21,7 @@ private final class ScrollStreamCapture: ScrollStreamDriver {
     private let output: ScrollStreamOutput
 
     init(source: PinSource, filter: SCContentFilter, feed: ScrollStreamFeed) {
-        let configuration = SCStreamConfiguration()
-        configuration.sourceRect = source.sourceRect
-        configuration.width = Int(source.selection.width)
-        configuration.height = Int(source.selection.height)
-        configuration.queueDepth = 3
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.showsCursor = false
+        let configuration = ContinuousCapture.scroll.configuration(for: source)
         output = ScrollStreamOutput(feed: feed)
         stream = SCStream(filter: filter, configuration: configuration, delegate: output)
     }
@@ -62,7 +50,7 @@ private final class ScrollStreamCapture: ScrollStreamDriver {
 
 private final class ScrollStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     private let feed: ScrollStreamFeed
-    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let renderer = StreamFrameRenderer()
 
     init(feed: ScrollStreamFeed) { self.feed = feed }
 
@@ -81,10 +69,7 @@ private final class ScrollStreamOutput: NSObject, SCStreamOutput, SCStreamDelega
         case .complete:
             guard buffer.dataReadiness == .ready, let pixels = buffer.imageBuffer,
                   let time = item[.displayTime] as? UInt64, time > 0,
-                  let space = CGColorSpace(name: CGColorSpace.sRGB) else { feed.finish(); return }
-            let source = CIImage(cvPixelBuffer: pixels)
-            guard let image = context.createCGImage(source, from: source.extent, format: .RGBA8,
-                                                    colorSpace: space) else { feed.finish(); return }
+                  let image = renderer.image(from: pixels) else { feed.finish(); return }
             feed.complete(image, at: time)
         case .idle:
             // Idle samples need no pixel buffer. A missing timestamp cannot

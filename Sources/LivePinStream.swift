@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import ScreenCaptureKit
 
 enum PinScreenCapture {
@@ -39,11 +38,25 @@ enum PinScreenCapture {
     }
 }
 
+@MainActor
+extension PinSource {
+    var currentCaptureSignature: PinDisplaySignature? {
+        guard CGPreflightScreenCaptureAccess() else { return nil }
+        return PinScreenCapture.signature(for: displayID)
+    }
+
+    func streamFilter(in content: SCShareableContent) -> SCContentFilter? {
+        guard let display = content.displays.first(where: { $0.displayID == displayID }),
+              matchesDisplay(width: display.width, height: display.height) else { return nil }
+        return PinScreenCapture.excludingOwnWindows(display, content: content)
+    }
+}
+
 /// Only the newest complete frame crosses the queue boundary. Never publish
 /// an empty, idle or partially captured surface as a valid first image.
 private final class PinStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     private let frames: AsyncStream<CGImage>.Continuation
-    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let renderer = StreamFrameRenderer()
 
     init(_ frames: AsyncStream<CGImage>.Continuation) { self.frames = frames }
 
@@ -56,12 +69,7 @@ private final class PinStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate,
               let status = SCFrameStatus(rawValue: raw) else { return }
         if status == .stopped { frames.finish(); return }
         guard status == .complete, let pixels = buffer.imageBuffer else { return }
-        let source = CIImage(cvPixelBuffer: pixels)
-        guard let image = context.createCGImage(source, from: source.extent, format: .RGBA8,
-                                                colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) else {
-            frames.finish()
-            return
-        }
+        guard let image = renderer.image(from: pixels) else { frames.finish(); return }
         frames.yield(image)
     }
 }
@@ -75,13 +83,9 @@ final class DisplayPinStream: PinVideoStream {
 
     init(source: PinSource) { self.source = source }
 
-    private var current: PinDisplaySignature? {
-        guard CGPreflightScreenCaptureAccess() else { return nil }
-        return PinScreenCapture.signature(for: source.displayID)
-    }
-
     func start(_ deliver: @escaping @MainActor (CGImage?) -> Void) {
-        guard task == nil, let expected = source.signature, expected == current else { deliver(nil); return }
+        guard task == nil, let expected = source.signature,
+              expected == source.currentCaptureSignature else { deliver(nil); return }
         let owner = PinStreamOwner(expected: expected) { status in
             if status == .stopFailed { NSLog("Finepin: live pin stream cleanup failed") }
         }
@@ -90,20 +94,12 @@ final class DisplayPinStream: PinVideoStream {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 guard let self, !Task.isCancelled else { return }
-                guard expected == current, let display = content.displays.first(where: { $0.displayID == source.displayID }),
-                      source.matchesDisplay(width: display.width, height: display.height),
-                      let filter = PinScreenCapture.excludingOwnWindows(display, content: content) else {
+                guard expected == source.currentCaptureSignature,
+                      let filter = source.streamFilter(in: content) else {
                     deliver(nil)
                     return
                 }
-                let configuration = SCStreamConfiguration()
-                configuration.sourceRect = source.sourceRect
-                configuration.width = Int(source.selection.width)
-                configuration.height = Int(source.selection.height)
-                configuration.minimumFrameInterval = CMTime(value: 1, timescale: 12)
-                configuration.queueDepth = 3
-                configuration.pixelFormat = kCVPixelFormatType_32BGRA
-                configuration.showsCursor = false
+                let configuration = ContinuousCapture.livePin.configuration(for: source)
                 let pair = AsyncStream<CGImage>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let output = PinStreamOutput(pair.continuation)
                 let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
@@ -122,17 +118,17 @@ final class DisplayPinStream: PinVideoStream {
                     try stream.removeStreamOutput(output, type: .screen)
                 })
                 guard !Task.isCancelled else { return }
-                guard started, owner.accepts(current) else { deliver(nil); return }
+                guard started, owner.accepts(source.currentCaptureSignature) else { deliver(nil); return }
                 monitor = Task { [weak self] in
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(1)) } catch { return }
                         guard let self, !Task.isCancelled else { return }
-                        guard owner.accepts(current) else { deliver(nil); return }
+                        guard owner.accepts(source.currentCaptureSignature) else { deliver(nil); return }
                     }
                 }
                 for await image in pair.stream {
                     guard !Task.isCancelled else { return }
-                    guard owner.accepts(current) else { deliver(nil); return }
+                    guard owner.accepts(source.currentCaptureSignature) else { deliver(nil); return }
                     deliver(image)
                 }
             } catch {
