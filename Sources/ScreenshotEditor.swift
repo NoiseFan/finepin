@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import UniformTypeIdentifiers
 
 @MainActor
@@ -24,7 +23,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
 
     init(source: EditorSource, directory: URL, clipboard: NSPasteboard, screen: NSScreen?,
-         repin action: ((EditorDocument) -> Bool)? = nil) {
+         longImage: Bool = false, repin action: ((EditorDocument) -> Bool)? = nil) {
         self.repin = source.surface == .pin ? action : nil
         coordinator = EditorHandoffCoordinator(expectedSource: source.surface)
         self.source = source
@@ -52,15 +51,16 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         canvas.onChange = { [weak self] in self?.updateToolbar() }
         let content = window.contentView!
         let footer = repin == nil ? toolbar : outputs
-        for view in [canvas, toolbar, styles] + (repin == nil ? [] : [outputs]) {
+        let viewport = LongImageScrollView.container(for: canvas, source: source, enabled: longImage)
+        for view in [viewport, toolbar, styles] + (repin == nil ? [] : [outputs]) {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
-            canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            canvas.topAnchor.constraint(equalTo: repin == nil ? content.topAnchor : toolbar.bottomAnchor),
-            canvas.bottomAnchor.constraint(equalTo: styles.topAnchor, constant: -10),
+            viewport.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            viewport.topAnchor.constraint(equalTo: repin == nil ? content.topAnchor : toolbar.bottomAnchor),
+            viewport.bottomAnchor.constraint(equalTo: styles.topAnchor, constant: -10),
             styles.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             styles.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
             toolbar.widthAnchor.constraint(equalToConstant: toolbar.preferredSize.width),
@@ -254,23 +254,5 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     func discard() {
         onClose = nil
         window.close()
-    }
-}
-
-extension EditorDocument {
-    func outputPNG() -> Data? {
-        guard let png = renderedImage()?.screenshotPNG() else { return nil }
-        return markup.hasMosaic ? ScreenshotFile.rasterOnlyPNG(png) : png
-    }
-}
-
-extension CGImage {
-    func screenshotPNG() -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data, UTType.png.identifier as CFString, 1, nil
-        ) else { return nil }
-        CGImageDestinationAddImage(destination, self, nil)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 }
