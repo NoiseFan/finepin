@@ -671,22 +671,11 @@ final class RegionCaptureController: NSObject {
         for panel in panels {
             guard let view = panel.contentView as? SelectionOverlayView else { continue }
             view.windowSelectionMode = true
-            view.selectedWindowRects = selectedIDs.compactMap { id in
-                guard let entry = windowEntries.first(where: { $0.id == id }) else { return nil }
-                return localWindowRect(entry.bounds, in: panel.frame)
-            }
-            view.hoveredWindowRect = controller.hoveredWindowID.flatMap { id in
-                guard let entry = windowEntries.first(where: { $0.id == id }) else { return nil }
-                return localWindowRect(entry.bounds, in: panel.frame)
-            }
+            let highlights = controller.highlights(on: panel.frame, displayID: view.displayID)
+            view.selectedWindowRects = highlights.selected
+            view.hoveredWindowRect = highlights.hovered
             view.updateWaitingState(hasSelection: !selectedIDs.isEmpty, selectingMultiple: controller.isSelectingMultiple)
         }
-    }
-
-    private func localWindowRect(_ bounds: CGRect, in display: CGRect) -> CGRect? {
-        let clipped = bounds.intersection(display)
-        guard !clipped.isEmpty else { return nil }
-        return clipped.offsetBy(dx: -display.minX, dy: -display.minY)
     }
 
     private func refreshClosedWindows() {

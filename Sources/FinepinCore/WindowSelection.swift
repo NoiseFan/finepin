@@ -156,7 +156,8 @@ struct FinepinWindowSelectionController {
 
     private(set) var selection = FinepinWindowSelection()
     private(set) var isSelectingMultiple = false
-    private(set) var hoveredWindowID: UInt32?
+    private var hover: (id: UInt32, displayID: UInt32)?
+    var hoveredWindowID: UInt32? { hover?.id }
 
     private var targets: FinepinWindowTargets
     private let dragThreshold: CGFloat
@@ -178,11 +179,20 @@ struct FinepinWindowSelectionController {
 
     var selectedWindowIDs: Set<UInt32> { selection.ids }
 
+    func highlights(on display: CGRect, displayID: UInt32) -> (selected: [CGRect], hovered: CGRect?) {
+        guard selection.accepts(displayID) else { return ([], nil) }
+        let selected = selection.ids.isEmpty ? [] : targets.highlights(for: selection.ids, on: display)
+        guard let hover, hover.displayID == displayID, !selection.ids.contains(hover.id) else {
+            return (selected, nil)
+        }
+        return (selected, targets.highlights(for: [hover.id], on: display).first)
+    }
+
     /// Remove a closed window from hit testing immediately. Keep its ID in the
     /// pending group until confirmation so a partial selection cannot succeed.
     mutating func exclude(_ id: UInt32) {
         targets.exclude(id)
-        if hoveredWindowID == id { hoveredWindowID = nil }
+        if hoveredWindowID == id { hover = nil }
     }
 
     /// Shift enters multi-select only while the pointer is up. A normal
@@ -200,13 +210,13 @@ struct FinepinWindowSelectionController {
     mutating func updatePointer(at point: CGPoint, display: CGRect, displayID: UInt32) {
         guard pointerDown == nil else { return }
         guard isSelectingMultiple ? selection.accepts(displayID) : true else {
-            hoveredWindowID = nil
+            hover = nil
             return
         }
         if case let .window(id) = targets.target(at: point, from: display) {
-            hoveredWindowID = id
+            hover = (id, displayID)
         } else {
-            hoveredWindowID = nil
+            hover = nil
         }
     }
 
@@ -216,7 +226,7 @@ struct FinepinWindowSelectionController {
         let target = targets.target(at: point, from: display)
         pointerDown = PointerDown(point: point, displayID: displayID, target: target,
                                   shiftHeld: shiftHeld || isSelectingMultiple)
-        hoveredWindowID = nil
+        hover = nil
     }
 
     @discardableResult
@@ -264,6 +274,8 @@ struct FinepinWindowSelectionController {
             isSelectingMultiple = true
             selection.toggle(id, on: displayID)
             if shouldConfirm { return confirmSelection() }
+            // A deselected window is again a dashed candidate at mouse-up.
+            if !selection.ids.contains(id) { hover = (id, displayID) }
             return .toggled(selection.ids)
         }
 
@@ -287,7 +299,7 @@ struct FinepinWindowSelectionController {
         let displayID = selection.displayID
         let ids = selection.take()
         isSelectingMultiple = false
-        hoveredWindowID = nil
+        hover = nil
         guard !ids.isEmpty else { return .ignored }
         guard let displayID, Set(targets.selected(ids).map(\.id)) == ids else { return .selectionFailed }
         return .confirmed(ids, displayID: displayID)

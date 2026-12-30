@@ -23,6 +23,7 @@ extension RestoreSelectionSmoke {
             }
             let image = try require(source.makeImage(), "reference swatches")
             let original = try require(image.screenshotPNG(), "source PNG")
+            try checkWindowMask(controller, scale: scale, album: album)
             func open() throws -> SelectionOverlayView {
                 try check(controller.fixtureClosed)
                 controller.presentSelection(for: [.init(frame: frame, scale: scale, id: 42, image: image)], regionOnly: true)
@@ -49,8 +50,8 @@ extension RestoreSelectionSmoke {
                 default: throw Failure("unsupported mouse type")
                 }
             }
-            func render(_ view: SelectionOverlayView, _ rect: CGRect?, outside: CGFloat = 0.4,
-                        save: String? = nil) throws -> Data {
+            func render(_ view: SelectionOverlayView, _ rect: CGRect?, save: String? = nil) throws -> Data {
+                let outside: CGFloat = 0.4
                 try check(view.selection == rect, "expected region \(String(describing: rect)), got \(String(describing: view.selection))")
                 // Omit the shortcut legend and lens from the pixel oracle. Reuse
                 // the same bitmap so partial redraws and stale borders are visible.
@@ -120,14 +121,6 @@ extension RestoreSelectionSmoke {
             let view = try open()
             let waiting = try render(view, nil)
             let window = CGRect(x: 120, y: 120, width: 240, height: 200)
-            view.hoveredWindowRect = window
-            _ = try render(view, nil, outside: 0.82)
-            view.hoveredWindowRect = nil
-            try check(try render(view, nil) == waiting)
-            view.selectedWindowRects = [window]
-            _ = try render(view, nil, outside: 0.82)
-            view.selectedWindowRects = []
-            try check(try render(view, nil) == waiting)
             view.hoveredWindowRect = window
             let start = CGPoint(x: 320, y: 240)
             try send(.leftMouseDown, view, start)
