@@ -467,11 +467,14 @@ final class SelectionOverlayView: NSView {
             drawSelectionBorder(in: selection)
             return
         }
-        NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
-        NSColor.black.withAlphaComponent(0.18).setFill()
-        dirtyRect.fill(using: .sourceOver)
-
-        if windowSelectionMode && selection == nil {
+        // Ordinary region capture also installs a window selection controller.
+        // Keep the lighter tint only while a window is actually highlighted.
+        let previewingWindow = windowSelectionMode && selection == nil
+            && (hoveredWindowRect != nil || !selectedWindowRects.isEmpty)
+        NSImage(cgImage: image, size: bounds.size).draw(in: bounds, from: .zero, operation: .copy, fraction: 1)
+        if previewingWindow {
+            NSColor.black.withAlphaComponent(0.18).setFill()
+            dirtyRect.fill(using: .sourceOver)
             for rect in selectedWindowRects {
                 NSColor.systemGreen.setStroke()
                 let path = NSBezierPath(rect: rect)
@@ -485,6 +488,8 @@ final class SelectionOverlayView: NSView {
                 path.setLineDash([6, 4], count: 2, phase: 0)
                 path.stroke()
             }
+        } else {
+            drawRegionMask()
         }
 
         if isWaitingForCapture {
@@ -493,13 +498,17 @@ final class SelectionOverlayView: NSView {
                 drawMagnifier(sample, placement: placement)
             }
         }
+    }
 
-        guard let selection else { return }
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: selection).addClip()
-        NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
-        NSGraphicsContext.restoreGraphicsState()
-        drawSelectionBorder(in: selection)
+    private func drawRegionMask() {
+        // Cut a single hole around the current selection. Never tint and
+        // redraw the interior, including when the crop crosses a pixel edge.
+        let mask = NSBezierPath(rect: bounds)
+        mask.windingRule = .evenOdd
+        if let selection, !selection.isEmpty { mask.appendRect(selection) }
+        NSColor.black.withAlphaComponent(0.6).setFill()
+        mask.fill()
+        if let selection, !selection.isEmpty { drawSelectionBorder(in: selection) }
     }
 
     private var acceptsMagnifierInput: Bool {

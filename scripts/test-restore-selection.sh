@@ -10,6 +10,11 @@ fi
 # Compile the real controller and overlay together. Only synthetic displays and
 # private pasteboards enter this host. Never order a panel on screen or sample
 # the user's mouse. Deliver Cancel directly to both save sheet callbacks.
+if grep -nE 'precondition|fatalError|assert(ionFailure)?\(|[][:alnum:]_)}]!([^=]|$)|func main\(.*\)[^{]*throws' \
+    Tests/RestoreSelectionSmoke.swift Tests/Showcase/RegionMaskChecks.swift; then
+    echo 'Fixture checks must throw and clean up before exiting.' >&2
+    exit 1
+fi
 mkdir -p .build
 temp=$(mktemp -d .build/restore-test.XXXXXXXX)
 trap 'rm -rf "$temp"' EXIT
@@ -52,6 +57,8 @@ for source in Sources/*.swift; do
             # Give the fixture read access to this file's private panel array.
             printf '\n#sourceLocation(file: "Tests/RestoreSelectionSmoke.swift", line: 1)\n' >> "$temp/RegionCaptureController.swift"
             cat Tests/RestoreSelectionSmoke.swift >> "$temp/RegionCaptureController.swift"
+            printf '\n#sourceLocation(file: "Tests/Showcase/RegionMaskChecks.swift", line: 1)\n' >> "$temp/RegionCaptureController.swift"
+            cat Tests/Showcase/RegionMaskChecks.swift >> "$temp/RegionCaptureController.swift"
             ;;
         Sources/RegionSelectionOverlay.swift|Sources/EditorCanvas.swift|Sources/AnnotationTextView.swift)
             sed 's/NSPasteboard\.general/RestoreSelectionSmoke.board/g' "$source" > "$temp/${source##*/}"
@@ -77,5 +84,7 @@ if [[ $# == 1 ]]; then
     fi
     printf 'PASS negative control exited 1 with diagnostics, closed overlay, released private board and removed output\n'
 fi
-"$app/MacOS/RestoreSelectionSmoke" "$temp/output"
+"$app/MacOS/RestoreSelectionSmoke" "$temp/output" "$temp/album"
 test ! -e "$temp/output"
+mkdir -p .build/region-mask
+cp "$temp/album/"*.png .build/region-mask/
