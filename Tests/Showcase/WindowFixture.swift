@@ -93,7 +93,30 @@ enum WindowFixture {
     }
 }
 
+@MainActor
 extension WindowFixture {
+    static func event(_ type: NSEvent.EventType, at point: CGPoint,
+                      flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
+                                       windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    static func draw(_ canvas: EditorCanvas, from start: CGPoint, to end: CGPoint,
+                     cancel: Bool = false, square: Bool = false) throws {
+        let viewport = try require(canvas.viewport)
+        func point(_ pixel: CGPoint) -> CGPoint {
+            let p = CGPoint(x: viewport.frame.minX + pixel.x * viewport.scale,
+                            y: viewport.frame.maxY - pixel.y * viewport.scale)
+            return canvas.convert(p, to: nil)
+        }
+        canvas.mouseDown(with: try event(.leftMouseDown, at: point(start)))
+        canvas.mouseDragged(with: try event(.leftMouseDragged, at: point(end)))
+        if square { canvas.flagsChanged(with: try WindowActionsHost.key(56, .shift)) }
+        if cancel { canvas.keyDown(with: try WindowActionsHost.key(53)) }
+        canvas.mouseUp(with: try event(.leftMouseUp, at: point(end), flags: square ? .shift : []))
+        try check(!canvas.drawing)
+    }
+
     /// Project the fixture's two local drag points directly into the saved
     /// bitmap. Do not use the canvas viewport or its rendered output as an oracle.
     static func verifySavedRectangle(_ png: Data, preview: CGSize) throws {
@@ -129,7 +152,6 @@ extension WindowFixture {
     }
 
     /// Render the controller's own hidden panel content into an offscreen bitmap.
-    @MainActor
     static func savePreview(_ actions: WindowActionsView, in directory: URL,
                             tool: ShotToolbarTool = .rectangle, name: String = "window.png") throws {
         let window = try require(actions.window)

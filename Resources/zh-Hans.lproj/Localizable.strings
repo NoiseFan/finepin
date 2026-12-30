@@ -48,7 +48,7 @@
 "toolbar.saveAs" = "另存为";
 "toolbar.copy" = "复制";
 "toolbar.tool.rectangle" = "矩形";
-"toolbar.tool.circle" = "圆形";
+"toolbar.tool.circle" = "椭圆";
 "toolbar.tool.line" = "直线";
 "toolbar.tool.arrow" = "箭头";
 "toolbar.tool.pen" = "画笔";

@@ -5,6 +5,8 @@ import AppKit
 @main
 @MainActor
 struct NumberInputTest {
+    private static let large = CGRect(x: 0, y: 0, width: 1280, height: 960)
+    static var visibleFrame = large
     static let board = NSPasteboard.withUniqueName()
 
     private final class CountingDefaults: UserDefaults {
@@ -34,12 +36,26 @@ struct NumberInputTest {
         let suite = "dev.finepin.test.number.\(UUID())"
         guard let defaults = CountingDefaults(suiteName: suite) else { throw Failure(line: #line) }
         defer { defaults.removePersistentDomain(forName: suite) }
+        // An unordered window can send willClose only on the first close.
+        // Each size starts with a new window and reopens that same instance.
+        for size in [CGSize(width: 1100, height: 560), CGSize(width: 420, height: 500), CGSize(width: 320, height: 420)] {
+            visibleFrame = CGRect(origin: .zero, size: size)
+            try await verifyControls(defaults, small: size)
+        }
+        visibleFrame = large
+        try await verifyControls(defaults)
+    }
+
+    private static func verifyControls(_ defaults: CountingDefaults, small: CGSize? = nil) async throws {
         let preferences = CaptureStylePreferences(defaults)
         let settings = CaptureSettingsWindow(pinMenu: PinModeMenu(preferences: PinPreferences(defaults)), defaults: defaults)
         settings.show()
         let window = settings.fixtureWindow
         defer { window.close() }
-        guard let view = window.contentView as? CaptureSettingsView else { throw Failure(line: #line) }
+        func content() -> CaptureSettingsView? {
+            ((window.contentView as? NSScrollView)?.documentView ?? window.contentView) as? CaptureSettingsView
+        }
+        guard let view = content() else { throw Failure(line: #line) }
         func find<T: NSView>(_ type: T.Type, _ id: String) throws -> T {
             func search(_ root: NSView) -> T? {
                 if let candidate = root as? T, candidate.accessibilityIdentifier() == id { return candidate }
@@ -66,6 +82,59 @@ struct NumberInputTest {
         }
 
         let field = try find(NumberInput.self, "settings.rectangle.width")
+        let circle = try find(NumberInput.self, "settings.circle.width")
+        let last = try find(NumberInput.self, "settings.regionHighlight.width")
+        let full = view.bounds
+        try check(full.size == CGSize(width: 474, height: 686))
+        if let size = small {
+            guard let scroll = window.contentView as? NSScrollView else { throw Failure(line: #line) }
+            try check(content() === view && view.bounds == full && scroll.hasVerticalScroller)
+            try check(scroll.hasHorizontalScroller == (size.width < full.width))
+            try check(window.frame.height <= size.height && window.frame.width <= size.width)
+            try check(scroll.documentVisibleRect.maxY == full.maxY && scroll.documentVisibleRect.minX == 0)
+            window.recalculateKeyViewLoop()
+            let start = try focus(field)
+            command(#selector(NSResponder.insertTab(_:)), start)
+            try check(circle.currentEditor() != nil && circle.visibleRect.contains(circle.bounds))
+            let order = ["circle", "line", "arrow", "text", "mosaic", "regionHighlight"]
+            for name in order {
+                let next = try find(NumberInput.self, "settings.\(name).width")
+                guard let editor = next.currentEditor() as? NSTextView else { throw Failure(line: #line) }
+                try check(next.visibleRect.contains(next.bounds))
+                if next !== last { command(#selector(NSResponder.insertTab(_:)), editor) }
+            }
+            try check(scroll.documentVisibleRect.minY <= 25 && last.currentEditor() != nil)
+            let lastEditor = try focus(last)
+            input("10000", into: lastEditor)
+            command(#selector(NSResponder.insertNewline(_:)), lastEditor)
+            let warning = try find(NSTextField.self, "settings.regionHighlight.error")
+            let text = CGRect(x: warning.bounds.maxX - warning.intrinsicContentSize.width,
+                              y: 0, width: warning.intrinsicContentSize.width, height: warning.bounds.height)
+            try check(warning.stringValue.contains("9999 px") && warning.visibleRect.contains(text))
+            try check(scroll.documentVisibleRect.contains(view.convert(last.bounds, from: last)))
+            try check(scroll.documentVisibleRect.contains(view.convert(text, from: warning)))
+            window.close()
+            try check(warning.stringValue.isEmpty && last.stringValue == "0")
+            visibleFrame = large
+            settings.show()
+            try check(window.contentView === view && view.bounds == full)
+            visibleFrame = CGRect(origin: .zero, size: size)
+            settings.show()
+            try check(content() === view && window.contentView is NSScrollView && view.bounds == full)
+            print("PASS small-screen Tab, visible error and first close, same-window resize", size)
+            return
+        }
+        try check(window.contentView === view)
+        let ellipse = try focus(circle)
+        input("9999", into: ellipse)
+        command(#selector(NSResponder.insertNewline(_:)), ellipse)
+        input("10000", into: ellipse)
+        command(#selector(NSResponder.insertNewline(_:)), ellipse)
+        let issueCircle = try find(NSTextField.self, "settings.circle.error")
+        try check(preferences.width(.circle) == 9999 && issueCircle.stringValue.contains("9999 px"))
+        command(#selector(NSResponder.cancelOperation(_:)), ellipse)
+        try check(circle.stringValue == "9999" && preferences.width(.rectangle) == 4)
+        print("PASS independent ellipse range")
         let editor = try focus(field)
         try check(editor.string == "4")
         for invalid in ["12px", "-12", "1.2.3", " 5"] {
@@ -253,7 +322,7 @@ struct NumberInputTest {
         try check(text.stringValue == "145" && issue.stringValue.contains("144 pt") && preferences.width(.text) == 144)
         window.close()
         settings.show()
-        try check(settings.fixtureWindow === window && window.contentView === view && !window.isVisible)
+        try check(settings.fixtureWindow === window && content() === view && !window.isVisible)
         print("T13 reopened", text.stringValue, "error", issue.stringValue, "saved", preferences.width(.text))
         try check(text.stringValue == "144" && issue.stringValue.isEmpty && preferences.color(.text) == 5)
         try check(line.stringValue == "8" && lineIssue.stringValue.isEmpty && preferences.color(.line) == 4)

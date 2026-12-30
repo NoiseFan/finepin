@@ -5,6 +5,7 @@ import Testing
 struct ShotToolbarTests {
     @Test func regionWidthFollowsVisibleIconsAndSeparators() {
         let metrics = ShotToolbarLayout.region
+        #expect(metrics.size(buttonCount: 15, dividerCount: 2) == CGSize(width: 582, height: 44))
         #expect(metrics.size(buttonCount: 14, dividerCount: 2) == CGSize(width: 546, height: 44))
         #expect(metrics.size(buttonCount: 13, dividerCount: 2) == CGSize(width: 510, height: 44))
         #expect(metrics.size(buttonCount: 12, dividerCount: 2) == CGSize(width: 474, height: 44))

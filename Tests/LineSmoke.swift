@@ -68,6 +68,11 @@ struct LineSmoke {
         }
         func verifyButton(_ toolbar: ShotToolbar) throws {
             let line = try button(toolbar, "tool.line")
+            let ellipse = try button(toolbar, "tool.circle")
+            let title = args.last == "(zh-Hans)" ? "椭圆" : "Ellipse"
+            try check(ellipse.toolTip == title && ellipse.accessibilityLabel() == title)
+            try check(ellipse.image?.isTemplate == true && ellipse.image?.tiffRepresentation == ShotIcons.load(named: "Circle")?.tiffRepresentation)
+            try check(line.frame.midX - ellipse.frame.midX == (toolbar === region ? 36 : 40))
             let arrow = try button(toolbar, "tool.arrow")
             let name = args.last == "(zh-Hans)" ? "直线" : "Line"
             try check(line.toolTip == name && line.accessibilityLabel() == name && line.image?.isTemplate == true)
@@ -79,7 +84,7 @@ struct LineSmoke {
         select(screen)
         try render("hidden")
         select(crop)
-        for tool in ["rectangle", "line", "arrow", "mosaic", "regionHighlight", "text"] {
+        for tool in ["rectangle", "circle", "line", "arrow", "mosaic", "regionHighlight", "text"] {
             try button(region, "tool." + tool).performClick(nil)
             try check(region.state.selectedTool?.rawValue == tool)
             try render(tool)
@@ -258,10 +263,10 @@ struct LineSmoke {
             region.layout()
             try check(overlay.bounds.contains(region.frame) && !panel.isHidden)
             print("Region toolbar", width, region.frame, region.bounds)
-            try check(abs(region.bounds.width - 546) < 0.01 && abs(region.bounds.height - 44) < 0.01)
-            let ratio = min(1, width / 546)
-            try check(abs(region.frame.width - min(width, 546)) < 0.01)
-            for (key, x) in [("tool.rectangle", 26), ("tool.line", 62), ("tool.regionHighlight", 170), ("output.copy", 520)] {
+            try check(abs(region.bounds.width - 582) < 0.01 && abs(region.bounds.height - 44) < 0.01)
+            let ratio = min(1, width / 582)
+            try check(abs(region.frame.width - min(width, 582)) < 0.01)
+            for (key, x) in [("tool.rectangle", 26), ("tool.circle", 62), ("tool.line", 98), ("tool.regionHighlight", 206), ("output.copy", 556)] {
                 let b = try button(region, key)
                 let center = overlay.convert(CGPoint(x: b.bounds.midX, y: b.bounds.midY), from: b)
                 try check(abs(center.x - region.frame.minX - CGFloat(x) * ratio) < 0.01)

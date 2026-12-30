@@ -25,6 +25,39 @@ struct ShapeControlTests {
     }
 
     @Test(arguments: [CGFloat(0.5), 1, 1.5, 2])
+    func ellipseHandlesAndDashedBoxFollowPaletteWithoutChangingTheInk(scale: CGFloat) throws {
+        var doc = EditorDocument(crop: MosaicReference.pattern(240, 160))
+        doc.markup.tool = .ellipse
+        for width in [1, 20] {
+            let mark = ShapeMark(ellipse: rect, style: ShapeStyle(rgb: ink.rgb, width: width))
+            doc.markup.commit(mark, replacing: nil)
+            let original = try #require(doc.outputPNG())
+            doc.markup.style = blue
+            let frame = try render(doc, at: scale)
+            #expect(mark.handles.count == 8)
+            for (point, handle) in mark.handles {
+                let cx = Int(point.x * scale * 2), cy = Int(point.y * scale * 2)
+                #expect(rgb(frame, cx, cy) == 0xFFFFFF)
+                #expect(rgb(frame, cx + 9, cy) == blue.rgb)
+                #expect(doc.markup.hit(at: point, scale: scale) == .resize(0, handle))
+            }
+            #expect(doc.markup.marks == [mark] && doc.outputPNG() == original)
+            let y = Int(rect.minY * scale * 2)
+            let start = Int(rect.minX * scale * 2) + 16
+            let segment = (start..<(start + 10)).map { rgb(frame, $0, y) }
+            #expect(segment.filter { $0 == blue.rgb }.count >= 5)
+            if width == 1, scale == 1 {
+                // This part of the box lies well outside the oval's stroke.
+                let points = (start..<(start + 10)).map { CGPoint(x: (CGFloat($0) + 0.5) / 2, y: rect.minY) }
+                let hits = points.map { doc.markup.hit(at: $0, scale: scale) == .move(0) }
+                #expect(hits.contains(true) && hits.contains(false))
+                for i in segment.indices where segment[i] == blue.rgb { #expect(hits[i]) }
+            }
+            doc.undo()
+        }
+    }
+
+    @Test(arguments: [CGFloat(0.5), 1, 1.5, 2])
     func controlsKeepTheirPointSizeAndUseTheLivePalette(scale: CGFloat) throws {
         var doc = EditorDocument(crop: MosaicReference.pattern(240, 160))
         let start = rect.origin

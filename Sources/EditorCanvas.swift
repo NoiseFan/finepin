@@ -18,6 +18,7 @@ final class EditorCanvas: NSView {
     var selectedTool: ShotToolbarTool? {
         guard toolActive, let document else { return nil }
         switch document.markup.tool {
+        case .ellipse: return .circle
         case .mosaic: return .mosaic
         case .regionHighlight: return .regionHighlight
         case .text: return .text
@@ -28,8 +29,7 @@ final class EditorCanvas: NSView {
     }
 
     func select(_ tool: ShotToolbarTool) {
-        guard [.rectangle, .line, .arrow, .text, .mosaic, .regionHighlight].contains(tool),
-              let selected = AnnotationHandoff.Tool(rawValue: tool.rawValue), finishText() else { return }
+        guard let selected = tool.annotationTool, finishText() else { return }
         cancelStroke()
         toolActive = tool != selectedTool
         document?.markup.tool = selected

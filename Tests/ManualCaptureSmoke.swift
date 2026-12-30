@@ -139,7 +139,8 @@ enum CaptureEntryChecks {
         let window = settings.entryFixtureWindow
         settingsWindow = window
         defer { window.close() }
-        let view = try require(window.contentView as? CaptureSettingsView)
+        let content = (window.contentView as? NSScrollView)?.documentView ?? window.contentView
+        let view = try require(content as? CaptureSettingsView)
         snapshot = image
         defer {
             controller.cleanupForTermination()

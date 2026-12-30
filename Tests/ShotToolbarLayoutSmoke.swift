@@ -29,11 +29,11 @@ struct ShotToolbarLayoutSmoke {
         precondition(size.width < 1_000)
         print("SHOT_TOOLBAR_LAYOUT_PASS width=\(Int(size.width)) height=\(Int(size.height))")
 
-        let tools = ["tool.rectangle", "tool.line", "tool.arrow", "tool.text", "tool.mosaic", "tool.regionHighlight"]
+        let tools = ["tool.rectangle", "tool.circle", "tool.line", "tool.arrow", "tool.text", "tool.mosaic", "tool.regionHighlight"]
         let outputs = ["output.save", "output.saveAs", "output.copy"]
         let fixtures: [(ShotToolbar.Contents, CGFloat, [String])] = [
-            (.editorActions, 506, tools + ["undo", "redo", "cancel"] + outputs),
-            (.pinEditor, 381, tools + ["pin.again", "undo", "redo"]),
+            (.editorActions, 546, tools + ["undo", "redo", "cancel"] + outputs),
+            (.pinEditor, 421, tools + ["pin.again", "undo", "redo"]),
             (.pinOutputs, 136, outputs),
             (.scrollActions, 216, ["cancel", "output.editor", "scroll", "output.save", "output.copy"])
         ]
@@ -57,9 +57,9 @@ struct ShotToolbarLayoutSmoke {
         var actions: [ShotToolbarAction] = []
         let region = ShotToolbar(contents: .regionActions) { actions.append($0) }
         let buttons = region.subviews.compactMap { $0 as? NSButton }
-        precondition(region.preferredSize == CGSize(width: 510, height: 44))
+        precondition(region.preferredSize == CGSize(width: 546, height: 44))
         precondition(buttons.map { $0.accessibilityIdentifier() } == [
-            "tool.rectangle", "tool.line", "tool.arrow", "tool.mosaic", "tool.regionHighlight", "tool.text", "undo", "redo",
+            "tool.rectangle", "tool.circle", "tool.line", "tool.arrow", "tool.mosaic", "tool.regionHighlight", "tool.text", "undo", "redo",
             "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"
         ])
         precondition(buttons.suffix(4).allSatisfy { !$0.isEnabled })
@@ -74,23 +74,23 @@ struct ShotToolbarLayoutSmoke {
             precondition(button.accessibilityRole() == .button && button.identifier?.rawValue == button.accessibilityIdentifier())
             button.performClick(nil)
         }
-        precondition(actions == [.tool(.rectangle), .tool(.line), .tool(.arrow), .tool(.mosaic), .tool(.regionHighlight), .tool(.text), .undo, .redo,
+        precondition(actions == [.tool(.rectangle), .tool(.circle), .tool(.line), .tool(.arrow), .tool(.mosaic), .tool(.regionHighlight), .tool(.text), .undo, .redo,
                                  .cancel, .output(.editor), .output(.save), .output(.saveAs), .output(.copy)])
         print("SHOT_TOOLBAR_REGION_ACTIONS_PASS")
     }
 
     static func checkGeometry(_ toolbar: ShotToolbar, in view: SelectionOverlayView, scrolling: Bool) {
         let buttons = toolbar.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
-        let centers: [CGFloat] = [26, 62, 98, 134, 170, 206, 255, 291, 340, 376, 412, 448, 484, 520]
-        precondition(toolbar.bounds.size == CGSize(width: scrolling ? 546 : 510, height: 44))
+        let centers: [CGFloat] = [26, 62, 98, 134, 170, 206, 242, 291, 327, 376, 412, 448, 484, 520, 556]
+        precondition(toolbar.bounds.size == CGSize(width: scrolling ? 582 : 546, height: 44))
         precondition(toolbar.layer?.cornerRadius == 22 && toolbar.layer?.borderWidth == 1)
         precondition(toolbar.layer?.shadowOpacity == 0.3 && toolbar.layer?.shadowRadius == 10)
         precondition(toolbar.layer?.shadowOffset == CGSize(width: 0, height: -5))
         let dividers = toolbar.subviews.filter { !($0 is NSButton) }
-        precondition(dividers.map(\.frame) == [CGRect(x: 230, y: 14, width: 1, height: 16),
-                                               CGRect(x: 315, y: 14, width: 1, height: 16)])
+        precondition(dividers.map(\.frame) == [CGRect(x: 266, y: 14, width: 1, height: 16),
+                                               CGRect(x: 351, y: 14, width: 1, height: 16)])
         let outputs = ["output.save", "output.saveAs", "output.copy"]
-        let ids = ["tool.rectangle", "tool.line", "tool.arrow", "tool.mosaic", "tool.regionHighlight", "tool.text", "undo", "redo", "cancel", "output.editor"]
+        let ids = ["tool.rectangle", "tool.circle", "tool.line", "tool.arrow", "tool.mosaic", "tool.regionHighlight", "tool.text", "undo", "redo", "cancel", "output.editor"]
         precondition(buttons.map { $0.accessibilityIdentifier() } == ids + (scrolling ? ["scroll"] : []) + outputs)
         for (button, x) in zip(buttons, centers) {
             precondition(button.frame == CGRect(x: x - 18, y: 4, width: 36, height: 36))
@@ -101,13 +101,13 @@ struct ShotToolbarLayoutSmoke {
                 }
             }
         }
-        for x: CGFloat in [227, 234, 312, 319] {
+        for x: CGFloat in [263, 270, 348, 355] {
             precondition(view.hitTest(view.convert(CGPoint(x: x, y: 22), from: toolbar)) === toolbar)
         }
     }
 
     static func checkIcons(_ toolbar: ShotToolbar) {
-        let names = ["Rectangle", "Line", "Arrow", "Mosaic", "RegionHighlight", "Text", "Undo", "Redo", "Close",
+        let names = ["Rectangle", "Circle", "Line", "Arrow", "Mosaic", "RegionHighlight", "Text", "Undo", "Redo", "Close",
                      "OpenInEditor", "ScrollingCapture", "SaveToFolder", "Download", "Copy"]
         let buttons = toolbar.subviews.compactMap { $0 as? NSButton }
         precondition(buttons.count == names.count)
@@ -171,7 +171,7 @@ struct ShotToolbarLayoutSmoke {
         try example("hidden", scrolling: false)
         select(crop)
         precondition(!button("scroll").isHidden && button("scroll").isEnabled)
-        for tool in ["rectangle", "line", "arrow", "mosaic", "regionHighlight", "text"] {
+        for tool in ["rectangle", "circle", "line", "arrow", "mosaic", "regionHighlight", "text"] {
             button("tool." + tool).performClick(nil)
             precondition(toolbar.state.selectedTool?.rawValue == tool)
             let active = toolbar.subviews.filter { $0.accessibilityValue() as? String == String(localized: "toolbar.selected") }

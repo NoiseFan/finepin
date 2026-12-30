@@ -124,8 +124,11 @@ struct ShapeGesture {
             let dy = shift ? (delta.height < 0 ? -side : side) : delta.height
             let rect = CGRect(x: start.x, y: start.y, width: dx, height: dy).standardized
             guard !rect.isEmpty else { preview = nil; return }
-            preview = markup.tool == .regionHighlight
-                ? ShapeMark(highlight: rect, style: markup.style) : ShapeMark(rect: rect, style: markup.style)
+            preview = switch markup.tool {
+            case .ellipse: ShapeMark(ellipse: rect, style: markup.style)
+            case .regionHighlight: ShapeMark(highlight: rect, style: markup.style)
+            default: ShapeMark(rect: rect, style: markup.style)
+            }
         case .move(let index):
             preview = markup.marks[index].offset(by: delta)
         case .resize(let index, let handle):
@@ -136,6 +139,8 @@ struct ShapeGesture {
                 preview = ShapeMark(mosaic: resized.integral, block: mark.style.width)
             case (.rectangle(let rect), .rectangle(let point)):
                 preview = ShapeMark(rect: point.resized(rect, delta: delta, constrained: shift), style: mark.style)
+            case (.ellipse(let rect), .rectangle(let point)):
+                preview = ShapeMark(ellipse: point.resized(rect, delta: delta, constrained: shift), style: mark.style)
             case (.regionHighlight(let rect), .rectangle(let point)):
                 preview = ShapeMark(highlight: point.resized(rect, delta: delta, constrained: shift), style: mark.style)
             case (.line(let line), .endpoint(let endpoint)):

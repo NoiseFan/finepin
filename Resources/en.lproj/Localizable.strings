@@ -48,7 +48,7 @@
 "toolbar.saveAs" = "Save as";
 "toolbar.copy" = "Copy";
 "toolbar.tool.rectangle" = "Rectangle";
-"toolbar.tool.circle" = "Circle";
+"toolbar.tool.circle" = "Ellipse";
 "toolbar.tool.line" = "Line";
 "toolbar.tool.arrow" = "Arrow";
 "toolbar.tool.pen" = "Pen";

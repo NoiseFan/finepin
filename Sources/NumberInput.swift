@@ -125,6 +125,16 @@ final class NumberInput: NSTextField, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { nil }
 
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        // Keyboard navigation must reveal the field and its validation message.
+        if let scroll = enclosingScrollView, let row = superview {
+            let width = min(scroll.contentSize.width, row.bounds.width)
+            row.scrollToVisible(CGRect(x: row.bounds.maxX - width, y: 0, width: width, height: row.bounds.height))
+        }
+        return true
+    }
+
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let window {
             NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)

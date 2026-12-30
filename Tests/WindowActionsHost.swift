@@ -323,6 +323,45 @@ struct WindowActionsHost {
         try await CaptureEntryChecks.run(defaults: defaults, board: board, image: single, folder: folder)
         try RegionHighlightChecks.run(preferences: preferences, image: single, album: album)
         try await checkRedactions(controller, image: single, folder: folder)
+        try await checkEllipseOutputs(controller, image: single, folder: folder, album: album)
+    }
+
+    private static func checkEllipseOutputs(_ controller: RegionCaptureController, image: CGImage,
+                                            folder: URL, album: URL) async throws {
+        func annotated() async throws -> WindowActionsView {
+            let actions = try require(await controller.fixture(image, shift: false))
+            try click("tool.circle", actions)
+            let canvas = actions.canvas
+            let palette = try require(actions.subviews.compactMap { $0 as? ShapeStyleControls }.first)
+            let dial = try require(palette.subviews.first { $0.accessibilityIdentifier() == "ellipse.width" })
+            try check(canvas.selectedTool == .circle && canvas.currentStyle == ShapeStyle())
+            try check(!palette.isHidden && dial.accessibilityValue() as? String == "4 px")
+            try WindowFixture.draw(canvas, from: CGPoint(x: 210, y: 490), to: CGPoint(x: 910, y: 1050))
+            let yellow = try require(palette.subviews.first { $0.accessibilityIdentifier() == "ellipse.yellow" } as? NSButton)
+            yellow.performClick(nil)
+            for _ in 0..<4 { try check(dial.accessibilityPerformIncrement()) }
+            try WindowFixture.draw(canvas, from: CGPoint(x: 1180, y: 220), to: CGPoint(x: 1740, y: 512), square: true)
+            try checkEqual(canvas.document?.markup.marks.map(\.style), [ShapeStyle(), ShapeStyle(rgb: 0xFFD64B, width: 8)])
+            try check(canvas.document?.markup.selected == 1 && dial.accessibilityValue() as? String == "8 px")
+            return actions
+        }
+        let copy = try await annotated()
+        try WindowFixture.savePreview(copy, in: album, tool: .circle, name: "ellipse.png")
+        var plain = try require(copy.canvas.document)
+        plain.markup.selected = nil
+        let expected = try require(plain.outputPNG())
+        try check(expected != image.screenshotPNG())
+        let prior = board.changeCount
+        try click("output.copy", copy)
+        try check(controller.fixtureClosed && board.changeCount != prior && board.data(forType: .png) == expected)
+        let existing = try Set(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))
+        let save = try await annotated()
+        try click("output.save", save)
+        let created = try Set(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)).subtracting(existing)
+        let file = try require(created.first)
+        try check(controller.fixtureClosed && created.count == 1 && Data(contentsOf: file) == expected)
+        try FileManager.default.removeItem(at: file)
+        print("PASS ellipse and Shift circle, private Copy and file Save match the unselected document")
     }
 
     private static func checkRedactions(_ controller: RegionCaptureController, image: CGImage, folder: URL) async throws {
