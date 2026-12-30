@@ -10,3 +10,12 @@
 "scroll.imageLimit" = "Reached the image size limit";
 "scroll.interrupted" = "Capture interrupted";
 "scroll.generating" = "Generating";
+"scroll.start" = "Scrolling capture (S)";
+"scroll.permission" = "Allow Finepin in System Settings > Accessibility, then start scrolling capture again.";
+"scroll.minimum" = "Select an area of at least 32 × 32 pixels.";
+"scroll.startFailed" = "Unable to start scrolling capture.";
+"scroll.manualMode" = "Manual scrolling";
+"scroll.automaticMode" = "Automatic scrolling";
+"scroll.outputFailed" = "Unable to deliver the long image. Try again or cancel.";
+"scroll.renderFailed" = "Unable to generate the long image. Cancel and start a new capture.";
+"scroll.restoreFailed" = "Copy failed. The original clipboard contents could not be restored.";
