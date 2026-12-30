@@ -91,7 +91,7 @@ final class DisplayPinStream: PinVideoStream {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 guard let self, !Task.isCancelled else { return }
                 guard expected == current, let display = content.displays.first(where: { $0.displayID == source.displayID }),
-                      display.width == Int(source.imageSize.width), display.height == Int(source.imageSize.height),
+                      source.matchesDisplay(width: display.width, height: display.height),
                       let filter = PinScreenCapture.excludingOwnWindows(display, content: content) else {
                     deliver(nil)
                     return

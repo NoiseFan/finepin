@@ -102,7 +102,8 @@ final class RegionCaptureController: NSObject {
                 guard isCurrentSession(token) else { return }
                 guard let displayID = displayID(for: screen),
                       let signature = PinScreenCapture.signature(for: displayID), signature.frame == screen.frame,
-                      let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                      let display = content.displays.first(where: { $0.displayID == displayID }),
+                      let pixels = signature.captureDimensions(width: display.width, height: display.height) else {
                     cancelSession()
                     return
                 }
@@ -112,12 +113,13 @@ final class RegionCaptureController: NSObject {
                     return
                 }
                 let configuration = SCStreamConfiguration()
-                configuration.width = display.width
-                configuration.height = display.height
+                configuration.width = pixels.width
+                configuration.height = pixels.height
                 configuration.showsCursor = false
                 let image = try await SingleFrameCapture.captureImage(contentFilter: filter, configuration: configuration)
                 guard isCurrentSession(token) else { return }
-                guard PinScreenCapture.signature(for: displayID) == signature else {
+                guard image.width == pixels.width, image.height == pixels.height,
+                      PinScreenCapture.signature(for: displayID) == signature else {
                     cancelSession()
                     return
                 }
@@ -741,13 +743,9 @@ final class RegionCaptureController: NSObject {
               panel.firstResponder === view,
               let display = displaySnapshots[view.displayID],
               let candidate = lastSelectionStore.restoreCandidate(for: display) else { return }
-        let scaleX = view.bounds.width / CGFloat(display.pixelWidth)
-        let scaleY = view.bounds.height / CGFloat(display.pixelHeight)
-        let restoredRect = CGRect(x: CGFloat(candidate.x) * scaleX,
-                                  y: view.bounds.height - CGFloat(candidate.y + candidate.height) * scaleY,
-                                  width: CGFloat(candidate.width) * scaleX,
-                                  height: CGFloat(candidate.height) * scaleY)
-        updateSelection(restoredRect, on: panel)
+        let pixels = CGRect(x: candidate.x, y: candidate.y, width: candidate.width, height: candidate.height)
+        let image = CGSize(width: display.pixelWidth, height: display.pixelHeight)
+        updateSelection(SelectionSize.points(for: pixels, in: view.bounds, image: image), on: panel)
     }
 
     private func performOutput(_ output: ShotToolbarOutput, on panel: SelectionOverlayPanel?,
