@@ -270,6 +270,9 @@ final class RegionCaptureController: NSObject {
     }
 
     private var acceptsSelectionInput: Bool {
+        guard !panels.contains(where: { ($0.contentView as? SelectionOverlayView)?.isSelectionSizeDisabled == true }) else {
+            return false
+        }
         switch captureSession.phase {
         case .saving, .failed: return false
         default: return pendingLive == nil && windowCaptureTask == nil && pendingWindowCaptureImage == nil && savePanel == nil
@@ -287,7 +290,7 @@ final class RegionCaptureController: NSObject {
         selectedDisplay = view.displayID
         guard let lastSelection = makeLastSelection(selection: nextRect, in: view.bounds),
               let pixels = pixelRect(for: nextRect, in: view.bounds),
-              !view.adjustingSelection || view.canvas?.document?.recrop(to: pixels) == true,
+              !view.adjustingSelection || view.canvas == nil || view.canvas?.document?.recrop(to: pixels) == true,
               captureSession.select(lastSelection) else {
             selectedDisplay = previousDisplay
             return
@@ -869,15 +872,7 @@ final class RegionCaptureController: NSObject {
     private func pixelRect(for selection: CGRect, in bounds: CGRect) -> CGRect? {
         guard let selectedDisplay,
               let image = snapshots[selectedDisplay] else { return nil }
-        let scaleX = CGFloat(image.width) / max(bounds.width, 1)
-        let scaleY = CGFloat(image.height) / max(bounds.height, 1)
-        let pixelRect = CGRect(x: selection.minX * scaleX,
-                               y: CGFloat(image.height) - selection.maxY * scaleY,
-                               width: selection.width * scaleX,
-                               height: selection.height * scaleY)
-            .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            .integral
-        return pixelRect.width > 0 && pixelRect.height > 0 ? pixelRect : nil
+        return SelectionSize.pixels(for: selection, in: bounds, image: CGSize(width: image.width, height: image.height))
     }
 
     private func cancelSession() {

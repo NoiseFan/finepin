@@ -77,12 +77,71 @@ final class SelectionOverlayView: NSView {
     }
     private lazy var styles = ShapeStyleControls(compact: true) { [weak self] in self?.canvas?.setStyle($0) }
     private(set) var canvas: EditorCanvas?
-    var selectedPixels: CGRect?
+    var selectedPixels: CGRect? {
+        didSet {
+            if let selectedPixels {
+                sizeControl.show(selectedPixels.size, newSelection: !adjustingSelection)
+            }
+        }
+    }
     var pixelScale: CGFloat = 1
     var board = NSPasteboard.general
 
+    private var imageSize: CGSize { CGSize(width: image.width, height: image.height) }
+    private lazy var sizeControl: SelectionSizeControl = {
+        let control = SelectionSizeControl()
+        control.canEdit = { [weak self] in
+            guard let self, self.showsRegionToolbar, !self.waitingForPin, !self.adjustingSelection,
+                  !self.isSelectionSizeDisabled, self.window?.attachedSheet == nil,
+                  self.canvas?.drawing != true, self.canvas?.adjustingStyle != true else { return false }
+            return self.canvas?.finishText() != false
+        }
+        control.onCommit = { [weak self] axis, value in self?.commitSize(axis, value: value) }
+        control.onFinish = { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self.canvas ?? self)
+        }
+        return control
+    }()
+    var isEditingSelectionSize: Bool { sizeControl.isEditing }
+    var isSelectionSizeDisabled: Bool { sizeControl.isDisabled }
+
+    private func commitSize(_ axis: SelectionSize.Axis, value: Int) {
+        guard let pixels = selectedPixels, showsRegionToolbar, !adjustingSelection, !waitingForPin,
+              let next = sizeControl.state.resizing(pixels, axis: axis, value: value, image: imageSize),
+              next != pixels else { return }
+        applyingSize = true
+        defer { applyingSize = false }
+        onAdjustSelection?(SelectionSize.points(for: next, in: bounds, image: imageSize))
+    }
+
+    /// Freeze after startup checks. Keep the primary controls and the original
+    /// canvas alive but hidden until the first frame succeeds or startup fails.
+    @discardableResult
+    func setSelectionSizeDisabled(_ disabled: Bool) -> Bool {
+        guard disabled != isSelectionSizeDisabled else { return true }
+        guard let selection, selectedPixels != nil, !adjustingSelection, !waitingForPin else { return false }
+        if disabled {
+            guard showsRegionToolbar, window?.attachedSheet == nil,
+                  canvas?.drawing != true, canvas?.adjustingStyle != true,
+                  canvas?.textInput == nil, !isEditingSelectionSize else { return false }
+        }
+        sizeControl.setFrozenPoints(disabled ? selection.size : nil)
+        canvas?.isHidden = disabled
+        showsRegionToolbar = !disabled
+        window?.makeFirstResponder(disabled ? self : (canvas ?? self))
+        needsDisplay = true
+        needsLayout = true
+        return true
+    }
+
     private func handleRegionAction(_ action: ShotToolbarAction) {
-        guard showsRegionToolbar, !adjustingSelection, !waitingForPin, window?.attachedSheet == nil else { return }
+        guard showsRegionToolbar, !adjustingSelection, !waitingForPin, !isSelectionSizeDisabled,
+              window?.attachedSheet == nil else { return }
+        if isEditingSelectionSize {
+            if action == .cancel { sizeControl.discardEditing() }
+            guard window?.makeFirstResponder(canvas ?? self) == true else { return }
+        }
         if action != .output(.editor), action != .cancel {
             guard !(action == .redo && canvas?.dirtyText == true), canvas?.finishText() != false else { return }
         }
@@ -133,9 +192,10 @@ final class SelectionOverlayView: NSView {
         let markup = canvas?.document?.markup
         if let markup, let canvas { styles.update(canvas.currentStyle, tool: markup.tool) }
         if styles.superview != nil {
-            styles.isHidden = !active || !showsRegionToolbar
+            styles.isHidden = !active || !showsRegionToolbar || isSelectionSizeDisabled
             needsLayout = true
         }
+        sizeControl.isHidden = waitingForPin || (!showsRegionToolbar && !isSelectionSizeDisabled)
         let dirty = canvas?.dirtyText == true
         let composing = canvas?.textInput?.hasMarkedText() == true
         pinButton.isEnabled = showsRegionToolbar && !waitingForPin && canvas?.drawing != true && !composing
@@ -151,6 +211,7 @@ final class SelectionOverlayView: NSView {
             if showsRegionToolbar, regionToolbar.superview == nil {
                 addSubview(regionToolbar)
                 addSubview(pinButton)
+                addSubview(sizeControl)
                 if pinMode == .live { addSubview(pinNotice) }
             }
             regionToolbar.isHidden = !showsRegionToolbar
@@ -170,7 +231,11 @@ final class SelectionOverlayView: NSView {
                 self.canvas = nil
                 updateToolbar()
             }
-            if selection == nil, showsRegionToolbar { showsRegionToolbar = false }
+            if selection == nil {
+                sizeControl.discardEditing()
+                selectedPixels = nil
+                if showsRegionToolbar { showsRegionToolbar = false }
+            }
             if showsRegionToolbar { needsLayout = true }
         }
     }
@@ -224,7 +289,7 @@ final class SelectionOverlayView: NSView {
 
     override func layout() {
         super.layout()
-        guard showsRegionToolbar, let selection else { return }
+        guard showsRegionToolbar || isSelectionSizeDisabled, let selection else { return }
         let visibleBounds: CGRect
         if let window, let screen = window.screen {
             visibleBounds = convert(window.convertFromScreen(screen.visibleFrame), from: nil).intersection(bounds)
@@ -263,6 +328,10 @@ final class SelectionOverlayView: NSView {
             let y = max(visibleBounds.minY, min(useAbove ? above : below, visibleBounds.maxY - size.height))
             styles.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
         }
+        var obstacles = [regionToolbar, pinButton, styles].filter { $0.superview != nil && !$0.isHidden }.map(\.frame)
+        if pinMode == .live, !pinNotice.isHidden { obstacles.append(pinNotice.frame) }
+        sizeControl.frame = SelectionSize.frame(size: sizeControl.frame.size, beside: selection,
+                                                in: visibleBounds, avoiding: obstacles)
     }
 
     override func updateTrackingAreas() {
@@ -438,14 +507,14 @@ final class SelectionOverlayView: NSView {
     }
 #endif
 
-    // Only an existing annotation canvas offers adjustment. A fresh drag
-    // outside the selection still goes through the original window picker.
+    // Both field edits and handle drags preserve an existing annotation canvas.
     var onAdjustSelection: ((CGRect) -> Void)?
-    private var adjustment: (selection: CGRect, start: CGPoint, handle: RectangleHandle?)?
-    var adjustingSelection: Bool { adjustment != nil }
+    private var applyingSize = false
+    private var adjustment: (selection: CGRect, pixels: CGRect, start: CGPoint, handle: RectangleHandle?)?
+    var adjustingSelection: Bool { applyingSize || adjustment != nil }
 
     private func selectionHandle(at point: CGPoint) -> RectangleHandle? {
-        guard let selection, canvas != nil else { return nil }
+        guard let selection, canvas != nil, !isSelectionSizeDisabled else { return nil }
         func distance(_ handle: RectangleHandle) -> CGFloat {
             let center = handle.point(in: selection)
             return hypot(center.x - point.x, center.y - point.y)
@@ -454,6 +523,7 @@ final class SelectionOverlayView: NSView {
     }
 
     func drawSelectionHandles(in rect: CGRect) {
+        guard !isSelectionSizeDisabled else { return }
         NSColor.white.setFill()
         NSColor.black.withAlphaComponent(0.6).setStroke()
         for handle in RectangleHandle.allCases {
@@ -487,6 +557,12 @@ final class SelectionOverlayView: NSView {
         let dx = point.x - adjustment.start.x
         let dy = point.y - adjustment.start.y
         if let handle = adjustment.handle {
+            let unit = handle.point(in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let delta = CGSize(width: dx * imageSize.width / bounds.width, height: dy * imageSize.height / bounds.height)
+            if let pixels = sizeControl.state.dragging(adjustment.pixels, handle: unit, delta: delta, image: imageSize) {
+                onAdjustSelection?(SelectionSize.points(for: pixels, in: bounds, image: imageSize))
+                return
+            }
             let next = handle.resized(rect, delta: CGSize(width: dx, height: dy), constrained: false, allowFlip: false)
             onAdjustSelection?(next.intersection(bounds))
         } else {
@@ -497,17 +573,17 @@ final class SelectionOverlayView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard !waitingForPin else { return }
+        guard !waitingForPin, !isSelectionSizeDisabled else { return }
         if canvas?.textInput != nil {
             _ = canvas?.finishText()
             return
         }
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
-        if let canvas, let selection, showsRegionToolbar {
+        if let canvas, let selection, let selectedPixels, showsRegionToolbar {
             let handle = selectionHandle(at: point)
             if handle != nil || (!canvas.toolActive && selection.contains(point)) {
-                adjustment = (selection, point, handle)
+                adjustment = (selection, selectedPixels, point, handle)
                 return
             }
         }
@@ -515,11 +591,13 @@ final class SelectionOverlayView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !isSelectionSizeDisabled else { return }
         if adjustingSelection { adjust(to: convert(event.locationInWindow, from: nil)); return }
         onPointerMove(convert(event.locationInWindow, from: nil))
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard !isSelectionSizeDisabled else { return }
         if adjustingSelection {
             adjust(to: convert(event.locationInWindow, from: nil))
             adjustment = nil
@@ -537,8 +615,23 @@ final class SelectionOverlayView: NSView {
         onShiftChanged(event.modifierFlags.contains(.shift))
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isEditingSelectionSize, let editor = window?.firstResponder as? NSTextView,
+              event.modifierFlags.contains(.command) else { return super.performKeyEquivalent(with: event) }
+        switch event.keyCode {
+        case 0: editor.selectAll(nil)
+        case 7: editor.cut(nil)
+        case 8: editor.copy(nil)
+        case 9: editor.pasteAsPlainText(nil)
+        case 1, 31: break // Save and Open Editor belong to the canvas.
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+
     override func keyDown(with event: NSEvent) {
-        if waitingForPin {
+        guard !isEditingSelectionSize else { return }
+        if waitingForPin || isSelectionSizeDisabled {
             if event.keyCode == 53 { onCancel() }
             return
         }

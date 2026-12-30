@@ -73,3 +73,8 @@
 "shape.width.drag" = "Drag right or down to increase width, left or up to decrease it.";
 "toolbar.fontSize" = "Font size";
 "toolbar.fontSize.drag" = "Drag right or down to increase font size, left or up to decrease it.";
+"selection.width" = "Selection width in pixels";
+"selection.height" = "Selection height in pixels";
+"selection.lock" = "Lock aspect ratio";
+"selection.unlock" = "Unlock aspect ratio";
+"selection.invalid" = "Enter a positive whole number.";
