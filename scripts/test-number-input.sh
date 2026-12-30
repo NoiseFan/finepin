@@ -21,7 +21,16 @@ sed -e '/^    var hasAccess:/s/ = .*//' -e '/^    var mode:/s/ = .*//' \
 for name in RegionSelectionOverlay EditorCanvas AnnotationTextView; do
     sed 's/NSPasteboard\.general/NumberInputTest.board/g' "Sources/$name.swift" > "$temp/$name.swift"
 done
-if grep -Eq 'AXIsProcessTrusted|CGWindowList|postToPid|SCShareableContent|NSPasteboard\.general' "$temp"/*.swift; then
+# Keep the actual window lifetime and show()/reload() code. Suppress only
+# presentation and activation, and expose the private instance to the fixture.
+sed -e '/NSApp.activate(/d' -e '/window.makeKeyAndOrderFront(/d' -e '/window.deminiaturize(/d' \
+    Sources/CaptureSettingsWindow.swift > "$temp/CaptureSettingsWindow.swift"
+cat >> "$temp/CaptureSettingsWindow.swift" <<'SWIFT'
+extension CaptureSettingsWindow {
+    var fixtureWindow: NSWindow { window }
+}
+SWIFT
+if grep -Eq 'NSApp\.activate|makeKeyAndOrderFront|deminiaturize|orderFront|AXIsProcessTrusted|CGWindowList|postToPid|SCShareableContent|NSPasteboard\.general' "$temp"/*.swift; then
     echo 'Unexpected live adapter in the detached fixture.' >&2
     exit 1
 fi
