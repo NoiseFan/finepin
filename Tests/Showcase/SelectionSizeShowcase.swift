@@ -6,6 +6,7 @@ import ImageIO
 @MainActor
 struct SelectionSizeShowcase {
     static func main() throws {
+        for scale in [1, 2] { checkBorder(scale: scale) }
         let control = SelectionSizeControl()
         let image = CGSize(width: 1000, height: 640)
         var crop = CGRect(x: 140, y: 124, width: 600, height: 432)
@@ -76,6 +77,51 @@ struct SelectionSizeShowcase {
         print("Selection size offscreen checks passed")
     }
 
+    private static func checkBorder(scale: Int) {
+        let control = SelectionSizeControl()
+        let size = 100 * scale
+        let c = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+            let offset = ((size - y - 1) * size + x) * 4
+            let p = c.data!.assumingMemoryBound(to: UInt8.self) + offset
+            return [p[0], p[1], p[2], p[3]]
+        }
+        let blue: [UInt8] = [0, 119, 246, 255]
+        let rect = CGRect(x: 10, y: 10, width: 80, height: 80)
+        for frozen in [false, true, false] {
+            control.setFrozenPoints(frozen ? rect.size : nil)
+            c.clear(CGRect(x: 0, y: 0, width: 100, height: 100))
+            control.drawOutline(in: rect, context: c)
+            control.drawHandles(in: rect, context: c)
+            for x in [10 * scale, 90 * scale] {
+                let middle = (x - 3 * scale ..< x + 3 * scale).map { pixel($0, 50 * scale)[3] }
+                precondition(middle.filter { $0 > 0 }.count == 2)
+                for offset in [-1, 0] {
+                    let edge = pixel(x + offset, 50 * scale)
+                    if scale == 2 { precondition(edge == blue) }
+                    else { precondition((126...129).contains(edge[3])) }
+                }
+                for y in [10 * scale, 90 * scale] {
+                    let sign = y < size / 2 ? 1 : -1
+                    let last = y + sign * (25 * scale - 1)
+                    let arm = (x - 3 * scale ..< x + 3 * scale).map { pixel($0, last) }
+                    precondition(arm.filter { $0 == blue }.count == (frozen ? (scale == 2 ? 2 : 0) : 4 * scale))
+                    precondition(pixel(x - 2 * scale, y + sign * 26 * scale)[3] == 0)
+                    precondition((pixel(x - 2 * scale, y - 2 * scale) == blue) == !frozen)
+                }
+            }
+        }
+        // Hide one corner to expose the two independent half-length caps.
+        let small = CGRect(x: 10, y: 10, width: 16, height: 24)
+        c.clear(rect.insetBy(dx: -4, dy: -4))
+        control.drawHandles(in: small, context: c) { $0 == small.origin }
+        precondition(pixel(18 * scale - 1, 10 * scale)[3] == 0 && pixel(18 * scale, 10 * scale) == blue)
+        precondition(pixel(10 * scale, 22 * scale - 1)[3] == 0 && pixel(10 * scale, 22 * scale) == blue)
+    }
+
     private static func write(_ mode: String, _ control: SelectionSizeControl, _ scene: CGImage, _ crop: CGRect) throws {
         let c = CGContext(data: nil, width: 1000, height: 640, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -90,9 +136,7 @@ struct SelectionSizeShowcase {
         c.clip(to: selection)
         c.draw(scene, in: bounds)
         c.restoreGState()
-        c.setStrokeColor(gray: 1, alpha: 1)
-        c.setLineWidth(2)
-        c.stroke(selection)
+        control.drawOutline(in: selection, context: c)
         control.drawHandles(in: selection, context: c)
         control.frame = SelectionSize.frame(size: control.frame.size, beside: selection, in: bounds, avoiding: [])
         control.layoutSubtreeIfNeeded()
