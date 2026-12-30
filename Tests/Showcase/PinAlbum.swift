@@ -36,6 +36,8 @@ final class PinAlbum: NSObject, PinControlActions {
         view.draw(view.bounds)
         context.restoreGState()
         NSGraphicsContext.restoreGraphicsState()
+        // NSButton already painted its template, including fractional alpha.
+        if view is NSButton { return }
         for item in view.subviews where !item.isHidden {
             let y = view.isFlipped ? view.bounds.height - item.frame.maxY : item.frame.minY
             paint(item, at: CGPoint(x: origin.x + item.frame.minX, y: origin.y + y), in: context)

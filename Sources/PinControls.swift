@@ -3,6 +3,9 @@ import AppKit
 @MainActor
 final class PinButton: NSButton {
     enum Role { case create, close, edit }
+    private let role: Role
+    private static let normal = NSColor(srgbRed: 228 / 255, green: 232 / 255, blue: 238 / 255, alpha: 1)
+    private static let active = NSColor(srgbRed: 0, green: 142 / 255, blue: 247 / 255, alpha: 1)
 
     static func liveNotice() -> NSTextField {
         let field = NSTextField(labelWithString: String(localized: "pin.live.help"))
@@ -16,6 +19,7 @@ final class PinButton: NSButton {
     }
 
     init(_ role: Role, target: AnyObject, action: Selector) {
+        self.role = role
         super.init(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
         let label = switch role {
         case .create: String(localized: "pin.create")
@@ -31,7 +35,14 @@ final class PinButton: NSButton {
         image?.size = CGSize(width: side, height: side)
         imagePosition = .imageOnly
         imageScaling = .scaleNone
-        contentTintColor = role == .close ? .systemRed : .systemBlue
+        if role == .create {
+            contentTintColor = Self.normal
+            // The pressed glyph already has its own tint. AppKit's default
+            // highlight would add a second color treatment.
+            (cell as? NSButtonCell)?.highlightsBy = []
+        } else {
+            contentTintColor = role == .close ? .systemRed : .systemBlue
+        }
         toolTip = label
         setAccessibilityLabel(label)
         setAccessibilityIdentifier("pin.\(role)")
@@ -42,6 +53,23 @@ final class PinButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))
+        if role == .create {
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
+            shadow.shadowOffset = CGSize(width: 0, height: -1)
+            shadow.shadowBlurRadius = 3
+            shadow.set()
+            NSColor(white: 59 / 255, alpha: 1).setFill()
+            NSBezierPath(ovalIn: bounds).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor.black.withAlphaComponent(0.74).setStroke()
+            ring.stroke()
+            let tint = isHighlighted ? Self.active : Self.normal
+            if contentTintColor != tint { contentTintColor = tint }
+            super.draw(dirtyRect)
+            return
+        }
         NSColor(white: isHighlighted ? 0.33 : 0.17, alpha: 0.98).setFill()
         ring.fill()
         NSColor(white: 0.02, alpha: 0.8).setStroke()

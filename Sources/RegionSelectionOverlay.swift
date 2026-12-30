@@ -401,18 +401,10 @@ final class SelectionOverlayView: NSView {
                                                     in: visibleBounds, avoiding: scrollCapture.preview.occupiedFrames)
             return
         }
-        regionToolbar.frame = ShotToolbarLayout.frame(size: regionToolbar.preferredSize,
-                                                       beside: selection, in: visibleBounds)
-        pinButton.frame = PinPlacement.buttonFrame(for: selection, avoiding: regionToolbar.frame, in: visibleBounds)
-        if pinMode == .live {
-            let width = min(visibleBounds.width - 20, pinNotice.intrinsicContentSize.width + 18)
-            let x = visibleBounds.midX - width / 2
-            var frame = CGRect(x: x, y: visibleBounds.maxY - 36, width: width, height: 24)
-            if frame.intersects(pinButton.frame) || frame.intersects(regionToolbar.frame) {
-                frame.origin.y = visibleBounds.minY + 12
-            }
-            pinNotice.frame = frame
-        }
+        let preferred = ShotToolbarLayout.frame(size: regionToolbar.preferredSize, beside: selection, in: visibleBounds)
+        let actions = PinPlacement.actionFrames(for: selection, toolbar: preferred, in: visibleBounds)
+        regionToolbar.frame = actions.toolbar
+        pinButton.frame = actions.pin
         if let canvas {
             canvas.frame = selection
             let toolbar = regionToolbar.frame
@@ -420,10 +412,31 @@ final class SelectionOverlayView: NSView {
             styles.placeCompact(beside: toolbar, anchorX: anchor, in: visibleBounds,
                                 preferAbove: toolbar.minY >= selection.maxY)
         }
+        // Move the style panel and toolbar together so the pointer stays on the active tool.
+        if styles.superview != nil, !styles.isHidden, styles.frame.intersects(actions.pin) {
+            let group = actions.toolbar.union(styles.frame)
+            if let moved = PinPlacement.clearing(actions.pin, moving: group, in: visibleBounds) {
+                let dx = moved.minX - group.minX
+                let dy = moved.minY - group.minY
+                regionToolbar.frame = actions.toolbar.offsetBy(dx: dx, dy: dy)
+                styles.frame = styles.frame.offsetBy(dx: dx, dy: dy)
+            }
+        }
         var obstacles = [regionToolbar, pinButton, styles].filter { $0.superview != nil && !$0.isHidden }.map(\.frame)
-        if pinMode == .live, !pinNotice.isHidden { obstacles.append(pinNotice.frame) }
         sizeControl.frame = SelectionSize.frame(size: sizeControl.frame.size, beside: selection,
                                                 in: visibleBounds, avoiding: obstacles)
+        if pinMode == .live, !pinNotice.isHidden {
+            if !sizeControl.isHidden { obstacles.append(sizeControl.frame) }
+            let width = min(visibleBounds.width - 20, pinNotice.intrinsicContentSize.width + 18)
+            // The shared style hint is a sibling and can appear between layout passes.
+            let placeNotice: (CGRect?) -> Void = { [weak pinNotice, obstacles] hint in
+                let blocked = hint.map { obstacles + [$0] } ?? obstacles
+                pinNotice?.frame = PinPlacement.noticeFrame(width: width, in: visibleBounds, avoiding: blocked)
+            }
+            styles.onHintFrameChange = placeNotice
+            placeNotice(styles.visibleHintFrame)
+            obstacles.append(pinNotice.frame)
+        }
         if let label = scrollMessage {
             label.preferredMaxLayoutWidth = min(visibleBounds.width, ceil(label.attributedStringValue.size().width) + 16)
             let size = CGSize(width: label.preferredMaxLayoutWidth, height: ceil(label.intrinsicContentSize.height) + 8)

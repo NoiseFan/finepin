@@ -39,7 +39,7 @@ fi
 xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx13.0" -parse-as-library \
     Sources/FinepinCore/*.swift Sources/{EditorCanvas+Text,PinControls,SelectionSizeControl}.swift \
     Sources/{ShapeStyleControls,ShotIcons,ShotToolbar,ScrollRegionPNG,ScrollPreviewView}.swift "$temp"/*.swift \
-    Tests/ShotToolbarLayoutSmoke.swift Tests/Showcase/ShotToolbarAlbum.swift \
+    Tests/ShotToolbarLayoutSmoke.swift Tests/Showcase/{LakeScene,PinEntryChecks,ShotToolbarAlbum}.swift \
     -o "$app/MacOS/ShotToolbarLayoutSmoke"
 for language in en zh-Hans; do
     for scale in 1 2; do
