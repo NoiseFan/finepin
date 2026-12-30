@@ -25,7 +25,8 @@ extension ScrollRegionSmoke {
         set(scaled.view, restored)
         let width = fields(scaled)[0]
         var changes = 0
-        scaled.view.onAdjustSelection = { [unowned scaled] next in
+        scaled.view.onAdjustSelection = { [unowned scaled] next, update in
+            precondition(update == .committed)
             changes += 1
             set(scaled.view, next)
         }
@@ -55,7 +56,11 @@ extension ScrollRegionSmoke {
         var outputs = [ShotToolbarOutput]()
         let h = Harness(directory) { outputs.append($0) }
         let view = h.view
-        view.onAdjustSelection = { [unowned view] rect in set(view, rect) }
+        var stages: [SelectionOverlayView.SelectionUpdate] = []
+        view.onAdjustSelection = { [unowned view] rect, update in
+            stages.append(update)
+            set(view, rect)
+        }
         h.select(CGRect(x: 100, y: 100, width: 300, height: 180))
         let w = fields(h)[0]
         for value in [300.1, 300.4] {
@@ -102,6 +107,7 @@ extension ScrollRegionSmoke {
         view.keyDown(with: key(53))
         try checkHistory()
         precondition(view.selection?.size == CGSize(width: 300, height: 180))
+        precondition(stages == [.committed, .committed, .adjustmentPreview, .adjustmentPreview])
         h.entry!.performClick(nil)
         try await awaitCondition("first frame overlay") { h.starts == 1 }
         precondition(h.size.isDisabled && canvas.isHidden && fields(h).isEmpty)
@@ -123,6 +129,13 @@ extension ScrollRegionSmoke {
         let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil)!
         precondition(decoded.width == 600 && decoded.height == 360)
         print("PASS same 601px edit, odd crop, drag Escape, failed freeze, ratio, history, output routes and native PNG")
+
+        view.mouseDown(with: mouse(.leftMouseDown, 500))
+        view.mouseDragged(with: mouse(.leftMouseDragged, 550))
+        view.mouseUp(with: mouse(.leftMouseUp, 600))
+        precondition(stages.suffix(2) == [.adjustmentPreview, .committed])
+        precondition(view.selection == CGRect(x: 200, y: 120, width: 400, height: 240))
+        print("PASS two distinct 601px edits committed, drag and Escape preview only, mouse-up committed")
 
         let small = Harness(directory)
         small.select(CGRect(x: 10, y: 10, width: 15, height: 16))

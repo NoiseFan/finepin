@@ -187,7 +187,7 @@ final class SelectionOverlayView: NSView {
               next != selection, SelectionSize.pixels(for: next, in: bounds, image: imageSize) != nil else { return }
         applyingSize = true
         defer { applyingSize = false }
-        onAdjustSelection?(next)
+        onAdjustSelection?(next, .committed)
     }
 
     /// Freeze after startup checks. Keep the primary controls and the original
@@ -602,7 +602,10 @@ final class SelectionOverlayView: NSView {
 #endif
 
     // Both field edits and handle drags preserve an existing annotation canvas.
-    var onAdjustSelection: ((CGRect) -> Void)?
+    // Adjustments keep the toolbar and live crop visible before mouse-up.
+    enum SelectionUpdate { case dragPreview, adjustmentPreview, committed }
+
+    var onAdjustSelection: ((CGRect, SelectionUpdate) -> Void)?
     private var applyingSize = false
     private var adjustment: SelectionSize.Adjustment?
     var adjustingSelection: Bool { applyingSize || adjustment != nil }
@@ -664,10 +667,10 @@ final class SelectionOverlayView: NSView {
         return annotationHandle(at: local, in: selection) ? canvas : self
     }
 
-    private func adjust(to point: CGPoint) {
+    private func adjust(to point: CGPoint, update: SelectionUpdate) {
         guard let adjustment,
               let next = sizeControl.state.adjusted(adjustment, to: point, in: bounds, image: imageSize) else { return }
-        onAdjustSelection?(next)
+        onAdjustSelection?(next, update)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -689,14 +692,17 @@ final class SelectionOverlayView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard !isSelectionSizeDisabled else { return }
-        if adjustingSelection { adjust(to: convert(event.locationInWindow, from: nil)); return }
+        if adjustingSelection {
+            adjust(to: convert(event.locationInWindow, from: nil), update: .adjustmentPreview)
+            return
+        }
         onPointerMove(convert(event.locationInWindow, from: nil))
     }
 
     override func mouseUp(with event: NSEvent) {
         guard !isSelectionSizeDisabled else { return }
         if adjustingSelection {
-            adjust(to: convert(event.locationInWindow, from: nil))
+            adjust(to: convert(event.locationInWindow, from: nil), update: .committed)
             adjustment = nil
             updateToolbar()
             window?.makeFirstResponder(canvas ?? self)
@@ -755,7 +761,7 @@ final class SelectionOverlayView: NSView {
         }
         if let adjustment {
             if event.keyCode == 53 {
-                onAdjustSelection?(adjustment.selection)
+                onAdjustSelection?(adjustment.selection, .adjustmentPreview)
                 self.adjustment = nil
                 updateToolbar()
                 window?.makeFirstResponder(canvas ?? self)

@@ -36,7 +36,7 @@ public struct SelectionRect: Equatable, Sendable {
         [x, y, width, height].allSatisfy(\.isFinite) && width > 0 && height > 0
     }
 
-    fileprivate func fits(in display: DisplaySnapshot) -> Bool {
+    func fits(in display: DisplaySnapshot) -> Bool {
         guard isNonEmpty, display.isValid else { return false }
         return x >= 0 && y >= 0
             && width <= Double(display.pixelWidth) - x
@@ -55,18 +55,9 @@ public struct LastSelection: Equatable, Sendable {
     }
 }
 
-/// Stores the most recent successfully delivered region for the current app run.
-///
-/// The store deliberately has no UserDefaults or file representation. A process
-/// restart starts with no restore candidate. Only a successful region copy,
-/// save or editor handoff can replace the record.
-public struct LastSelectionStore: Sendable {
-    public enum RegionOutput: Sendable {
-        case succeeded(LastSelection)
-        case cancelled
-        case failed
-    }
-
+/// The last confirmed region for this app run. Only keep its geometry,
+/// independent of output, so restoring always uses the new capture's image.
+public struct LastSelectionStore: Equatable, Sendable {
     private var lastSelection: LastSelection?
 
     public init() {
@@ -77,13 +68,8 @@ public struct LastSelectionStore: Sendable {
         lastSelection != nil
     }
 
-    public mutating func recordOutput(_ output: RegionOutput) {
-        guard case let .succeeded(selection) = output else { return }
-        commitSuccessfulOutput(selection)
-    }
-
     /// Invalid geometry is ignored and cannot replace a valid prior candidate.
-    public mutating func commitSuccessfulOutput(_ selection: LastSelection) {
+    public mutating func recordSelection(_ selection: LastSelection) {
         guard selection.rect.fits(in: selection.display) else { return }
         lastSelection = selection
     }

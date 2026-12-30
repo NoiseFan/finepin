@@ -8,6 +8,58 @@ struct RegionCaptureSessionTests {
                                           pixelHeight: 1_080,
                                           scale: 2)
 
+    @Test func confirmedRegionSurvivesCancellationAndFailedOutput() {
+        var session = RegionCaptureSession()
+        let first = LastSelection(display: display, rect: .init(x: 8, y: 10, width: 50, height: 20))
+        let next = LastSelection(display: display, rect: .init(x: 60, y: 35, width: 41, height: 31))
+        session.begin(display: display)
+        session.select(first)
+        session.cancel()
+        session.reset()
+        session.begin(display: display)
+        #expect(session.restoreCandidate(for: display) == first.rect)
+
+        session.select(first)
+        session.beginSaving()
+        session.succeed(.pngSaved)
+        session.reset()
+        session.begin(display: display)
+        session.select(next)
+        #expect(session.restoreCandidate(for: display) == nil)
+        session.beginSaving()
+        session.cancelSaving()
+        #expect(session.selection == next)
+        session.beginSaving()
+        session.failSaving()
+        #expect(session.canRetry)
+        session.cancel()
+        session.reset()
+        session.begin(display: display)
+        #expect(session.restoreCandidate(for: display) == next.rect)
+    }
+
+    @Test func previewsInvalidSelectionsAndLateCompletionCannotReplaceHistory() {
+        var session = RegionCaptureSession()
+        let region = LastSelection(display: display, rect: .init(x: 80, y: 44, width: 201, height: 87))
+        let preview = LastSelection(display: display, rect: .init(x: 10, y: 40, width: 120, height: 93))
+        session.begin(display: display)
+        session.select(preview, isPreview: true)
+        session.cancel()
+        session.begin(display: display)
+        #expect(session.restoreCandidate(for: display) == nil)
+
+        session.select(region)
+        session.select(preview, isPreview: true)
+        #expect(session.selection == preview)
+        session.cancel()
+        session.reset()
+        session.begin(display: display)
+        let invalid = session.select(LastSelection(display: display, rect: .init(x: -1, y: 0, width: 1, height: 2)))
+        let late = session.succeed(.copiedToClipboard)
+        #expect(!invalid && !late)
+        #expect(session.restoreCandidate(for: display) == region.rect)
+    }
+
     @Test func dragNeedsFourPointsAndBothDimensions() {
         #expect(RegionSelectionPolicy.acceptedDrag(from: .zero, to: CGPoint(x: 3.9, y: 0)) == nil)
         #expect(RegionSelectionPolicy.acceptedDrag(from: .zero, to: CGPoint(x: 4, y: 0)) == nil)
