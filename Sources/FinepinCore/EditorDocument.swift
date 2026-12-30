@@ -242,9 +242,9 @@ struct EditorViewport {
         frame = CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
     }
 
-    func pixel(at point: CGPoint) -> CGPoint {
-        let x = min(max(frame.minX, point.x), frame.maxX)
-        let y = min(max(frame.minY, point.y), frame.maxY)
+    func pixel(at point: CGPoint, clamped: Bool = true) -> CGPoint {
+        let x = clamped ? min(max(frame.minX, point.x), frame.maxX) : point.x
+        let y = clamped ? min(max(frame.minY, point.y), frame.maxY) : point.y
         return CGPoint(x: (x - frame.minX) / scale, y: (frame.maxY - y) / scale)
     }
 }

@@ -18,7 +18,7 @@ struct LineTests {
 
     @Test func straightFromStartToLatestPointInEitherDirection() throws {
         for point in [end, CGPoint(x: 30, y: 128), CGPoint(x: 160, y: 101), CGPoint(x: 6, y: 90),
-                      CGPoint(x: 30.5, y: 40), CGPoint(x: 8, y: -80)] {
+                      CGPoint(x: 30.5, y: 40), CGPoint(x: 8, y: 0)] {
             var markup = model()
             var gesture = try #require(ShapeGesture(at: start, scale: 0.5, markup: &markup, canCreate: true, imageSize: size))
             let expected = ShapeMark(line: LineGeometry(start: start, end: point), style: blue)
@@ -31,6 +31,46 @@ struct LineTests {
             #expect(expected.handles.count == 2)
             #expect(markup.hit(at: start, scale: 0.5) == .resize(0, .endpoint(.start)))
             #expect(markup.hit(at: point, scale: 0.5) == .resize(0, .endpoint(.end)))
+        }
+    }
+
+    @Test func preserveDirectionAtFirstEdgeAndRecoverFromOvershoot() throws {
+        let viewport = EditorViewport(pixels: size, in: CGRect(x: 50, y: 10, width: 160, height: 120))
+        let cursor = CGPoint(x: 240, y: 0)
+        let outside = viewport.pixel(at: cursor, clamped: false)
+        #expect(outside == CGPoint(x: 380, y: 220))
+        #expect(viewport.pixel(at: cursor) == CGPoint(x: 320, y: 160))
+        for tool in [AnnotationHandoff.Tool.line, .arrow] {
+            var markup = model(tool)
+            var drag = try #require(ShapeGesture(at: start, scale: viewport.scale, markup: &markup, canCreate: true, imageSize: size))
+            drag.update(to: outside, shift: false, markup: markup)
+            let clipped = try #require(drag.preview?.shaft)
+            #expect(clipped.start == start && clipped.end.y == 160)
+            #expect(abs(clipped.end.x - (30 + 350.0 * 2 / 3)) < 0.000001)
+            #expect(drag.last == outside)
+            drag.update(to: CGPoint(x: 8, y: -80), shift: false, markup: markup)
+            let above = try #require(drag.preview?.shaft)
+            #expect(above.end.y == 0 && abs(above.end.x - (30 - 22.0 / 3)) < 0.000001)
+            drag.update(to: end, shift: false, markup: markup)
+            #expect(drag.preview?.shaft == LineGeometry(start: start, end: end))
+            drag.update(to: start, shift: false, markup: markup)
+            drag.commit(to: &markup)
+            #expect(drag.preview == nil && !markup.canUndo)
+        }
+    }
+
+    @Test func clippingUsesVisibleLengthAndNeverCreatesAnOutwardStrokeOnTheEdge() throws {
+        for tool in [AnnotationHandoff.Tool.line, .arrow] {
+            for distance: CGFloat in [0, 3, 4] {
+                var markup = model(tool)
+                let point = CGPoint(x: distance, y: 70)
+                var drag = try #require(ShapeGesture(at: point, scale: 0.5, markup: &markup, canCreate: true, imageSize: size))
+                drag.update(to: CGPoint(x: -100, y: 70), shift: false, markup: markup)
+                drag.commit(to: &markup)
+                let visible = tool == .line ? distance > 0 : distance >= 4
+                #expect(markup.canUndo == visible)
+                if visible { #expect(markup.marks.first?.shaft?.end == CGPoint(x: 0, y: 70)) }
+            }
         }
     }
 

@@ -143,7 +143,8 @@ final class EditorCanvas: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard drawing, let viewport, let document else { return }
-        let point = viewport.pixel(at: convert(event.locationInWindow, from: nil))
+        let point = viewport.pixel(at: convert(event.locationInWindow, from: nil),
+                                   clamped: gesture?.createsShaft != true)
         gesture?.update(to: point, shift: event.modifierFlags.contains(.shift), markup: document.markup)
         needsDisplay = true
     }

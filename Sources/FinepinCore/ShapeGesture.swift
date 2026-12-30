@@ -71,6 +71,7 @@ struct ShapeGesture {
     private let bounds: CGRect?
     private let mosaicBlock: Int?
     private let stroke: (tool: AnnotationHandoff.Tool, style: ShapeStyle)?
+    var createsShaft: Bool { stroke != nil }
     private(set) var last: CGPoint
     private(set) var preview: ShapeMark?
 
@@ -91,23 +92,14 @@ struct ShapeGesture {
 
     mutating func update(to point: CGPoint, shift: Bool, markup: ShapeMarkup) {
         last = point
-        let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
-        if let mosaicBlock {
-            let rect = CGRect(origin: start, size: delta).standardized
-            let clipped = bounds.map { $0.intersection(rect) } ?? rect
-            preview = clipped.isEmpty ? nil : ShapeMark(mosaic: clipped.integral, block: mosaicBlock)
-            return
-        }
-        // Only new straight lines accept every nonzero distance. Preserve
-        // the 2 pt jitter threshold for arrows and existing editing gestures.
-        guard stroke?.tool == .line || hypot(delta.width, delta.height) * scale >= 2 else {
-            preview = nil
-            return
-        }
         if let stroke {
-            let line = LineGeometry(start: start, end: point)
+            let raw = LineGeometry(start: start, end: point)
+            guard raw.valid else { preview = nil; return }
+            let line = bounds.map { raw.clipped(to: $0) } ?? raw
             guard line.valid else { preview = nil; return }
             if stroke.tool == .arrow {
+                // Preserve the arrow's 2 pt threshold on the visible shaft.
+                guard hypot(line.end.x - start.x, line.end.y - start.y) * scale >= 2 else { preview = nil; return }
                 let arrow = ArrowGeometry(start: line.start, end: line.end, width: stroke.style.width, imageWidth: imageWidth)
                 preview = ShapeMark(arrow: arrow, style: stroke.style)
             } else {
@@ -115,6 +107,14 @@ struct ShapeGesture {
             }
             return
         }
+        let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
+        if let mosaicBlock {
+            let rect = CGRect(origin: start, size: delta).standardized
+            let clipped = bounds.map { $0.intersection(rect) } ?? rect
+            preview = clipped.isEmpty ? nil : ShapeMark(mosaic: clipped.integral, block: mosaicBlock)
+            return
+        }
+        guard hypot(delta.width, delta.height) * scale >= 2 else { preview = nil; return }
         switch target {
         case .create:
             let side = max(abs(delta.width), abs(delta.height))
