@@ -192,17 +192,17 @@ final class RegionCaptureController: NSObject {
                                                 guard let self, self.isCurrentSession(token) else { return }
                                                 self.windowShiftChanged(held)
                                             },
-                                            onZoomIn: { [weak self, weak panel] in
+                                            onZoomIn: { [weak self] in
                                                 guard let self, self.isCurrentSession(token) else { return }
-                                                self.changeMagnifierZoom(on: panel, increasing: true)
+                                                self.magnifierAtPointer()?.changeMagnifierZoom(increasing: true)
                                             },
-                                            onZoomOut: { [weak self, weak panel] in
+                                            onZoomOut: { [weak self] in
                                                 guard let self, self.isCurrentSession(token) else { return }
-                                                self.changeMagnifierZoom(on: panel, increasing: false)
+                                                self.magnifierAtPointer()?.changeMagnifierZoom(increasing: false)
                                             },
-                                            onCopyColor: { [weak self, weak panel] in
+                                            onCopyColor: { [weak self] in
                                                 guard let self, self.isCurrentSession(token) else { return }
-                                                self.copyMagnifierColor(on: panel)
+                                                self.copyMagnifierColor()
                                             },
                                             onOutput: { [weak self, weak panel] output in
                                                 guard let self, self.isCurrentSession(token) else { return }
@@ -362,7 +362,7 @@ final class RegionCaptureController: NSObject {
         windowSelectionController?.updatePointer(at: point, display: panel.frame,
                                                 displayID: view.displayID)
         updateWindowHighlights()
-        view.updateMagnifier(at: point)
+        refreshMagnifier(at: panel.convertPoint(toScreen: point))
     }
 
     private func endWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) {
@@ -373,6 +373,9 @@ final class RegionCaptureController: NSObject {
                                                            shiftHeld: shiftHeld) ?? .ignored
         handleWindowAction(action, on: panel)
         updateWindowHighlights()
+        if acceptsSelectionInput, selectedRect == nil {
+            refreshMagnifier(at: panel.convertPoint(toScreen: point))
+        }
     }
 
     private func windowShiftChanged(_ held: Bool) {
@@ -381,6 +384,7 @@ final class RegionCaptureController: NSObject {
         if let action = windowSelectionController?.setShiftHeld(held) {
             handleWindowAction(action)
             updateWindowHighlights()
+            if !held { _ = magnifierAtPointer() }
         }
     }
 
@@ -616,9 +620,19 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    private func changeMagnifierZoom(on panel: SelectionOverlayPanel?, increasing: Bool) {
-        guard let view = panel?.contentView as? SelectionOverlayView else { return }
-        view.changeMagnifierZoom(increasing: increasing)
+    // Key events can go to a different display than the pointer. Refresh
+    // all overlays even when Shift was released without a mouse move.
+    private func magnifierAtPointer() -> SelectionOverlayView? {
+        guard acceptsSelectionInput, selectedRect == nil else { return nil }
+        return refreshMagnifier(at: NSEvent.mouseLocation)
+    }
+
+    @discardableResult
+    private func refreshMagnifier(at pointer: CGPoint) -> SelectionOverlayView? {
+        SelectionOverlayView.refreshMagnifier(in: panels.compactMap { panel in
+            guard let view = panel.contentView as? SelectionOverlayView else { return nil }
+            return (view, panel.convertPoint(fromScreen: pointer))
+        })
     }
 
     private func hideAllMagnifiers() {
@@ -627,8 +641,8 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    private func copyMagnifierColor(on panel: SelectionOverlayPanel?) {
-        guard let view = panel?.contentView as? SelectionOverlayView,
+    private func copyMagnifierColor() {
+        guard let view = magnifierAtPointer(),
               view.copyMagnifierColor(to: regionClipboard) else { return }
         cancelSession()
     }
@@ -647,10 +661,7 @@ final class RegionCaptureController: NSObject {
                 guard let entry = windowEntries.first(where: { $0.id == id }) else { return nil }
                 return localWindowRect(entry.bounds, in: panel.frame)
             }
-            view.showsWaitingHint = selectedIDs.isEmpty
-            view.setMagnifierVisible(selectedIDs.isEmpty
-                && !controller.isSelectingMultiple
-                && view.windowSelectionMessage == nil)
+            view.updateWaitingState(hasSelection: !selectedIDs.isEmpty, selectingMultiple: controller.isSelectingMultiple)
         }
     }
 
