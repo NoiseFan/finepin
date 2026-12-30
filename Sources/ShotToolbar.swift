@@ -16,7 +16,7 @@ final class ShotToolbar: NSView {
     private var buttonActions: [ObjectIdentifier: ShotToolbarAction] = [:]
     private(set) var state = ShotToolbarState()
 
-    init(contents: Contents, perform: @escaping (ShotToolbarAction) -> Void) {
+    init(contents: Contents, regionScroll: Bool = false, perform: @escaping (ShotToolbarAction) -> Void) {
         self.performAction = perform
         super.init(frame: .zero)
         wantsLayer = true
@@ -40,6 +40,7 @@ final class ShotToolbar: NSView {
             addDivider()
             addCancelButton()
             addEditorButton()
+            if regionScroll { addScrollButton() }
             addOutputButtons()
         case .scrollActions:
             addCancelButton()
@@ -79,8 +80,15 @@ final class ShotToolbar: NSView {
     override func mouseUp(with event: NSEvent) {}
 
     var preferredSize: CGSize {
-        let size = ShotToolbarLayout.size(buttonCount: toolButtons.count + buttons.count, dividerCount: dividers.count)
+        let count = toolButtons.count + buttons.count - (buttons[.scroll]?.isHidden == true ? 1 : 0)
+        let size = ShotToolbarLayout.size(buttonCount: count, dividerCount: dividers.count)
         return CGSize(width: size.width, height: size.height)
+    }
+
+    func setRegionScrollVisible(_ visible: Bool) {
+        guard let button = buttons[.scroll], button.isHidden == visible else { return }
+        button.isHidden = !visible
+        needsLayout = true
     }
 
     func update(state: ShotToolbarState, scrollToolTip: String? = nil) {
@@ -106,7 +114,7 @@ final class ShotToolbar: NSView {
 
     override func layout() {
         var x = ShotToolbarLayout.horizontalInset
-        for (index, view) in subviews.enumerated() {
+        for view in subviews where !view.isHidden {
             if view is NSButton {
                 view.frame = CGRect(x: x, y: 4, width: ShotToolbarLayout.buttonSide, height: ShotToolbarLayout.buttonSide)
                 x += ShotToolbarLayout.buttonSide
@@ -116,7 +124,7 @@ final class ShotToolbar: NSView {
                                     height: ShotToolbarLayout.toolbarHeight - 2 * ShotToolbarLayout.dividerInset)
                 x += ShotToolbarLayout.dividerWidth
             }
-            if index < subviews.count - 1 { x += ShotToolbarLayout.interButtonSpacing }
+            x += ShotToolbarLayout.interButtonSpacing
         }
     }
 

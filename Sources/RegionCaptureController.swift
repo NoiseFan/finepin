@@ -36,13 +36,18 @@ final class RegionCaptureController: NSObject {
     private let makeStream: (PinSource) -> PinVideoStream
     private var sessionMode = PinMode.still
     private var pendingLive: LivePinSession?
+    private let scrollEnvironment: ScrollRegionEnvironment
+    private var scrolling: ScrollRegionCapture?
+    private var regionOnly = false
 
     private let outputDirectory: URL
     private let regionClipboard: NSPasteboard
 
     init(outputDirectory: URL = .desktopDirectory, regionClipboard: NSPasteboard = .general,
          pinPreferences: PinPreferences = PinPreferences(),
+         scrollEnvironment: ScrollRegionEnvironment = ScrollRegionEnvironment(),
          makeStream: @escaping (PinSource) -> PinVideoStream = { DisplayPinStream(source: $0) }) {
+        self.scrollEnvironment = scrollEnvironment
         self.pinPreferences = pinPreferences
         self.makeStream = makeStream
         self.outputDirectory = outputDirectory
@@ -142,9 +147,11 @@ final class RegionCaptureController: NSObject {
         snapshotTask = nil
     }
 
-    func presentSelection(for captured: [FrozenDisplay]) {
+    /// A caller providing a bounded region can opt out of desktop window
+    /// discovery, including the initial hover and closed-window refresh.
+    func presentSelection(for captured: [FrozenDisplay], regionOnly: Bool = false) {
         guard editor == nil, panels.isEmpty, !captured.isEmpty else { return }
-        if snapshotTask == nil { sessionMode = pinPreferences.mode }
+        if snapshotTask == nil { sessionMode = regionOnly ? .still : pinPreferences.mode }
         let token = sessionToken
         snapshots = Dictionary(uniqueKeysWithValues: captured.map { ($0.id, $0.image) })
         displaySignatures = Dictionary(uniqueKeysWithValues: captured.compactMap { display in
@@ -156,7 +163,12 @@ final class RegionCaptureController: NSObject {
                                     pixelHeight: $0.image.height,
                                     scale: Double($0.scale)))
         })
-        makeWindowSelectionController()
+        self.regionOnly = regionOnly
+        if regionOnly {
+            windowSelectionController = FinepinWindowSelectionController(targets: FinepinWindowTargets(frontToBack: []))
+        } else {
+            makeWindowSelectionController()
+        }
         if let firstDisplay = captured.first.flatMap({ displaySnapshots[$0.id] }) {
             captureSession.begin(display: firstDisplay)
         }
@@ -219,6 +231,12 @@ final class RegionCaptureController: NSObject {
                                                     self.cancelSession()
                                                 }
                                             })
+            if screen.signature != nil {
+                view.onScroll = { [weak self, weak panel] in
+                    guard let self, let panel, self.isCurrentSession(token) else { return }
+                    self.startScroll(on: panel)
+                }
+            }
             view.pinMode = sessionMode
             view.onPin = { [weak self, weak panel] in
                 guard let self, let panel, self.isCurrentSession(token) else { return }
@@ -236,6 +254,7 @@ final class RegionCaptureController: NSObject {
             return panel
         }
         panels.forEach { $0.orderFrontRegardless() }
+        guard !regionOnly else { return }
         let pointer = NSEvent.mouseLocation
         if let panel = panels.first(where: { $0.frame.contains(pointer) }) {
             moveWindowPointer(to: panel.convertPoint(fromScreen: pointer), on: panel)
@@ -272,7 +291,7 @@ final class RegionCaptureController: NSObject {
     }
 
     private var acceptsSelectionInput: Bool {
-        guard !panels.contains(where: { ($0.contentView as? SelectionOverlayView)?.isSelectionSizeDisabled == true }) else {
+        guard scrolling == nil, !panels.contains(where: { ($0.contentView as? SelectionOverlayView)?.isSelectionSizeDisabled == true }) else {
             return false
         }
         switch captureSession.phase {
@@ -373,7 +392,7 @@ final class RegionCaptureController: NSObject {
         case let .region(rect):
             updateSelection(rect, on: panel)
         case let .desktop(point):
-            guard selectedRect == nil, let panel, isExposedDesktopPoint(point, below: panel) else { return }
+            guard !regionOnly, selectedRect == nil, let panel, isExposedDesktopPoint(point, below: panel) else { return }
             selectFullScreen(on: panel)
         case let .confirmed(ids):
             guard acceptsSelectionInput, selectedRect == nil else { return }
@@ -610,7 +629,7 @@ final class RegionCaptureController: NSObject {
 
     private func copyMagnifierColor(on panel: SelectionOverlayPanel?) {
         guard let view = panel?.contentView as? SelectionOverlayView,
-              view.copyMagnifierColor(to: .general) else { return }
+              view.copyMagnifierColor(to: regionClipboard) else { return }
         cancelSession()
     }
 
@@ -642,7 +661,7 @@ final class RegionCaptureController: NSObject {
     }
 
     private func refreshClosedWindows() {
-        guard let controller = windowSelectionController else { return }
+        guard !regionOnly, let controller = windowSelectionController else { return }
         var closedSelected = false
         let liveIDs = Set((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
                            as? [[String: Any]] ?? []).compactMap {
@@ -750,7 +769,7 @@ final class RegionCaptureController: NSObject {
 
     private func performOutput(_ output: ShotToolbarOutput, on panel: SelectionOverlayPanel?,
                                retrying: Bool = false) {
-        guard pendingLive == nil, savePanel == nil, windowCaptureTask == nil, let panel else { return }
+        guard scrolling == nil, pendingLive == nil, savePanel == nil, windowCaptureTask == nil, let panel else { return }
         if let image = pendingWindowCaptureImage {
             switch output {
             case .save, .saveAs: presentWindowSavePanel(for: image)
@@ -894,11 +913,13 @@ final class RegionCaptureController: NSObject {
         endSession()
     }
 
-    private func openEditor(on panel: SelectionOverlayPanel) {
+    private func openEditor(on panel: SelectionOverlayPanel, longImage: CGImage? = nil) {
         guard editor == nil, let view = panel.contentView as? SelectionOverlayView else { return }
         let source: EditorSource
         do {
-            if let bitmap = pendingWindowCapture {
+            if let longImage {
+                source = try EditorSource(sessionID: sessionToken, image: longImage, scale: view.pixelScale)
+            } else if let bitmap = pendingWindowCapture {
                 source = try EditorSource(sessionID: sessionToken, image: bitmap.image, scale: bitmap.outputScale)
             } else {
                 guard let selection = selectedRect, let rect = pixelRect(for: selection, in: view.bounds) else {
@@ -910,18 +931,21 @@ final class RegionCaptureController: NSObject {
                                           mosaic: view.canvas?.document?.mosaic)
             }
         } catch {
-            showEditorFailure(on: panel)
+            if let scrolling { scrolling.outputFailed() } else { showEditorFailure(on: panel) }
             return
         }
 
         let candidate = ScreenshotEditor(source: source, directory: outputDirectory,
-                                         clipboard: regionClipboard, screen: panel.screen)
+                                         clipboard: regionClipboard, screen: panel.screen, longImage: longImage != nil)
         editor = candidate
         candidate.onClose = { [weak self, weak candidate] in
             guard let self, let candidate, self.editor === candidate else { return }
             self.editor = nil
             self.cancelSession()
         }
+        // Focus now belongs to the editor handoff. Its failure path restores
+        // the locked preview and allows delivery of the same image again.
+        view.scrollCapture = nil
         panels.forEach { $0.orderOut(nil) }
         candidate.bringForward()
 
@@ -943,8 +967,14 @@ final class RegionCaptureController: NSObject {
                 self.editor = nil
                 self.panels.forEach { $0.orderFrontRegardless() }
                 panel.makeKey()
-                panel.makeFirstResponder(view.canvas?.inputTarget ?? view)
-                self.showEditorFailure(on: panel)
+                if let scrolling = self.scrolling {
+                    view.scrollCapture = scrolling
+                    panel.makeFirstResponder(view)
+                    scrolling.outputFailed()
+                } else {
+                    panel.makeFirstResponder(view.canvas?.inputTarget ?? view)
+                    self.showEditorFailure(on: panel)
+                }
                 return
             }
             if self.pendingWindowCaptureImage == nil, let selection = self.captureSession.selection {
@@ -1006,6 +1036,9 @@ final class RegionCaptureController: NSObject {
     }
 
     private func clearSessionState() -> NSRunningApplication? {
+        scrolling?.stop()
+        scrolling = nil
+        regionOnly = false
         pendingLive?.stop()
         pendingLive = nil
         snapshotTask?.cancel()
@@ -1042,6 +1075,81 @@ final class RegionCaptureController: NSObject {
         editor?.discard()
         editor = nil
         _ = clearSessionState()
+    }
+}
+
+@MainActor
+private struct ScrollPasteboard: ScrollPNGDestination {
+    let board: NSPasteboard
+
+    var changeCount: Int { board.changeCount }
+
+    func prepare(_ png: Data) -> NSPasteboardItem? {
+        let item = NSPasteboardItem()
+        return item.setData(png, forType: .png) ? item : nil
+    }
+
+    func snapshot() -> [NSPasteboardItem]? {
+        guard let items = board.pasteboardItems else { return nil }
+        var saved: [NSPasteboardItem] = []
+        for item in items {
+            let types = item.types
+            guard !types.isEmpty else { return nil }
+            let copy = NSPasteboardItem()
+            for type in types {
+                guard let data = item.data(forType: type), copy.setData(data, forType: type) else { return nil }
+            }
+            saved.append(copy)
+        }
+        return saved
+    }
+
+    func claim() -> Int { board.clearContents() }
+    func write(_ items: [NSPasteboardItem]) -> Bool { board.writeObjects(items) }
+}
+
+extension RegionCaptureController {
+    private func startScroll(on panel: SelectionOverlayPanel) {
+        guard acceptsSelectionInput, case .selected = captureSession.phase,
+              let view = panel.contentView as? SelectionOverlayView, selectedDisplay == view.displayID,
+              let rect = selectedRect, rect == view.selection, pixelRect(for: rect, in: view.bounds) == view.selectedPixels
+        else { return }
+        let token = sessionToken
+        let capture = ScrollRegionCapture(view: view, signature: displaySignatures[view.displayID],
+                                          environment: scrollEnvironment, directory: outputDirectory) {
+            [weak self, weak panel] capture, event in
+            guard let self, let panel, self.isCurrentSession(token), self.scrolling === capture else { return }
+            switch event {
+            case .restore:
+                self.scrolling = nil
+                self.panels.forEach { $0.blocksSelection = false }
+            case .cancel:
+                self.cancelSession()
+            case .focusLost:
+                // Leave focus with the application the user switched to.
+                _ = self.clearSessionState()
+            case .editor(let image):
+                self.openEditor(on: panel, longImage: image)
+            case .copy(let png):
+                let board = ScrollPasteboard(board: self.regionClipboard)
+                let copied = capture.copy(png, to: board) {
+                    self.isCurrentSession(token) && self.scrolling === capture
+                }
+                if copied { self.finishScrollOutput(.copiedToClipboard) }
+            case .saved:
+                self.finishScrollOutput(.pngSaved)
+            }
+        }
+        guard let capture else { return }
+        scrolling = capture
+        panels.forEach { $0.blocksSelection = $0 !== panel }
+        panel.makeKey()
+        capture.start()
+    }
+
+    private func finishScrollOutput(_ output: RegionCaptureOutput) {
+        guard captureSession.beginSaving() else { return }
+        finishOutput(output)
     }
 }
 

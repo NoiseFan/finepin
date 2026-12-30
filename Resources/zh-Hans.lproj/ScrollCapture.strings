@@ -10,3 +10,12 @@
 "scroll.imageLimit" = "已达到长图上限";
 "scroll.interrupted" = "取帧已中断";
 "scroll.generating" = "生成中";
+"scroll.start" = "滚动截图（S）";
+"scroll.permission" = "请在系统设置中授予 Finepin 辅助功能权限，再启动滚动截图。";
+"scroll.minimum" = "请选择至少 32 × 32 像素的区域。";
+"scroll.startFailed" = "无法开始滚动截图。";
+"scroll.manualMode" = "手动滚动";
+"scroll.automaticMode" = "自动滚动";
+"scroll.outputFailed" = "长图输出失败，请重试或取消。";
+"scroll.renderFailed" = "无法生成长图，请取消后重新截图。";
+"scroll.restoreFailed" = "复制失败，无法恢复原剪贴板内容。";

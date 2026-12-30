@@ -31,6 +31,11 @@ extension ScrollWheel {
     }
 
     func forwardManual(_ event: NSEvent) -> Result {
+        guard let input = Self.manualInput(event) else { return .ignored }
+        return forwardManual(at: input.point, delta: input.delta)
+    }
+
+    static func manualInput(_ event: NSEvent) -> (point: CGPoint, delta: ScrollWheelDelta)? {
         guard event.type == .scrollWheel, let wheel = event.cgEvent,
               let delta = ScrollWheelDelta(
                   continuous: wheel.getIntegerValueField(.scrollWheelEventIsContinuous) != 0,
@@ -39,8 +44,8 @@ extension ScrollWheel {
                   fixed: wheel.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1),
                   phase: wheel.getIntegerValueField(.scrollWheelEventScrollPhase),
                   momentum: wheel.getIntegerValueField(.scrollWheelEventMomentumPhase)
-              ) else { return .ignored }
-        return forwardManual(at: wheel.location, delta: delta)
+              ) else { return nil }
+        return (wheel.location, delta)
     }
 
     private static func post(_ target: ScrollWheelTarget, at point: CGPoint, delta: ScrollWheelDelta) -> Bool {

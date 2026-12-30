@@ -6,6 +6,36 @@ final class SelectionOverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    var blocksSelection = false
+    private var overlay: SelectionOverlayView? { contentView as? SelectionOverlayView }
+
+    override func resignKey() {
+        super.resignKey()
+        overlay?.scrollCapture?.lostFocus()
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if blocksSelection {
+            switch event.type {
+            case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+                 .otherMouseDown, .otherMouseUp, .scrollWheel: return
+            default: break
+            }
+        }
+        if let overlay {
+            if event.type == .keyDown, overlay.handleScrollKey(event) { return }
+            if overlay.scrollCapture != nil {
+                switch event.type {
+                case .scrollWheel: overlay.scrollWheel(with: event); return
+                case .rightMouseDown: overlay.rightMouseDown(with: event); return
+                case .rightMouseUp, .otherMouseDown, .otherMouseUp: return
+                default: break
+                }
+            }
+        }
+        super.sendEvent(event)
+    }
+
     init(frame: NSRect) {
         super.init(contentRect: frame,
                    styleMask: [.borderless, .nonactivatingPanel],
@@ -72,7 +102,11 @@ final class SelectionOverlayView: NSView {
     private lazy var pinButton = PinButton(.create, target: self, action: #selector(pinSelection))
     @objc private func pinSelection() { handleRegionAction(.pin) }
 
-    private lazy var regionToolbar = ShotToolbar(contents: .regionActions) { [weak self] action in
+    var onScroll: (() -> Void)?
+    weak var scrollCapture: ScrollRegionCapture?
+    private var scrollMessage: NSTextField?
+    private var messageTimer: Task<Void, Never>?
+    private lazy var regionToolbar = ShotToolbar(contents: .regionActions, regionScroll: onScroll != nil) { [weak self] action in
         self?.handleRegionAction(action)
     }
     private lazy var styles = ShapeStyleControls(compact: true) { [weak self] in self?.canvas?.setStyle($0) }
@@ -81,11 +115,12 @@ final class SelectionOverlayView: NSView {
         didSet {
             if let selectedPixels {
                 sizeControl.show(selectedPixels.size, newSelection: !adjustingSelection)
+                if showsRegionToolbar { updateToolbar() }
             }
         }
     }
     var pixelScale: CGFloat = 1
-    var board = NSPasteboard.general
+    lazy var board = NSPasteboard.general
 
     private var imageSize: CGSize { CGSize(width: image.width, height: image.height) }
     private lazy var sizeControl: SelectionSizeControl = {
@@ -105,6 +140,46 @@ final class SelectionOverlayView: NSView {
     }()
     var isEditingSelectionSize: Bool { sizeControl.isEditing }
     var isSelectionSizeDisabled: Bool { sizeControl.isDisabled }
+
+    private var offersScroll: Bool {
+        guard onScroll != nil, previewImage == nil, let selection, let selectedPixels else { return false }
+        return selection != bounds && selectedPixels.size != imageSize
+    }
+
+    var canStartScroll: Bool {
+        offersScroll && showsRegionToolbar && !adjustingSelection && !waitingForPin && !isSelectionSizeDisabled
+            && !isEditingSelectionSize && canvas?.textInput == nil && !(window?.firstResponder is NSTextView)
+            && canvas?.drawing != true && canvas?.adjustingStyle != true && window?.attachedSheet == nil
+    }
+
+    func showScrollMessage(_ message: String?) {
+        messageTimer?.cancel()
+        scrollMessage?.removeFromSuperview()
+        scrollMessage = nil
+        guard let message else { return }
+        let label = NSTextField(wrappingLabelWithString: message)
+        label.setAccessibilityIdentifier("scroll.failure")
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.alignment = .center
+        label.textColor = .white
+        label.backgroundColor = .init(white: 0.12, alpha: 0.96)
+        label.drawsBackground = true
+        addSubview(label)
+        scrollMessage = label
+        needsLayout = true
+        messageTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            self?.showScrollMessage(nil)
+        }
+    }
+
+    func handleScrollKey(_ event: NSEvent) -> Bool {
+        if let scrollCapture { return scrollCapture.keyDown(event) }
+        guard event.keyCode == 1, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              canStartScroll else { return false }
+        if !event.isARepeat { handleRegionAction(.scroll) }
+        return true
+    }
 
     private func commitSize(_ axis: SelectionSize.Axis, value: Int) {
         guard let pixels = selectedPixels, showsRegionToolbar, !adjustingSelection, !waitingForPin,
@@ -165,6 +240,9 @@ final class SelectionOverlayView: NSView {
                 addSubview(styles)
                 needsLayout = true
             }
+        case .scroll:
+            if canStartScroll { onScroll?() }
+            return
         case .pin:
             guard canvas?.drawing != true, canvas?.adjustingStyle != true else { return }
             onPin?()
@@ -181,7 +259,6 @@ final class SelectionOverlayView: NSView {
         case .output(let output):
             if canvas?.drawing != true { onOutput(output) }
             return
-        default: return
         }
         window?.makeFirstResponder(canvas ?? self)
         updateToolbar()
@@ -199,10 +276,14 @@ final class SelectionOverlayView: NSView {
         let dirty = canvas?.dirtyText == true
         let composing = canvas?.textInput?.hasMarkedText() == true
         pinButton.isEnabled = showsRegionToolbar && !waitingForPin && canvas?.drawing != true && !composing
+        regionToolbar.setRegionScrollVisible(offersScroll)
         regionToolbar.update(state: ShotToolbarState(selectedTool: canvas?.selectedTool,
                                                      canUndo: !composing && (dirty || markup?.canUndo == true),
                                                      canRedo: !composing && !dirty && markup?.canRedo == true,
-                                                     canOutput: showsRegionToolbar && canvas?.drawing != true))
+                                                     canScroll: offersScroll && !waitingForPin && !composing
+                                                         && canvas?.drawing != true,
+                                                     canOutput: showsRegionToolbar && canvas?.drawing != true),
+                             scrollToolTip: String(localized: "scroll.start", table: "ScrollCapture"))
     }
 
     var showsRegionToolbar = false {
@@ -225,6 +306,7 @@ final class SelectionOverlayView: NSView {
     var selection: CGRect? {
         didSet {
             needsDisplay = true
+            if oldValue != selection, scrollMessage != nil { showScrollMessage(nil) }
             if oldValue != selection, !adjustingSelection, let canvas {
                 canvas.removeFromSuperview()
                 styles.removeFromSuperview()
@@ -241,6 +323,7 @@ final class SelectionOverlayView: NSView {
     }
     var previewImage: CGImage? {
         didSet {
+            if showsRegionToolbar { updateToolbar(); needsLayout = true }
             needsDisplay = true
         }
     }
@@ -296,6 +379,12 @@ final class SelectionOverlayView: NSView {
         } else {
             visibleBounds = bounds
         }
+        if let scrollCapture {
+            scrollCapture.layout(selection: selection, visible: visibleBounds)
+            sizeControl.frame = SelectionSize.frame(size: sizeControl.frame.size, beside: selection,
+                                                    in: visibleBounds, avoiding: scrollCapture.preview.occupiedFrames)
+            return
+        }
         regionToolbar.frame = ShotToolbarLayout.frame(size: regionToolbar.preferredSize,
                                                        beside: selection, in: visibleBounds)
         pinButton.frame = PinPlacement.buttonFrame(for: selection, avoiding: regionToolbar.frame, in: visibleBounds)
@@ -332,6 +421,13 @@ final class SelectionOverlayView: NSView {
         if pinMode == .live, !pinNotice.isHidden { obstacles.append(pinNotice.frame) }
         sizeControl.frame = SelectionSize.frame(size: sizeControl.frame.size, beside: selection,
                                                 in: visibleBounds, avoiding: obstacles)
+        if let label = scrollMessage {
+            label.preferredMaxLayoutWidth = min(visibleBounds.width, ceil(label.attributedStringValue.size().width) + 16)
+            let size = CGSize(width: label.preferredMaxLayoutWidth, height: ceil(label.intrinsicContentSize.height) + 8)
+            let anchor = CGRect(x: visibleBounds.midX - size.width / 2, y: visibleBounds.maxY - 20, width: 0, height: 0)
+            label.frame = SelectionSize.frame(size: size, beside: anchor, in: visibleBounds,
+                                              avoiding: obstacles + [sizeControl.frame])
+        }
     }
 
     override func updateTrackingAreas() {
@@ -346,6 +442,19 @@ final class SelectionOverlayView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        if isSelectionSizeDisabled, let selection, scrollCapture != nil {
+            // A fully transparent hole in a nonopaque panel lets pointer
+            // events through to the application underneath.
+            NSColor.black.withAlphaComponent(0.18).setFill()
+            dirtyRect.fill(using: .copy)
+            NSColor.black.withAlphaComponent(0.01).setFill()
+            selection.fill(using: .copy)
+            NSColor.white.setStroke()
+            let path = NSBezierPath(rect: selection)
+            path.lineWidth = 2
+            path.stroke()
+            return
+        }
         if let previewImage {
             NSColor.black.withAlphaComponent(0.78).setFill()
             bounds.fill(using: .sourceOver)
@@ -567,21 +676,37 @@ final class SelectionOverlayView: NSView {
         if adjustingSelection {
             adjust(to: convert(event.locationInWindow, from: nil))
             adjustment = nil
+            updateToolbar()
             window?.makeFirstResponder(canvas ?? self)
             return
         }
         onPointerUp(convert(event.locationInWindow, from: nil), event.modifierFlags.contains(.shift))
     }
 
+    override func scrollWheel(with event: NSEvent) {
+        guard let scrollCapture else { super.scrollWheel(with: event); return }
+        scrollCapture.wheel(event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let scrollCapture else { super.rightMouseDown(with: event); return }
+        scrollCapture.showMenu(at: convert(event.locationInWindow, from: nil))
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        guard scrollCapture == nil else { return }
         onPointerMove(convert(event.locationInWindow, from: nil))
     }
 
     override func flagsChanged(with event: NSEvent) {
+        guard scrollCapture == nil else { return }
         onShiftChanged(event.modifierFlags.contains(.shift))
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let scrollCapture, event.type == .keyDown, event.modifierFlags.contains(.command) {
+            return scrollCapture.keyDown(event)
+        }
         guard isEditingSelectionSize, let editor = window?.firstResponder as? NSTextView,
               event.modifierFlags.contains(.command) else { return super.performKeyEquivalent(with: event) }
         switch event.keyCode {
@@ -596,6 +721,11 @@ final class SelectionOverlayView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if handleScrollKey(event) { return }
+        if scrollCapture != nil || (event.keyCode == 1 && !event.modifierFlags.contains(.command)) {
+            super.keyDown(with: event)
+            return
+        }
         guard !isEditingSelectionSize else { return }
         if waitingForPin || isSelectionSizeDisabled {
             if event.keyCode == 53 { onCancel() }
@@ -605,6 +735,7 @@ final class SelectionOverlayView: NSView {
             if event.keyCode == 53 {
                 onAdjustSelection?(adjustment.selection)
                 self.adjustment = nil
+                updateToolbar()
                 window?.makeFirstResponder(canvas ?? self)
             }
             return

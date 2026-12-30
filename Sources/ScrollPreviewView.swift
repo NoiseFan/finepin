@@ -6,6 +6,9 @@ final class ScrollPreviewView: NSView {
     let toolbar: ShotToolbar
     private(set) var image: CGImage?
     private(set) var previewFrame: CGRect = .zero
+    var occupiedFrames: [CGRect] {
+        [toolbar.frame, notice.frame, previewFrame].filter { !$0.isEmpty }
+    }
     private let notice = NSView()
     private let label = NSTextField(wrappingLabelWithString: "")
 
@@ -29,18 +32,19 @@ final class ScrollPreviewView: NSView {
     /// Send only accepted images. Status-only updates retain the last one.
     /// Begin each session with .preparing to discard the previous thumbnail.
     func update(state: ScrollPreviewState, acceptedImage: CGImage? = nil,
-                selection: CGRect, visibleBounds: CGRect) {
+                selection: CGRect, visibleBounds: CGRect, noticeOverride: String? = nil,
+                toolbarState: ShotToolbarState? = nil) {
         if state == .preparing {
             image = nil
         } else if let acceptedImage {
             image = acceptedImage
         }
 
-        let actions = state.toolbarState(hasImage: image != nil)
+        let actions = toolbarState ?? state.toolbarState(hasImage: image != nil)
         toolbar.update(state: actions, scrollToolTip: actions.canScroll ? state.modeTip : nil)
         toolbar.frame = ShotToolbarLayout.frame(size: toolbar.preferredSize, beside: selection, in: visibleBounds)
 
-        if let message = state.notice {
+        if let message = noticeOverride ?? state.notice {
             notice.isHidden = false
             label.stringValue = message
             let width = min(visibleBounds.width, ceil(label.attributedStringValue.size().width) + 24)
