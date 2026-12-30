@@ -10,7 +10,6 @@ final class RegionCaptureController: NSObject {
     private var snapshots: [CGDirectDisplayID: CGImage] = [:]
     private var displaySignatures: [CGDirectDisplayID: PinDisplaySignature] = [:]
     private var displaySnapshots: [CGDirectDisplayID: DisplaySnapshot] = [:]
-    private var lastSelectionStore = LastSelectionStore()
     private var selectedDisplay: CGDirectDisplayID?
     private var selectedRect: CGRect?
     private var savePanel: NSSavePanel?
@@ -242,9 +241,9 @@ final class RegionCaptureController: NSObject {
                 guard let self, let panel, self.isCurrentSession(token) else { return }
                 self.pinSelection(on: panel)
             }
-            view.onAdjustSelection = { [weak self, weak panel] rect in
+            view.onAdjustSelection = { [weak self, weak panel] rect, update in
                 guard let self, self.isCurrentSession(token) else { return }
-                self.updateSelection(rect, on: panel)
+                self.updateSelection(rect, on: panel, update: update)
             }
             view.pixelScale = screen.scale
             view.board = regionClipboard
@@ -300,7 +299,8 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    private func updateSelection(_ rect: CGRect, on panel: SelectionOverlayPanel?, isFinal: Bool = true) {
+    private func updateSelection(_ rect: CGRect, on panel: SelectionOverlayPanel?,
+                                 update: SelectionOverlayView.SelectionUpdate = .committed) {
         guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         let nextRect = rect.standardized.intersection(view.bounds)
         guard nextRect.width > 0, nextRect.height > 0 else {
@@ -312,7 +312,7 @@ final class RegionCaptureController: NSObject {
         guard let lastSelection = makeLastSelection(selection: nextRect, in: view.bounds),
               let pixels = pixelRect(for: nextRect, in: view.bounds),
               !view.adjustingSelection || view.canvas == nil || view.canvas?.document?.recrop(to: pixels) == true,
-              captureSession.select(lastSelection) else {
+              captureSession.select(lastSelection, isPreview: update != .committed) else {
             selectedDisplay = previousDisplay
             return
         }
@@ -324,8 +324,8 @@ final class RegionCaptureController: NSObject {
             if $0 !== panel { otherView.selection = nil }
         }
         view.selection = selectedRect
-        view.selectedPixels = isFinal ? pixels : nil
-        view.showsRegionToolbar = isFinal
+        view.selectedPixels = update == .dragPreview ? nil : pixels
+        view.showsRegionToolbar = update != .dragPreview
         hideAllMagnifiers()
         panel.orderFrontRegardless()
     }
@@ -354,7 +354,7 @@ final class RegionCaptureController: NSObject {
     private func moveWindowPointer(to point: CGPoint, on panel: SelectionOverlayPanel?) {
         guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
         if let rect = windowSelectionController?.movePointer(to: point, displayID: view.displayID) {
-            updateSelection(rect, on: panel, isFinal: false)
+            updateSelection(rect, on: panel, update: .dragPreview)
             return
         }
         guard selectedRect == nil else { return }
@@ -761,7 +761,7 @@ final class RegionCaptureController: NSObject {
               let view = panel.contentView as? SelectionOverlayView,
               panel.firstResponder === view,
               let display = displaySnapshots[view.displayID],
-              let candidate = lastSelectionStore.restoreCandidate(for: display) else { return }
+              let candidate = captureSession.restoreCandidate(for: display) else { return }
         let pixels = CGRect(x: candidate.x, y: candidate.y, width: candidate.width, height: candidate.height)
         let image = CGSize(width: display.pixelWidth, height: display.pixelHeight)
         updateSelection(SelectionSize.points(for: pixels, in: view.bounds, image: image), on: panel)
@@ -820,8 +820,7 @@ final class RegionCaptureController: NSObject {
     }
 
     private func finishOutput(_ output: RegionCaptureOutput) {
-        guard let selection = captureSession.selection, captureSession.succeed(output) else { return }
-        lastSelectionStore.commitSuccessfulOutput(selection)
+        guard captureSession.succeed(output) else { return }
         endSession()
     }
 
@@ -976,9 +975,6 @@ final class RegionCaptureController: NSObject {
                     self.showEditorFailure(on: panel)
                 }
                 return
-            }
-            if self.pendingWindowCaptureImage == nil, let selection = self.captureSession.selection {
-                self.lastSelectionStore.commitSuccessfulOutput(selection)
             }
             let originalApplication = self.clearSessionState()
             candidate.onClose = { [weak self, weak candidate] in
@@ -1155,7 +1151,7 @@ extension RegionCaptureController {
 
 extension RegionCaptureController {
     private func pinSelection(on panel: SelectionOverlayPanel) {
-        guard case .selected(let selection) = captureSession.phase, acceptsSelectionInput,
+        guard case .selected = captureSession.phase, acceptsSelectionInput,
               let view = panel.contentView as? SelectionOverlayView, selectedDisplay == view.displayID,
               view.showsRegionToolbar, !view.adjustingSelection, panel.attachedSheet == nil,
               view.canvas?.drawing != true, view.canvas?.textInput == nil,
@@ -1177,7 +1173,7 @@ extension RegionCaptureController {
                                      imageSize: CGSize(width: view.image.width, height: view.image.height),
                                      selection: pixels, signature: displaySignatures[view.displayID]) else { return }
         if sessionMode == .live {
-            beginLivePin(source: source, document: document, placement: placement, panel: panel, selection: selection)
+            beginLivePin(source: source, document: document, placement: placement, panel: panel)
             return
         }
         guard let frame = PinFrame(document), showPin(frame, placement: placement, screen: screen, source: source) else {
@@ -1186,12 +1182,11 @@ extension RegionCaptureController {
             alert.beginSheetModal(for: panel)
             return
         }
-        lastSelectionStore.commitSuccessfulOutput(selection)
         endSession()
     }
 
     private func beginLivePin(source: PinSource, document: EditorDocument, placement: PinPlacement,
-                              panel: SelectionOverlayPanel, selection: LastSelection) {
+                              panel: SelectionOverlayPanel) {
         let token = sessionToken
         let session = LivePinSession(source: source, markup: document.markup.redactionsOnly(),
                                      scale: document.scale, stream: makeStream(source))
@@ -1219,7 +1214,6 @@ extension RegionCaptureController {
                 return
             }
             self.pendingLive = nil
-            self.lastSelectionStore.commitSuccessfulOutput(selection)
             self.endSession()
         }
         session.start()

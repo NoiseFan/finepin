@@ -133,7 +133,8 @@ extension ScrollRegionSmoke {
         let crop = view.selectedPixels!
         let original = view.image.cropping(to: crop)!
         let originalPNG = ScreenshotFile.rasterOnlyPNG(original.screenshotPNG()!)!
-        view.onAdjustSelection = { [unowned view] next in
+        view.onAdjustSelection = { [unowned view] next, update in
+            precondition(update == .adjustmentPreview)
             view.selection = next
             view.selectedPixels = SelectionSize.pixels(for: next, in: screen, image: signature.pixels)
         }
