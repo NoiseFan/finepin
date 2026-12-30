@@ -17,6 +17,7 @@ final class EditorCanvas: NSView {
     var selectedTool: ShotToolbarTool? {
         guard toolActive, let document else { return nil }
         switch document.markup.tool {
+        case .mosaic: return .mosaic
         case .text: return .text
         case .arrow: return .arrow
         default: return .rectangle
@@ -24,10 +25,11 @@ final class EditorCanvas: NSView {
     }
 
     func select(_ tool: ShotToolbarTool) {
-        guard [.rectangle, .arrow, .text].contains(tool), finishText() else { return }
+        guard [.rectangle, .arrow, .text, .mosaic].contains(tool),
+              let selected = AnnotationHandoff.Tool(rawValue: tool.rawValue), finishText() else { return }
         cancelStroke()
         toolActive = tool != selectedTool
-        document?.markup.tool = tool == .text ? .text : (tool == .arrow ? .arrow : .rectangle)
+        document?.markup.tool = selected
         document?.markup.selected = nil
         window?.invalidateCursorRects(for: self)
         onChange?()
@@ -71,7 +73,7 @@ final class EditorCanvas: NSView {
         guard !drawing, let viewport else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard viewport.frame.contains(point) else { return }
-        switch document?.markup.hit(at: viewport.pixel(at: point), scale: viewport.scale, imageSize: document?.size) {
+        switch document?.markup.hit(at: viewport.pixel(at: point), scale: viewport.scale, imageSize: document?.size, toolActive: toolActive) {
         case .move(let i):
             if document?.markup.marks[i].text != nil { NSCursor.iBeam.set() } else { NSCursor.openHand.set() }
         case .resize(_, .rectangle(.left)), .resize(_, .rectangle(.right)): NSCursor.resizeLeftRight.set()
@@ -85,7 +87,7 @@ final class EditorCanvas: NSView {
         guard let hit = super.hitTest(point) else { return nil }
         if embedded && !toolActive, let viewport {
             let pixel = viewport.pixel(at: convert(point, from: superview))
-            if document?.markup.hit(at: pixel, scale: viewport.scale, imageSize: document?.size) == nil { return nil }
+            if document?.markup.hit(at: pixel, scale: viewport.scale, imageSize: document?.size, toolActive: toolActive) == nil { return nil }
         }
         return hit
     }
@@ -102,6 +104,9 @@ final class EditorCanvas: NSView {
         document?.draw(in: context, gesture: gesture, selectionScale: viewport.scale, includeImage: !embedded,
                        editingID: textInput?.originalID, stylePreview: textPreview)
         context.restoreGState()
+        if embedded, let overlay = superview as? SelectionOverlayView {
+            overlay.drawSelectionHandles(in: bounds)
+        }
         if let textInput {
             let border = NSBezierPath(rect: textInput.frame.insetBy(dx: 0.5, dy: 0.5))
             border.setLineDash([4, 3], count: 2, phase: 0)
@@ -118,7 +123,7 @@ final class EditorCanvas: NSView {
         guard viewport.frame.contains(point) else { return }
         let pixel = viewport.pixel(at: point)
         let size = document!.size
-        let hit = document!.markup.hit(at: pixel, scale: viewport.scale, imageSize: size)
+        let hit = document!.markup.hit(at: pixel, scale: viewport.scale, imageSize: size, toolActive: toolActive)
         if let index = hit?.index, document!.markup.marks[index].text != nil {
             if event.clickCount >= 2 || selectedTool == .text || !toolActive {
                 chooseText(index, editAt: event.clickCount >= 2 ? event.locationInWindow : nil)
@@ -133,7 +138,8 @@ final class EditorCanvas: NSView {
         }
         let canCreate = toolActive && selectedTool != .text
         gesture = ShapeGesture(at: pixel, scale: viewport.scale, markup: &document!.markup,
-                               canCreate: canCreate, imageSize: size, overText: pendingTextTap != nil)
+                               canCreate: canCreate, imageSize: size, overText: pendingTextTap != nil,
+                               toolActive: toolActive)
         onChange?()
     }
 
@@ -157,8 +163,14 @@ final class EditorCanvas: NSView {
             cancelStroke()
             chooseText(index, editAt: nil)
         } else {
-            gesture?.commit(to: &document!.markup)
+            let source = document!.mosaic
+            let committed = gesture?.commit(to: &document!.markup, source: source)
             cancelStroke()
+            if committed == false, let window {
+                let alert = NSAlert()
+                alert.messageText = String(localized: "mosaic.render.failure")
+                alert.beginSheetModal(for: window)
+            }
         }
     }
 

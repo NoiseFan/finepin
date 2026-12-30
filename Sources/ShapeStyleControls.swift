@@ -8,6 +8,7 @@ final class ShapeStyleControls: NSView {
     private let widthLabel = NSTextField(labelWithString: "")
     var tracking: ((Bool) -> Void)?
     private var textMode = false
+    private var mosaicMode = false
     private let slider = ShapeSizeSlider(value: log(4.0), minValue: 0, maxValue: log(9999.0), target: nil, action: nil)
     private let dial = WidthDial()
     private var swatches: [Swatch] = []
@@ -15,7 +16,10 @@ final class ShapeStyleControls: NSView {
     private var style = ShapeStyle()
 
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { compact ? NSSize(width: 166, height: 56) : NSSize(width: 334, height: 34) }
+    override var intrinsicContentSize: NSSize {
+        if compact { return NSSize(width: mosaicMode ? 64 : 166, height: 56) }
+        return NSSize(width: mosaicMode ? 260 : 334, height: 34)
+    }
 
     init(compact: Bool, change: @escaping (ShapeStyle) -> Void) {
         self.compact = compact
@@ -75,26 +79,41 @@ final class ShapeStyleControls: NSView {
     func update(_ style: ShapeStyle, tool: AnnotationHandoff.Tool = .rectangle) {
         self.style = style
         textMode = tool == .text
+        if mosaicMode != (tool == .mosaic) {
+            mosaicMode = tool == .mosaic
+            invalidateIntrinsicContentSize()
+        }
         dial.textMode = textMode
-        sizeTitle.isHidden = !textMode
+        dial.range = mosaicMode ? MosaicSource.sizes : (textMode ? 8...144 : 1...9999)
+        sizeTitle.isHidden = !textMode && !mosaicMode
+        sizeTitle.frame = mosaicMode ? NSRect(x: 8, y: 9, width: 90, height: 18) : NSRect(x: 185, y: 9, width: 54, height: 18)
         slider.frame = textMode ? NSRect(x: 234, y: 6, width: 55, height: 22) : NSRect(x: 244, y: 6, width: 80, height: 22)
         widthLabel.frame = textMode ? NSRect(x: 281, y: 9, width: 46, height: 18) : NSRect(x: 185, y: 9, width: 53, height: 18)
         dial.toolTip = textMode ? String(localized: "toolbar.fontSize.drag") : String(localized: "shape.width.drag")
-        let title = textMode ? String(localized: "toolbar.fontSize") : String(localized: "shape.width")
+        if mosaicMode {
+            slider.frame = NSRect(x: 100, y: 6, width: 103, height: 22)
+            widthLabel.frame = NSRect(x: 204, y: 9, width: 46, height: 18)
+            dial.toolTip = String(localized: "mosaic.size.drag")
+        }
+        let title = mosaicMode ? String(localized: "mosaic.size")
+            : (textMode ? String(localized: "toolbar.fontSize") : String(localized: "shape.width"))
+        sizeTitle.stringValue = title
         slider.setAccessibilityLabel(title)
         dial.setAccessibilityLabel(title)
-        slider.minValue = textMode ? 8 : 0
-        slider.maxValue = textMode ? 144 : log(9999.0)
+        slider.tracksPixels = mosaicMode
+        slider.minValue = mosaicMode ? 4 : (textMode ? 8 : 0)
+        slider.maxValue = mosaicMode ? 64 : (textMode ? 144 : log(9999.0))
         slider.setAccessibilityIdentifier("\(tool.rawValue).width")
         dial.setAccessibilityIdentifier("\(tool.rawValue).width")
         for (i, swatch) in swatches.enumerated() {
+            swatch.isHidden = mosaicMode
             swatch.setAccessibilityIdentifier("\(tool.rawValue).\(names[i])")
             swatch.chosen = swatch.tag == style.rgb
             swatch.setAccessibilityValue(swatch.chosen ? String(localized: "toolbar.selected") : nil)
         }
         dial.width = style.width
         widthLabel.stringValue = "\(style.width) " + (textMode ? "pt" : "px")
-        slider.doubleValue = textMode ? Double(style.width) : log(Double(style.width))
+        slider.doubleValue = textMode || mosaicMode ? Double(style.width) : log(Double(style.width))
         slider.setAccessibilityValueDescription(widthLabel.stringValue)
     }
 
@@ -103,7 +122,7 @@ final class ShapeStyleControls: NSView {
     }
 
     @objc private func slide(_ slider: NSSlider) {
-        if textMode { setWidth(Int(slider.doubleValue.rounded())) }
+        if textMode || mosaicMode { setWidth(Int(slider.doubleValue.rounded())) }
         else { setWidth(min(9999, max(1, Int(exp(slider.doubleValue).rounded())))) }
     }
     private func setWidth(_ width: Int) { change(ShapeStyle(rgb: style.rgb, width: width)) }
@@ -129,9 +148,39 @@ private final class Swatch: NSButton {
 
 private final class ShapeSizeSlider: NSSlider {
     var tracking: ((Bool) -> Void)?
+    var tracksPixels = false
+    private var knobOffset: CGFloat?
+
     override func mouseDown(with event: NSEvent) {
         tracking?(true)
-        super.mouseDown(with: event)
+        guard tracksPixels, let cell = cell as? NSSliderCell else {
+            super.mouseDown(with: event)
+            tracking?(false)
+            return
+        }
+        // Keep the native control for keyboard and accessibility. Track
+        // pointer events explicitly to deliver integral steps during a drag.
+        let knob = cell.knobRect(flipped: isFlipped)
+        let point = convert(event.locationInWindow, from: nil)
+        knobOffset = knob.contains(point) ? point.x - knob.midX : 0
+        if !knob.contains(point) { mouseDragged(with: event) }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let knobOffset, let cell = cell as? NSSliderCell else { return }
+        let width = cell.knobRect(flipped: isFlipped).width
+        let x = convert(event.locationInWindow, from: nil).x - knobOffset - width / 2
+        let fraction = min(1, max(0, x / max(1, bounds.width - width)))
+        let next = (minValue + fraction * (maxValue - minValue)).rounded()
+        guard next != doubleValue else { return }
+        doubleValue = next
+        sendAction(action, to: target)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard knobOffset != nil else { return }
+        mouseDragged(with: event)
+        knobOffset = nil
         tracking?(false)
     }
 }
@@ -139,6 +188,7 @@ private final class ShapeSizeSlider: NSSlider {
 private final class WidthDial: NSView {
     var tracking: ((Bool) -> Void)?
     var textMode = false
+    var range = 1...9999
     private var units: String { textMode ? "pt" : "px" }
     var width = 4 { didSet { needsDisplay = true; setAccessibilityValue("\(width) \(units)") } }
     var change: ((Int) -> Void)?
@@ -159,8 +209,8 @@ private final class WidthDial: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    override func accessibilityPerformIncrement() -> Bool { change?(min(width + 1, textMode ? 144 : 9999)); return true }
-    override func accessibilityPerformDecrement() -> Bool { change?(max(width - 1, textMode ? 8 : 1)); return true }
+    override func accessibilityPerformIncrement() -> Bool { change?(min(width + 1, range.upperBound)); return true }
+    override func accessibilityPerformDecrement() -> Bool { change?(max(width - 1, range.lowerBound)); return true }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -169,7 +219,7 @@ private final class WidthDial: NSView {
         guard let start else { return }
         let point = event.locationInWindow
         let next = ShapeStyle.draggedWidth(from: start.width, dx: point.x - start.point.x, dy: start.point.y - point.y)
-        change?(textMode ? min(144, max(8, next)) : next)
+        change?(min(range.upperBound, max(range.lowerBound, next)))
     }
     override func mouseUp(with event: NSEvent) { start = nil; tracking?(false) }
 

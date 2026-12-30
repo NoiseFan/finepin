@@ -22,11 +22,15 @@ enum RectangleHandle: CaseIterable {
         CGPoint(x: rect.midX + rect.width * x / 2, y: rect.midY + rect.height * y / 2)
     }
 
-    func resized(_ rect: CGRect, delta: CGSize, constrained: Bool) -> CGRect {
+    func resized(_ rect: CGRect, delta: CGSize, constrained: Bool, allowFlip: Bool = true) -> CGRect {
         let moving = point(in: rect)
         let fixed = CGPoint(x: moving.x - x * rect.width, y: moving.y - y * rect.height)
-        let dx = moving.x + delta.width - fixed.x
-        let dy = moving.y + delta.height - fixed.y
+        var dx = moving.x + delta.width - fixed.x
+        var dy = moving.y + delta.height - fixed.y
+        if !allowFlip {
+            dx = x * max(1, x * dx)
+            dy = y * max(1, y * dy)
+        }
         var width = x == 0 ? rect.width : max(1, abs(dx))
         var height = y == 0 ? rect.height : max(1, abs(dy))
         if constrained && x != 0 && y != 0 {
@@ -64,24 +68,34 @@ struct ShapeGesture {
     let start: CGPoint
     let scale: CGFloat
     let imageWidth: CGFloat
+    private let bounds: CGRect?
+    private let mosaicBlock: Int?
     private(set) var last: CGPoint
     private(set) var preview: ShapeMark?
 
     init?(at start: CGPoint, scale: CGFloat, markup: inout ShapeMarkup, canCreate: Bool,
-          imageSize: CGSize? = nil, overText: Bool = false) {
-        let hit = overText ? nil : markup.hit(at: start, scale: scale, imageSize: imageSize)
+          imageSize: CGSize? = nil, overText: Bool = false, toolActive: Bool = true) {
+        let hit = overText ? nil : markup.hit(at: start, scale: scale, imageSize: imageSize, toolActive: toolActive)
         markup.selected = hit?.index
         guard canCreate || hit != nil else { return nil }
         self.start = start
         last = start
         self.scale = scale
         imageWidth = imageSize?.width ?? 0
+        bounds = imageSize.map { CGRect(origin: .zero, size: $0) }
         target = hit ?? .create
+        mosaicBlock = hit == nil && markup.tool == .mosaic ? markup.style.width : nil
     }
 
     mutating func update(to point: CGPoint, shift: Bool, markup: ShapeMarkup) {
         last = point
         let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
+        if let mosaicBlock {
+            let rect = CGRect(origin: start, size: delta).standardized
+            let clipped = bounds.map { $0.intersection(rect) } ?? rect
+            preview = clipped.isEmpty ? nil : ShapeMark(mosaic: clipped.integral, block: mosaicBlock)
+            return
+        }
         guard hypot(delta.width, delta.height) * scale >= 2 else { preview = nil; return }
         switch target {
         case .create:
@@ -100,6 +114,9 @@ struct ShapeGesture {
         case .resize(let index, let handle):
             let mark = markup.marks[index]
             switch (mark.geometry, handle) {
+            case (.mosaic(let rect), .rectangle(let point)):
+                let resized = point.resized(rect, delta: delta, constrained: shift, allowFlip: false)
+                preview = ShapeMark(mosaic: resized.integral, block: mark.style.width)
             case (.rectangle(let rect), .rectangle(let point)):
                 preview = ShapeMark(rect: point.resized(rect, delta: delta, constrained: shift), style: mark.style)
             case (.arrow(let arrow), .arrow(let endpoint)):
@@ -110,7 +127,11 @@ struct ShapeGesture {
         }
     }
 
-    func commit(to markup: inout ShapeMarkup) {
-        if let preview { markup.commit(preview, replacing: target.index) }
+    @discardableResult
+    func commit(to markup: inout ShapeMarkup, source: MosaicSource? = nil) -> Bool {
+        guard let preview else { return true }
+        if case .mosaic = preview.geometry, source?.grid(for: preview.style.width) == nil { return false }
+        markup.commit(preview, replacing: target.index)
+        return true
     }
 }

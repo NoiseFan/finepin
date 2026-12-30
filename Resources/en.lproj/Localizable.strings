@@ -41,6 +41,9 @@
 "toolbar.tool.pen" = "Pen";
 "toolbar.tool.highlighter" = "Highlighter";
 "toolbar.tool.mosaic" = "Mosaic";
+"mosaic.size" = "Pixel block size";
+"mosaic.size.drag" = "Drag right or down to increase, left or up to decrease the pixel block size.";
+"mosaic.render.failure" = "The mosaic could not be applied. Please try drawing it again.";
 "toolbar.tool.regionHighlight" = "Region highlight";
 "toolbar.tool.text" = "Text";
 "toolbar.tool.number" = "Number";

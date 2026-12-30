@@ -20,6 +20,7 @@ struct ShapeStyle: Codable, Equatable {
 struct ShapeMark: Codable, Equatable {
     enum Geometry: Equatable {
         case rectangle(CGRect)
+        case mosaic(CGRect)
         case arrow(ArrowGeometry)
         case text(TextAnnotation)
     }
@@ -30,6 +31,11 @@ struct ShapeMark: Codable, Equatable {
     init(rect: CGRect, style: ShapeStyle) {
         self.geometry = .rectangle(rect)
         self.style = style
+    }
+
+    init(mosaic rect: CGRect, block: Int) {
+        geometry = .mosaic(rect)
+        style = ShapeStyle(width: block)
     }
 
     init(arrow: ArrowGeometry, style: ShapeStyle) {
@@ -49,18 +55,19 @@ struct ShapeMark: Codable, Equatable {
 
     // Keep the existing rectangle history encoding readable without fabricating
     // a bounding rectangle for a directed segment.
-    private enum CodingKeys: CodingKey { case rect, arrow, text, style }
+    private enum CodingKeys: CodingKey { case rect, arrow, text, mosaic, style }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         style = try container.decode(ShapeStyle.self, forKey: .style)
-        if container.contains(.text) {
-            guard !container.contains(.rect), !container.contains(.arrow) else {
-                throw AnnotationHandoff.ValidationError.invalidHistory
-            }
+        guard [.rect, .arrow, .text, .mosaic].filter(container.contains).count == 1 else {
+            throw AnnotationHandoff.ValidationError.invalidHistory
+        }
+        if container.contains(.mosaic) {
+            geometry = try .mosaic(container.decode(CGRect.self, forKey: .mosaic))
+        } else if container.contains(.text) {
             geometry = try .text(container.decode(TextAnnotation.self, forKey: .text))
         } else if container.contains(.arrow) {
-            guard !container.contains(.rect) else { throw AnnotationHandoff.ValidationError.invalidHistory }
             geometry = try .arrow(container.decode(ArrowGeometry.self, forKey: .arrow))
         } else {
             geometry = try .rectangle(container.decode(CGRect.self, forKey: .rect))
@@ -71,6 +78,7 @@ struct ShapeMark: Codable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(style, forKey: .style)
         switch geometry {
+        case .mosaic(let rect): try container.encode(rect, forKey: .mosaic)
         case .rectangle(let rect): try container.encode(rect, forKey: .rect)
         case .text(let text): try container.encode(text, forKey: .text)
         case .arrow(let arrow): try container.encode(arrow, forKey: .arrow)
@@ -78,14 +86,16 @@ struct ShapeMark: Codable, Equatable {
     }
 
     var rect: CGRect? {
-        if case .rectangle(let rect) = geometry { return rect }
-        return nil
+        switch geometry {
+        case .rectangle(let rect), .mosaic(let rect): rect
+        default: nil
+        }
     }
 
     var handles: [(CGPoint, ShapeGesture.Handle)] {
         switch geometry {
         case .text: []
-        case .rectangle(let rect):
+        case .rectangle(let rect), .mosaic(let rect):
             RectangleHandle.allCases.map { ($0.point(in: rect), .rectangle($0)) }
         case .arrow(let arrow):
             [(arrow.start, .arrow(.start)), (arrow.end, .arrow(.end))]
@@ -94,7 +104,12 @@ struct ShapeMark: Codable, Equatable {
 
     func offset(by delta: CGSize) -> Self {
         switch geometry {
-        case .text: self
+        case .text(let text):
+            Self(text: TextAnnotation(id: text.id,
+                                      origin: CGPoint(x: text.origin.x + delta.width, y: text.origin.y + delta.height),
+                                      content: text.content, scale: text.scale), style: style)
+        case .mosaic(let rect):
+            Self(mosaic: rect.offsetBy(dx: delta.width.rounded(), dy: delta.height.rounded()), block: style.width)
         case .rectangle(let rect): Self(rect: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
         case .arrow(let arrow): Self(arrow: arrow.offset(by: delta), style: style)
         }
@@ -105,17 +120,45 @@ struct ShapeMark: Codable, Equatable {
         switch geometry {
         case .text(let text): return text.valid && (8...144).contains(style.width)
         case .arrow(let arrow): return arrow.valid
+        case .mosaic(let rect):
+            guard MosaicSource.sizes.contains(style.width), rect == rect.integral else { return false }
+            fallthrough
         case .rectangle(let rect):
             return rect.width > 0 && rect.height > 0 && rect == rect.standardized
                 && [rect.minX, rect.maxX, rect.minY, rect.maxY].allSatisfy(\.isFinite)
         }
     }
 
-    func hits(_ point: CGPoint, tolerance: CGFloat) -> Bool {
-        let radius = max(CGFloat(style.width) / 2, tolerance)
+    func hiddenByCrop(_ size: CGSize?) -> Bool {
+        guard let size else { return false }
+        let crop = CGRect(origin: .zero, size: size)
+        let width = CGFloat(style.width)
+        switch geometry {
+        case .mosaic(let rect):
+            return rect.intersection(crop).isEmpty
+        case .text(let text):
+            return text.bounds(style: style).intersection(crop).isEmpty
+        case .rectangle(let rect):
+            // A crop entirely inside a hollow rectangle sees none of its stroke.
+            let outer = rect.insetBy(dx: -width / 2, dy: -width / 2)
+            if outer.intersection(crop).isEmpty { return true }
+            return min(rect.width, rect.height) > width && rect.insetBy(dx: width / 2, dy: width / 2).contains(crop)
+        case .arrow(let arrow):
+            if crop.contains(arrow.start) || crop.contains(arrow.end) { return false }
+            let stroke = arrow.path.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .miter, miterLimit: 10)
+            return !stroke.intersects(CGPath(rect: crop, transform: nil))
+        }
+    }
+
+    func hits(_ point: CGPoint, tolerance: CGFloat, toolActive: Bool = true) -> Bool {
         if case .text(let text) = geometry { return text.bounds(style: style).contains(point) }
+        var radius = max(CGFloat(style.width) / 2, tolerance)
         if case .arrow(let arrow) = geometry { return arrow.hits(point, radius: radius) }
-        guard case .rectangle(let rect) = geometry else { return false }
+        guard let rect else { return false }
+        if case .mosaic = geometry {
+            if !toolActive, rect.contains(point) { return true }
+            radius = tolerance * 1.5
+        }
         let dx = min(abs(point.x - rect.minX), abs(point.x - rect.maxX))
         let dy = min(abs(point.y - rect.minY), abs(point.y - rect.maxY))
         return point.x >= rect.minX - radius && point.x <= rect.maxX + radius
@@ -138,6 +181,7 @@ struct ShapeMarkup {
         let style: ShapeStyle
         let arrowStyle: ShapeStyle?
         let textStyle: ShapeStyle?
+        let mosaicBlock: Int?
         let tool: AnnotationHandoff.Tool?
         let selected: Int?
     }
@@ -149,12 +193,14 @@ struct ShapeMarkup {
     private var rectangleStyle = ShapeStyle()
     private var arrowStyle = ShapeStyle()
     private var textStyle = ShapeStyle(width: 24)
+    private var mosaicBlock = MosaicSource.initialSize
     var tool: AnnotationHandoff.Tool = .rectangle
     var style: ShapeStyle {
         get {
             switch tool {
             case .arrow: arrowStyle
             case .text: textStyle
+            case .mosaic: ShapeStyle(width: mosaicBlock)
             default: rectangleStyle
             }
         }
@@ -162,9 +208,13 @@ struct ShapeMarkup {
             switch tool {
             case .arrow: arrowStyle = newValue
             case .text: textStyle = newValue
+            case .mosaic: mosaicBlock = min(64, max(4, newValue.width))
             default: rectangleStyle = newValue
             }
         }
+    }
+    var hasMosaic: Bool {
+        marks.contains { if case .mosaic = $0.geometry { true } else { false } }
     }
     var canUndo: Bool { cursor > 0 }
     var canRedo: Bool { cursor < changes.count }
@@ -194,9 +244,10 @@ struct ShapeMarkup {
             rectangleStyle = payload.style
             arrowStyle = payload.arrowStyle ?? ShapeStyle()
             textStyle = payload.textStyle ?? ShapeStyle(width: 24)
+            mosaicBlock = payload.mosaicBlock ?? MosaicSource.initialSize
             tool = payload.tool ?? .rectangle
             guard rectangleStyle.valid, arrowStyle.valid, textStyle.valid, (8...144).contains(textStyle.width),
-                  [.rectangle, .arrow, .text].contains(tool),
+                  MosaicSource.sizes.contains(mosaicBlock), [.rectangle, .arrow, .text, .mosaic].contains(tool),
                   style.rgb == rgb else { throw invalid }
             selection = payload.selected
         }
@@ -216,7 +267,7 @@ struct ShapeMarkup {
 
     func history() throws -> AnnotationHandoff.History {
         let payload = Payload(changes: changes, style: rectangleStyle, arrowStyle: arrowStyle,
-                              textStyle: textStyle, tool: tool, selected: selected)
+                              textStyle: textStyle, mosaicBlock: mosaicBlock, tool: tool, selected: selected)
         return try .init(revision: UInt64(changes.count), undoCount: cursor, redoCount: changes.count - cursor,
                          encodedAnnotations: JSONEncoder().encode(payload))
     }
@@ -228,6 +279,12 @@ struct ShapeMarkup {
         changes.removeSubrange(cursor...)
         changes.append(Change(index: index ?? marks.count, before: previous, after: mark))
         redo()
+    }
+
+    mutating func clearHiddenSelection(in size: CGSize) {
+        if let selected, !marks.indices.contains(selected) || marks[selected].hiddenByCrop(size) {
+            self.selected = nil
+        }
     }
 
     mutating func deleteSelection() {
@@ -258,8 +315,18 @@ struct ShapeMarkup {
         }
     }
 
-    func hit(at point: CGPoint, scale: CGFloat, imageSize: CGSize? = nil) -> ShapeGesture.Target? {
-        if let selected {
+    /// A crop change moves the coordinate origin, never the annotation on the
+    /// original screenshot. Translate undo and redo as well, including hidden marks.
+    mutating func translateOrigin(by delta: CGSize) {
+        guard delta != .zero else { return }
+        changes = changes.map {
+            Change(index: $0.index, before: $0.before?.offset(by: delta), after: $0.after?.offset(by: delta))
+        }
+        marks = marks.map { $0.offset(by: delta) }
+    }
+
+    func handle(at point: CGPoint, scale: CGFloat, imageSize: CGSize?) -> ShapeGesture.Target? {
+        if let selected, !marks[selected].hiddenByCrop(imageSize) {
             // Small rectangles have overlapping targets. Prefer the closest
             // visible center and retain the first handle only for exact ties.
             var nearest: ShapeGesture.Handle?
@@ -277,9 +344,14 @@ struct ShapeMarkup {
             }
             if let nearest { return .resize(selected, nearest) }
         }
+        return nil
+    }
+
+    func hit(at point: CGPoint, scale: CGFloat, imageSize: CGSize? = nil, toolActive: Bool = true) -> ShapeGesture.Target? {
+        if let handle = handle(at: point, scale: scale, imageSize: imageSize) { return handle }
         for tolerance in [CGFloat.zero, 4 / scale] {
-            if let index = marks.indices.reversed().first(where: { marks[$0].hits(point, tolerance: tolerance) }) {
-                return .move(index)
+            for index in marks.indices.reversed() where !marks[index].hiddenByCrop(imageSize) {
+                if marks[index].hits(point, tolerance: tolerance, toolActive: toolActive) { return .move(index) }
             }
         }
         return nil

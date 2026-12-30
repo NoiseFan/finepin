@@ -181,6 +181,10 @@ final class RegionCaptureController: NSObject {
                                                 guard self.savePanel == nil, !self.captureSession.canRetry else { return }
                                                 self.cancelSession()
                                             })
+            view.onAdjustSelection = { [weak self, weak panel] rect in
+                guard let self, self.isCurrentSession(token) else { return }
+                self.updateSelection(rect, on: panel)
+            }
             view.pixelScale = screen.scale
             view.board = regionClipboard
             panel.contentView = view
@@ -241,6 +245,8 @@ final class RegionCaptureController: NSObject {
         let previousDisplay = selectedDisplay
         selectedDisplay = view.displayID
         guard let lastSelection = makeLastSelection(selection: nextRect, in: view.bounds),
+              let pixels = pixelRect(for: nextRect, in: view.bounds),
+              !view.adjustingSelection || view.canvas?.document?.recrop(to: pixels) == true,
               captureSession.select(lastSelection) else {
             selectedDisplay = previousDisplay
             return
@@ -253,7 +259,7 @@ final class RegionCaptureController: NSObject {
             if $0 !== panel { otherView.selection = nil }
         }
         view.selection = selectedRect
-        view.selectedPixels = isFinal ? pixelRect(for: nextRect, in: view.bounds) : nil
+        view.selectedPixels = isFinal ? pixels : nil
         view.showsRegionToolbar = isFinal
         hideAllMagnifiers()
         panel.orderFrontRegardless()
@@ -712,7 +718,7 @@ final class RegionCaptureController: NSObject {
             return
         }
         guard let view = panel.contentView as? SelectionOverlayView,
-              view.showsRegionToolbar, view.canvas?.drawing != true, selectedDisplay == view.displayID,
+              view.showsRegionToolbar, !view.adjustingSelection, view.canvas?.drawing != true, selectedDisplay == view.displayID,
               let selection = selectedRect else { return }
         if output == .editor {
             guard case .selected = captureSession.phase else { return }
@@ -720,13 +726,13 @@ final class RegionCaptureController: NSObject {
             return
         }
         guard retrying ? captureSession.retrySaving() : captureSession.beginSaving() else { return }
-        let crop: CGImage?
-        if let document = view.canvas?.document {
-            crop = document.renderedImage()
+        let png: Data?
+        if let canvas = view.canvas {
+            png = canvas.document?.outputPNG()
         } else {
-            crop = pixelRect(for: selection, in: view.bounds).flatMap { view.image.cropping(to: $0) }
+            png = pixelRect(for: selection, in: view.bounds).flatMap { view.image.cropping(to: $0)?.screenshotPNG() }
         }
-        guard let png = crop?.screenshotPNG() else {
+        guard let png else {
             presentOutputFailure(output, on: panel)
             return
         }
@@ -866,7 +872,8 @@ final class RegionCaptureController: NSObject {
                 }
                 source = try EditorSource(sessionID: sessionToken, image: view.image, selection: rect,
                                           markup: view.canvas?.document?.markup ?? ShapeMarkup(),
-                                          scale: view.pixelScale, draft: view.canvas?.pendingText)
+                                          scale: view.pixelScale, draft: view.canvas?.pendingText,
+                                          mosaic: view.canvas?.document?.mosaic)
             }
         } catch {
             showEditorFailure(on: panel)

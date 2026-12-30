@@ -47,15 +47,21 @@ struct ArrowGeometry: Codable, Equatable {
                     headLength: headLength)
     }
 
+    var path: CGPath {
+        let path = CGMutablePath()
+        path.move(to: start)
+        path.addLine(to: end)
+        for wing in wings {
+            path.move(to: end)
+            path.addLine(to: wing)
+        }
+        return path
+    }
+
     func stroke(in context: CGContext) {
         context.saveGState()
         context.setLineCap(.round)
-        context.move(to: start)
-        context.addLine(to: end)
-        for wing in wings {
-            context.move(to: end)
-            context.addLine(to: wing)
-        }
+        context.addPath(path)
         context.strokePath()
         context.restoreGState()
     }

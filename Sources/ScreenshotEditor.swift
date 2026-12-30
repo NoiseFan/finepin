@@ -35,7 +35,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         window.delegate = self
         window.identifier = NSUserInterfaceItemIdentifier("screenshot.editor")
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 420, height: 240)
+        window.contentMinSize = NSSize(width: max(420, toolbar.preferredSize.width + 16), height: 240)
         window.title = String(localized: "editor.title") + " · \(source.crop.width) × \(source.crop.height) px"
         window.initialFirstResponder = canvas
         canvas.textBoard = clipboard
@@ -70,7 +70,8 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         if !prepared, let draft = source.draft {
             window.contentView?.layoutSubtreeIfNeeded()
-            canvas.document = EditorDocument(crop: source.crop, scale: source.scale)
+            canvas.document = EditorDocument(crop: source.crop, scale: source.scale,
+                                             mosaic: source.mosaic, offset: CGPoint(x: source.selection.x, y: source.selection.y))
             canvas.document?.markup = source.markup
             canvas.beginText(draft)
         }
@@ -164,7 +165,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     }
 
     private func deliver(_ output: ShotToolbarOutput) {
-        guard let image = canvas.document?.renderedImage(), let png = image.screenshotPNG() else {
+        guard let png = canvas.document?.outputPNG() else {
             presentFailure(output)
             return
         }
@@ -230,6 +231,13 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     func discard() {
         onClose = nil
         window.close()
+    }
+}
+
+extension EditorDocument {
+    func outputPNG() -> Data? {
+        guard let png = renderedImage()?.screenshotPNG() else { return nil }
+        return markup.hasMosaic ? ScreenshotFile.rasterOnlyPNG(png) : png
     }
 }
 

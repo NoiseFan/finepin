@@ -180,6 +180,22 @@
       ]
     },
     {
+      "id": "capture.region.mosaic",
+      "title": "马赛克叠放、选区调整和六种输出",
+      "status": "planned",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session", "clipboard"],
+      "steps": [
+        "从真实菜单框选已知图案，按两种顺序画相交的 16 px 与 4 px 马赛克，移动并调整八个操控点",
+        "撤销一笔，将选区左边界缩进 5 px，打开编辑器，重做并继续绘制",
+        "分别在两个入口复制、保存和另存为，检查每轮新生成的 PNG"
+      ],
+      "assertions": [
+        "像素块沿用落笔时的值，交集与单独绘制上层的结果一致，网格始终以原图左上角为准",
+        "裁切、撤销和重做保留块大小及图层顺序，输出无隐藏原图、元数据、选框和临时反馈",
+        "渲染失败不会写文件或剪贴板，重试后仍能输出已提交的标注"
+      ]
+    },
+    {
       "id": "capture.window.preselect",
       "title": "预选并确认窗口",
       "status": "planned",

@@ -29,7 +29,8 @@ struct RegionToolbarSmoke {
         let rectangleInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_RECTANGLE"] == "1"
         let arrowInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_ARROW"] == "1"
         let textInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_TEXT"] == "1"
-        app.setActivationPolicy(interactive || editorInteractive || rectangleInteractive || arrowInteractive || textInteractive ? .regular : .accessory)
+        let mosaicInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_MOSAIC"] == "1"
+        app.setActivationPolicy(mosaicInteractive || interactive || editorInteractive || rectangleInteractive || arrowInteractive || textInteractive ? .regular : .accessory)
         app.finishLaunching()
 
         let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -39,6 +40,7 @@ struct RegionToolbarSmoke {
         defer { board.releaseGlobally() }
         let controller = RegionCaptureController(outputDirectory: folder, regionClipboard: board)
         defer { controller.cleanupForTermination() }
+        try exerciseMosaic(controller, board: board, folder: folder, interactive: mosaicInteractive)
         try exerciseText(controller, board: board, folder: folder, interactive: textInteractive)
         let originalCount = board.changeCount
         let first = try selectedOverlay(controller)
@@ -123,7 +125,8 @@ struct RegionToolbarSmoke {
         try exerciseArrow(controller, board: board, folder: folder, interactive: arrowInteractive)
     }
 
-    static func selectedOverlay(_ controller: RegionCaptureController, reversed: Bool = false, select: Bool = true) throws -> SelectionOverlayView {
+    static func selectedOverlay(_ controller: RegionCaptureController, reversed: Bool = false, select: Bool = true,
+                                fixture: CGImage? = nil) throws -> SelectionOverlayView {
         guard let screen = NSScreen.main else { throw Failure("no desktop session") }
         let size = CGSize(width: 640, height: 420)
         let frame = CGRect(x: screen.visibleFrame.midX - 320, y: screen.visibleFrame.midY - 210,
@@ -135,7 +138,7 @@ struct RegionToolbarSmoke {
             context.setFillColor(colors[reversed ? 3 - i : i].cgColor)
             context.fill(CGRect(x: i % 2 * 320, y: i < 2 ? 210 : 0, width: 320, height: 210))
         }
-        controller.presentSelection(for: [.init(frame: frame, scale: 1, id: CGMainDisplayID(), image: context.makeImage()!)])
+        controller.presentSelection(for: [.init(frame: frame, scale: 1, id: CGMainDisplayID(), image: fixture ?? context.makeImage()!)])
         guard let panel = NSApp.windows.compactMap({ $0 as? SelectionOverlayPanel }).first(where: { $0.isVisible }),
               let view = panel.contentView as? SelectionOverlayView else { throw Failure("selection panel missing") }
         if !select { return view }
@@ -156,12 +159,12 @@ struct RegionToolbarSmoke {
         guard let toolbar = view.subviews.compactMap({ $0 as? ShotToolbar }).first,
               !toolbar.isHidden, view.bounds.contains(toolbar.frame) else { throw Failure("toolbar missing or clipped") }
         let controls = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(controls.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.arrow", "tool.text", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
+        precondition(controls.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.arrow", "tool.text", "tool.mosaic", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
         let label = String(localized: "toolbar.tool.rectangle")
         precondition(label != "toolbar.tool.rectangle" && controls.first?.accessibilityLabel() == label)
         let arrow = String(localized: "toolbar.tool.arrow")
         precondition(arrow != "toolbar.tool.arrow" && controls[1].accessibilityLabel() == arrow)
-        let buttons = Array(controls.dropFirst(5))
+        let buttons = Array(controls.dropFirst(6))
         let gap = view.convert(CGPoint(x: buttons[0].frame.maxX + 2, y: toolbar.bounds.midY), from: toolbar)
         precondition(view.hitTest(gap) === toolbar)
         for button in buttons {
