@@ -46,10 +46,12 @@ struct ScrollPolicy: Sendable {
     final class Match: Sendable {
         fileprivate let observedAt: Duration
         fileprivate let position: Position?
+        let carried: Bool
 
-        fileprivate init(observedAt: Duration, position: Position?) {
+        fileprivate init(observedAt: Duration, position: Position?, carried: Bool = false) {
             self.observedAt = observedAt
             self.position = position
+            self.carried = carried
         }
     }
 
@@ -240,15 +242,36 @@ struct ScrollPolicy: Sendable {
         return match
     }
 
+    /// A complete frame arriving after a frozen batch boundary still
+    /// belongs to the canvas, but cannot confirm any subsequent delivery.
+    mutating func beginCarriedMatch(observedAt: Duration, now: Duration) -> Match? {
+        guard phase == .capturing, mode == .automatic, pending == nil, !menuOpen,
+              observedAt > observationFloor, observedAt <= now else { return nil }
+        observationFloor = observedAt
+        let match = Match(observedAt: observedAt, position: nil, carried: true)
+        pending = match
+        return match
+    }
+
     /// A frame captured while matching belongs to this same delivery. Keep
     /// the pending gate closed across the handoff, even if resolving an
     /// append would normally start a new wait at the current clock time.
     mutating func advance(_ match: Match, past result: Stitch, to observedAt: Duration,
                           now: Duration, position: Position?) -> Match? {
         guard pending === match, observedAt > observationFloor, observedAt <= now,
-              !needsRollback, result == .appended || result == .unchanged else { return nil }
-        if result == .appended {
+              !needsRollback else { return nil }
+        switch result {
+        case .rejected where mode == .automatic:
+            // Charge the failed attempt exactly once. A coalesced frame
+            // captured after it already qualifies as an in-place retry.
+            resolve(result, for: match, at: now)
+            guard mode == .automatic else { return nil }
+        case .appended:
             guard resolve(result, for: match, at: now, manualPosition: position) else { return nil }
+        case .unchanged:
+            break
+        default:
+            return nil
         }
         // An unchanged intermediate observation cannot end the batch or
         // confirm a stall. Its successor still accounts for the posted input.
@@ -268,6 +291,18 @@ struct ScrollPolicy: Sendable {
                           manualPosition: Position? = nil) -> Bool {
         guard pending === match else { return false }
         pending = nil
+        if match.carried {
+            // Keep any new wheel budget and observation deadline intact.
+            if result == .unchanged { return false }
+            if result == .appended {
+                failures = 0
+                retryFailures = 0
+                retrying = false
+                stallStart = nil
+                bottomCandidate = nil
+                return true
+            }
+        }
         let posted = motion.hasPosted
         motion.reset()
         defer { positionChanged = false }
