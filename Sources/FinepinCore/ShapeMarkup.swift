@@ -281,6 +281,35 @@ struct ShapeMarkup {
         redo()
     }
 
+    /// Direct live pins omit ordinary annotations but must never drop a
+    /// redaction. Replay edits in order to remap mixed deletion/redo indices.
+    func redactionsOnly() -> ShapeMarkup {
+        var result = ShapeMarkup()
+        result.tool = .mosaic
+        result.mosaicBlock = mosaicBlock
+        var order: [Bool] = []
+        var applied = 0
+        for (number, change) in changes.enumerated() {
+            let index = change.index
+            let isMask: Bool
+            if let after = change.after, case .mosaic = after.geometry { isMask = true } else { isMask = false }
+            let wasMask = change.before != nil && order[index]
+            if wasMask || isMask {
+                let target = order.prefix(index).filter { $0 }.count
+                let edit = Change(index: target, before: wasMask ? change.before : nil,
+                                  after: isMask ? change.after : nil)
+                result.changes.append(edit)
+                if number < cursor { applied += 1 }
+            }
+            if change.before == nil { order.insert(isMask, at: index) }
+            else if change.after == nil { order.remove(at: index) }
+            else { order[index] = isMask }
+        }
+        while result.cursor < applied { result.redo() }
+        result.selected = nil
+        return result
+    }
+
     mutating func clearHiddenSelection(in size: CGSize) {
         if let selected, !marks.indices.contains(selected) || marks[selected].hiddenByCrop(size) {
             self.selected = nil

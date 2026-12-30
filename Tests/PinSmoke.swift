@@ -1,8 +1,8 @@
 import AppKit
 
 extension RegionToolbarSmoke {
-    static var pins: [StaticPinWindow] {
-        NSApp.windows.compactMap { $0 as? StaticPinWindow }.filter(\.isVisible)
+    static var pins: [PinWindow] {
+        NSApp.windows.compactMap { $0 as? PinWindow }.filter(\.isVisible)
     }
 
     static func pinButton(_ view: SelectionOverlayView) throws -> NSButton {
@@ -36,7 +36,7 @@ extension RegionToolbarSmoke {
         return buttons[buttons.count - 3]
     }
 
-    static func verifyPin(_ pin: StaticPinWindow, source: CGImage, crop: CGRect, layers: [(CGRect, Int)]) throws {
+    static func verifyPin(_ pin: PinWindow, source: CGImage, crop: CGRect, layers: [(CGRect, Int)]) throws {
         guard let view = pin.contentView as? PinSurface, view.image.width == Int(crop.width),
               view.image.height == Int(crop.height), pin.isVisible, pin.level == .floating,
               !pin.hidesOnDeactivate, !pin.styleMask.contains(.titled) else { throw Failure("pin window or bitmap") }
@@ -83,11 +83,11 @@ extension RegionToolbarSmoke {
                 fputs("Drag (65,92) to (144,123), reverse, then repeat the first drag.\n", stderr)
                 for dx in [79, 0, 79] {
                     let expected = target.offsetBy(dx: CGFloat(dx), dy: dx == 0 ? 0 : -31)
-                    try wait("expected drag frame \(expected)", timeout: 60) { first.frame == expected }
+                    try wait("expected drag displacement", timeout: 60) { first.frame == expected }
                     guard first.placement.step == 10, first.placement.frame == expected else {
                         throw Failure("drag event did not preserve scale or frame")
                     }
-                    print("PASS actual pointer drag at 100 percent frame=\(expected)")
+                    print("PASS actual pointer drag at 100 percent matched expected displacement")
                 }
             } else {
                 try wait("interactive movement at 100 percent", timeout: 120) {
@@ -101,7 +101,6 @@ extension RegionToolbarSmoke {
         }
         let editor = try focusedCanvas()
         let placement = first.placement
-        print("unpin first frame=\(first.frame) model=\(placement.frame)")
         guard !first.isVisible, placement.frame != target, placement.step != 10,
               editor.document?.handoff?.source == .pin, editor.document?.handoff?.destination == .editor,
               editor.document?.handoff?.focus == .canvas,
@@ -119,7 +118,6 @@ extension RegionToolbarSmoke {
             repin.performClick(nil)
         }
         let second = CGRect(x: crop.minX + 84, y: crop.minY + 55, width: 130, height: 65)
-        print("repin restored frame=\(String(describing: pins.first?.frame)) model=\(String(describing: pins.first?.placement.frame))")
         guard let restored = pins.first, pins.count == 1, restored.placement == placement,
               restored.frame == first.frame, restored.frame == placement.frame,
               editor.window?.isVisible != true else { throw Failure("repin failed to restore frame") }
@@ -134,16 +132,13 @@ extension RegionToolbarSmoke {
         try pinFailures(controller, image: image)
         try pinDraftAndMaskedHistory(controller, image: image)
         try pinCancelledHandoff(controller, image: image)
-        if !CGPreflightScreenCaptureAccess() {
-            print("BLOCKED overlap pixel capture requires Screen Recording for the AppKit test host")
-        }
         guard pins.isEmpty, board.changeCount == initialCount, Set(try files(in: folder)) == before else {
             throw Failure("pin touched pasteboard or files")
         }
         print("PASS static pin operations left files and private pasteboard unchanged")
     }
 
-    static func exercisePinControls(_ pin: StaticPinWindow) throws {
+    static func exercisePinControls(_ pin: PinWindow) throws {
         let surface = pin.contentView!
         let controls = surface.subviews.compactMap { $0 as? PinControls }.first!
         pin.setHovered(true)
@@ -165,7 +160,7 @@ extension RegionToolbarSmoke {
         surface.mouseDragged(with: pointEvent(.leftMouseDragged, drag))
         surface.mouseUp(with: pointEvent(.leftMouseUp, down))
         guard pin.frame == initial.offsetBy(dx: 79, dy: -31) else {
-            throw Failure("pointer delta +79,-31 moved \(initial) to \(pin.frame)")
+            throw Failure("incorrect pointer drag displacement")
         }
         surface.mouseDown(with: pointEvent(.leftMouseDown, drag))
         surface.mouseDragged(with: pointEvent(.leftMouseDragged, down))
@@ -191,8 +186,9 @@ extension RegionToolbarSmoke {
             throw Failure("pinch start anchor")
         }
         let menu = pin.actionMenu()
-        guard menu.items.map(\.keyEquivalent) == ["w", "t", "", "", "", ""],
-              menu.items.suffix(3).map(\.tag) == [5, 10, 15] else { throw Failure("pin menu grouping") }
+        guard menu.items.prefix(6).map(\.keyEquivalent) == ["w", "t", "", "", "", ""],
+              menu.items[3...5].map(\.tag) == [5, 10, 15],
+              menu.items.suffix(2).map(\.state) == [.on, .off] else { throw Failure("pin menu grouping") }
         menu.performActionForItem(at: 5)
         guard pin.placement.step == 15 else { throw Failure("150 percent preset") }
         pin.keyDown(with: pinKey(53, in: pin))
@@ -414,7 +410,7 @@ extension RegionToolbarSmoke {
         let doc = EditorDocument(crop: MosaicReference.pattern(140, 140), scale: 2)
         let rect = CGRect(x: visible.midX - 35, y: visible.midY - 35, width: 70, height: 70)
         let placement = PinPlacement(selection: rect, visible: visible)
-        guard let pin = StaticPinWindow(document: doc, placement: placement, screen: screen), pin.present() else {
+        guard let pin = PinWindow(document: doc, placement: placement, screen: screen), pin.present() else {
             throw Failure("compact pin")
         }
         defer { pin.close() }

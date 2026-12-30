@@ -1,12 +1,17 @@
 import AppKit
 
 @MainActor
-final class StaticPinWindow: NSPanel {
-    let document: EditorDocument
+final class PinWindow: NSPanel, PinControlActions {
+    private let playback: PinPlayback
+    var document: EditorDocument { playback.current.document }
+    let source: PinSource?
+    var mode: PinMode { playback.mode }
+    var onStartLive: ((PinWindow) -> Void)?
+    var waitingForLive: Bool { playback.waiting }
     private(set) var placement: PinPlacement
-    var onEdit: ((StaticPinWindow) -> Void)?
-    var onDismiss: ((StaticPinWindow) -> Void)?
-    private(set) var editing = false
+    var onEdit: ((PinWindow) -> Void)?
+    var onDismiss: ((PinWindow) -> Void)?
+    var editing: Bool { playback.editing }
     private var hover = false
     private var dragFraction: CGPoint?
     private var pinchAnchor: CGPoint?
@@ -18,10 +23,15 @@ final class StaticPinWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    init?(document: EditorDocument, placement: PinPlacement, screen: NSScreen) {
-        guard let image = document.renderedImage() else { return nil }
+    convenience init?(document: EditorDocument, placement: PinPlacement, screen: NSScreen) {
+        guard let frame = PinFrame(document) else { return nil }
+        self.init(frame: frame, placement: placement, screen: screen, source: nil)
+    }
+
+    init(frame: PinFrame, placement: PinPlacement, screen: NSScreen, source: PinSource?) {
         self.placement = placement
-        self.document = document
+        self.source = source
+        playback = PinPlayback(frame: frame)
         super.init(contentRect: placement.frame, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         identifier = NSUserInterfaceItemIdentifier("pin.window")
@@ -32,7 +42,16 @@ final class StaticPinWindow: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        contentView = PinSurface(image: image)
+        contentView = PinSurface(image: frame.preview)
+        playback.onDisplay = { [weak self] next in
+            self?.imageView.image = next.preview
+            self?.imageView.toolTip = nil
+            self?.imageView.displayIfNeeded()
+        }
+        playback.onFailure = { [weak self] in
+            self?.imageView.toolTip = String(localized: "pin.live.stopped")
+            NSSound.beep()
+        }
         initialFirstResponder = imageView
         imageView.setAccessibilityLabel(String(localized: "pin.preview"))
         controls.alphaValue = 0
@@ -56,18 +75,20 @@ final class StaticPinWindow: NSPanel {
     @objc func editPin() { if !editing { onEdit?(self) } }
 
     func beginEditing() {
-        editing = true
+        playback.beginEditing()
         controls.edit.isEnabled = false
     }
 
     func restore() {
-        editing = false
+        playback.resume()
         controls.edit.isEnabled = true
         orderFrontRegardless()
         checkHoverAfterExit()
     }
 
     override func close() {
+        playback.freeze()
+        onStartLive = nil
         NotificationCenter.default.removeObserver(self)
         if let detached {
             removeChildWindow(detached)
@@ -116,8 +137,27 @@ final class StaticPinWindow: NSPanel {
             item.tag = step
             item.state = step == placement.step ? .on : .off
         }
+        if source != nil {
+            menu.addItem(.separator())
+            for choice in PinMode.allCases {
+                let item = add(choice.title, #selector(changeMode(_:)))
+                item.representedObject = choice.rawValue
+                item.state = mode == choice ? .on : .off
+            }
+        }
         return menu
     }
+
+    @objc private func changeMode(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let choice = PinMode(rawValue: raw),
+              isVisible, !editing else { return }
+        switch choice {
+        case .still: playback.freeze()
+        case .live: if mode == .still && !waitingForLive { onStartLive?(self) }
+        }
+    }
+
+    func attach(_ live: LivePinSession) { playback.attach(live) }
 
     @objc private func preset(_ sender: NSMenuItem) {
         changeScale(to: sender.tag, at: CGPoint(x: frame.midX, y: frame.midY), continuous: false)
@@ -248,9 +288,9 @@ final class StaticPinWindow: NSPanel {
 
 @MainActor
 final class PinSurface: NSView {
-    let image: CGImage
+    var image: CGImage { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
-    private var pin: StaticPinWindow? { window as? StaticPinWindow }
+    private var pin: PinWindow? { window as? PinWindow }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

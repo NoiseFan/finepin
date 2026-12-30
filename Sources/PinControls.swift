@@ -3,6 +3,18 @@ import AppKit
 @MainActor
 final class PinButton: NSButton {
     enum Role { case create, close, edit }
+
+    static func liveNotice() -> NSTextField {
+        let field = NSTextField(labelWithString: String(localized: "pin.live.help"))
+        field.font = .systemFont(ofSize: 12, weight: .medium)
+        field.textColor = .white
+        field.drawsBackground = true
+        field.backgroundColor = NSColor(white: 0.1, alpha: 0.93)
+        field.alignment = .center
+        field.setAccessibilityIdentifier("pin.notice")
+        return field
+    }
+
     init(_ role: Role, target: AnyObject, action: Selector) {
         super.init(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
         let label = switch role {
@@ -39,17 +51,26 @@ final class PinButton: NSButton {
 }
 
 @MainActor
+@objc protocol PinControlActions: AnyObject {
+    func closePin()
+    func editPin()
+    func setHovered(_ value: Bool)
+    func checkHoverAfterExit()
+}
+
+@MainActor
 final class PinControls: NSView {
     let close: PinButton
     let edit: PinButton
     private let zoom = NSTextField(labelWithString: "100%")
-    weak var owner: StaticPinWindow?
+    weak var owner: (any PinControlActions)?
+    private var detached = false
     private var tracking: NSTrackingArea?
 
-    init(owner: StaticPinWindow) {
+    init(owner: any PinControlActions) {
         self.owner = owner
-        close = PinButton(.close, target: owner, action: #selector(StaticPinWindow.closePin))
-        edit = PinButton(.edit, target: owner, action: #selector(StaticPinWindow.editPin))
+        close = PinButton(.close, target: owner, action: #selector(PinControlActions.closePin))
+        edit = PinButton(.edit, target: owner, action: #selector(PinControlActions.editPin))
         super.init(frame: .zero)
         zoom.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
         zoom.textColor = .white
@@ -66,6 +87,7 @@ final class PinControls: NSView {
     required init?(coder: NSCoder) { nil }
 
     func arrange(percent: Int, detached: Bool) {
+        self.detached = detached
         let compact = bounds.width < 84 || bounds.height < 84
         let inset: CGFloat = detached ? 4 : (compact ? 2 : 10)
         let top = bounds.maxY - 32 - (compact || detached ? 4 : 10)
@@ -78,7 +100,7 @@ final class PinControls: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point), alphaValue > 0.05 else { return nil }
-        if hit === self || hit === zoom { return superview is PinSurface ? nil : self }
+        if hit === self || hit === zoom { return detached ? self : nil }
         return hit
     }
 

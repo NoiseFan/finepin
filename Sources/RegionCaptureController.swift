@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 final class RegionCaptureController: NSObject {
     private var panels: [SelectionOverlayPanel] = []
     private var snapshots: [CGDirectDisplayID: CGImage] = [:]
+    private var displaySignatures: [CGDirectDisplayID: PinDisplaySignature] = [:]
     private var displaySnapshots: [CGDirectDisplayID: DisplaySnapshot] = [:]
     private var lastSelectionStore = LastSelectionStore()
     private var selectedDisplay: CGDirectDisplayID?
@@ -29,13 +30,21 @@ final class RegionCaptureController: NSObject {
     private var windowCaptureTask: Task<Void, Never>?
     private var captureSession = RegionCaptureSession()
     private var editor: ScreenshotEditor?
-    private var pins: [ObjectIdentifier: StaticPinWindow] = [:]
-    private weak var openingPin: StaticPinWindow?
+    private var pins: [ObjectIdentifier: PinWindow] = [:]
+    private weak var openingPin: PinWindow?
+    private let pinPreferences: PinPreferences
+    private let makeStream: (PinSource) -> PinVideoStream
+    private var sessionMode = PinMode.still
+    private var pendingLive: LivePinSession?
 
     private let outputDirectory: URL
     private let regionClipboard: NSPasteboard
 
-    init(outputDirectory: URL = .desktopDirectory, regionClipboard: NSPasteboard = .general) {
+    init(outputDirectory: URL = .desktopDirectory, regionClipboard: NSPasteboard = .general,
+         pinPreferences: PinPreferences = PinPreferences(),
+         makeStream: @escaping (PinSource) -> PinVideoStream = { DisplayPinStream(source: $0) }) {
+        self.pinPreferences = pinPreferences
+        self.makeStream = makeStream
         self.outputDirectory = outputDirectory
         self.regionClipboard = regionClipboard
     }
@@ -48,6 +57,7 @@ final class RegionCaptureController: NSObject {
         guard !sessionActive else { return }
         guard hasScreenRecordingAccess() else { return }
         sessionToken = UUID()
+        sessionMode = pinPreferences.mode
         beginSession()
     }
 
@@ -78,6 +88,7 @@ final class RegionCaptureController: NSObject {
         let scale: CGFloat
         let id: CGDirectDisplayID
         let image: CGImage
+        var signature: PinDisplaySignature? = nil
     }
 
     private func captureSnapshots(token: UUID) async {
@@ -90,11 +101,13 @@ final class RegionCaptureController: NSObject {
             for screen in screens {
                 guard isCurrentSession(token) else { return }
                 guard let displayID = displayID(for: screen),
+                      let signature = PinScreenCapture.signature(for: displayID), signature.frame == screen.frame,
                       let display = content.displays.first(where: { $0.displayID == displayID }) else {
                     cancelSession()
                     return
                 }
-                guard let filter = displayFilter(display, content: content) else {
+                let ids = Set(pins.values.flatMap(\.captureWindowIDs))
+                guard let filter = PinScreenCapture.excludingOwnWindows(display, content: content, pins: ids) else {
                     cancelSession()
                     return
                 }
@@ -104,8 +117,12 @@ final class RegionCaptureController: NSObject {
                 configuration.showsCursor = false
                 let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
                 guard isCurrentSession(token) else { return }
+                guard PinScreenCapture.signature(for: displayID) == signature else {
+                    cancelSession()
+                    return
+                }
                 result.append(FrozenDisplay(frame: screen.frame, scale: screen.backingScaleFactor,
-                                            id: displayID, image: image))
+                                            id: displayID, image: image, signature: signature))
             }
             captured = result
         } catch {
@@ -125,8 +142,12 @@ final class RegionCaptureController: NSObject {
 
     func presentSelection(for captured: [FrozenDisplay]) {
         guard editor == nil, panels.isEmpty, !captured.isEmpty else { return }
+        if snapshotTask == nil { sessionMode = pinPreferences.mode }
         let token = sessionToken
         snapshots = Dictionary(uniqueKeysWithValues: captured.map { ($0.id, $0.image) })
+        displaySignatures = Dictionary(uniqueKeysWithValues: captured.compactMap { display in
+            display.signature.map { (display.id, $0) }
+        })
         displaySnapshots = Dictionary(uniqueKeysWithValues: captured.map {
             ($0.id, DisplaySnapshot(identifier: "display-\($0.id)",
                                     pixelWidth: $0.image.width,
@@ -184,8 +205,19 @@ final class RegionCaptureController: NSObject {
                                             onCancel: { [weak self] in
                                                 guard let self, self.isCurrentSession(token) else { return }
                                                 guard self.savePanel == nil, !self.captureSession.canRetry else { return }
-                                                self.cancelSession()
+                                                if let pending = self.pendingLive {
+                                                    self.pendingLive = nil
+                                                    pending.stop()
+                                                    for window in self.panels {
+                                                        guard let overlay = window.contentView as? SelectionOverlayView else { continue }
+                                                        overlay.waitingForPin = false
+                                                        if overlay.showsRegionToolbar { window.makeFirstResponder(overlay.canvas ?? overlay) }
+                                                    }
+                                                } else {
+                                                    self.cancelSession()
+                                                }
                                             })
+            view.pinMode = sessionMode
             view.onPin = { [weak self, weak panel] in
                 guard let self, let panel, self.isCurrentSession(token) else { return }
                 self.pinSelection(on: panel)
@@ -240,7 +272,7 @@ final class RegionCaptureController: NSObject {
     private var acceptsSelectionInput: Bool {
         switch captureSession.phase {
         case .saving, .failed: return false
-        default: return windowCaptureTask == nil && pendingWindowCaptureImage == nil && savePanel == nil
+        default: return pendingLive == nil && windowCaptureTask == nil && pendingWindowCaptureImage == nil && savePanel == nil
         }
     }
 
@@ -717,7 +749,7 @@ final class RegionCaptureController: NSObject {
 
     private func performOutput(_ output: ShotToolbarOutput, on panel: SelectionOverlayPanel?,
                                retrying: Bool = false) {
-        guard savePanel == nil, windowCaptureTask == nil, let panel else { return }
+        guard pendingLive == nil, savePanel == nil, windowCaptureTask == nil, let panel else { return }
         if let image = pendingWindowCaptureImage {
             switch output {
             case .save, .saveAs: presentWindowSavePanel(for: image)
@@ -981,6 +1013,8 @@ final class RegionCaptureController: NSObject {
     }
 
     private func clearSessionState() -> NSRunningApplication? {
+        pendingLive?.stop()
+        pendingLive = nil
         snapshotTask?.cancel()
         snapshotTask = nil
         windowCaptureTask?.cancel()
@@ -991,6 +1025,7 @@ final class RegionCaptureController: NSObject {
         panels.removeAll()
         snapshots.removeAll()
         displaySnapshots.removeAll()
+        displaySignatures.removeAll()
         if let pendingWindowCaptureURL {
             try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
             self.pendingWindowCaptureURL = nil
@@ -1018,28 +1053,6 @@ final class RegionCaptureController: NSObject {
 }
 
 extension RegionCaptureController {
-    // Filtering the whole process also excludes transient hover panels that
-    // may appear after the initial window enumeration.
-    private func displayFilter(_ display: SCDisplay, content: SCShareableContent) -> SCContentFilter? {
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let app = content.applications.first { $0.processID == pid }
-            ?? content.windows.first { $0.owningApplication?.processID == pid }?.owningApplication
-        let visible = Set(pins.values.flatMap(\.captureWindowIDs))
-        let own = content.windows.filter { $0.owningApplication?.processID == pid }
-        let choice = PinCaptureFilter.choose(hasApplication: app != nil, pinned: visible,
-                                             enumerated: Set(content.windows.map(\.windowID)),
-                                             owned: Set(own.map(\.windowID)))
-        switch choice {
-        case .process:
-            guard let app else { return nil }
-            return SCContentFilter(display: display, excludingApplications: [app], exceptingWindows: [])
-        case .windows(let ids):
-            return SCContentFilter(display: display, excludingWindows: content.windows.filter { ids.contains($0.windowID) })
-        case .unavailable:
-            return nil
-        }
-    }
-
     private func pinSelection(on panel: SelectionOverlayPanel) {
         guard case .selected(let selection) = captureSession.phase, acceptsSelectionInput,
               let view = panel.contentView as? SelectionOverlayView, selectedDisplay == view.displayID,
@@ -1059,7 +1072,14 @@ extension RegionCaptureController {
                                       mosaic: MosaicSource(image: view.image), offset: pixels.origin)
         }
         let placement = PinPlacement(selection: panel.convertToScreen(area), visible: screen.visibleFrame)
-        guard showPin(document, placement: placement, screen: screen) else {
+        guard let source = PinSource(displayID: view.displayID, displaySize: view.bounds.size,
+                                     imageSize: CGSize(width: view.image.width, height: view.image.height),
+                                     selection: pixels, signature: displaySignatures[view.displayID]) else { return }
+        if sessionMode == .live {
+            beginLivePin(source: source, document: document, placement: placement, panel: panel, selection: selection)
+            return
+        }
+        guard let frame = PinFrame(document), showPin(frame, placement: placement, screen: screen, source: source) else {
             let alert = NSAlert()
             alert.messageText = String(localized: "pin.failure")
             alert.beginSheetModal(for: panel)
@@ -1069,8 +1089,51 @@ extension RegionCaptureController {
         endSession()
     }
 
-    private func showPin(_ document: EditorDocument, placement: PinPlacement, screen: NSScreen) -> Bool {
-        guard let pin = StaticPinWindow(document: document, placement: placement, screen: screen) else { return false }
+    private func beginLivePin(source: PinSource, document: EditorDocument, placement: PinPlacement,
+                              panel: SelectionOverlayPanel, selection: LastSelection) {
+        let token = sessionToken
+        let session = LivePinSession(source: source, markup: document.markup.redactionsOnly(),
+                                     scale: document.scale, stream: makeStream(source))
+        pendingLive = session
+        for overlay in panels { (overlay.contentView as? SelectionOverlayView)?.waitingForPin = true }
+        session.onFailure = { [weak self, weak panel] feed in
+            guard let self, let panel, self.pendingLive === feed, self.isCurrentSession(token) else { return }
+            self.pendingLive = nil
+            for overlay in self.panels { (overlay.contentView as? SelectionOverlayView)?.waitingForPin = false }
+            let alert = NSAlert()
+            alert.messageText = String(localized: "pin.live.failure")
+            alert.beginSheetModal(for: panel) { [weak panel] _ in
+                guard let panel, let view = panel.contentView as? SelectionOverlayView else { return }
+                panel.makeFirstResponder(view.canvas ?? view)
+            }
+        }
+        session.onFrame = { [weak self] feed, frame in
+            guard let self, self.pendingLive === feed, self.isCurrentSession(token) else { feed.stop(); return }
+            guard let screen = NSScreen.screens.first(where: { self.displayID(for: $0) == source.displayID }),
+                  self.showPin(frame, placement: placement, screen: screen, source: source, session: feed)
+            else {
+                let fail = feed.onFailure
+                feed.stop()
+                fail?(feed)
+                return
+            }
+            self.pendingLive = nil
+            self.lastSelectionStore.commitSuccessfulOutput(selection)
+            self.endSession()
+        }
+        session.start()
+    }
+
+    private func showPin(_ frame: PinFrame, placement: PinPlacement, screen: NSScreen,
+                         source: PinSource, session: LivePinSession? = nil) -> Bool {
+        let pin = PinWindow(frame: frame, placement: placement, screen: screen, source: source)
+        pin.onStartLive = { [weak self] pin in
+            guard let self, self.pins[ObjectIdentifier(pin)] === pin else { return }
+            let live = LivePinSession(source: source, markup: pin.document.markup, scale: pin.document.scale,
+                                      stream: self.makeStream(source))
+            pin.attach(live)
+            live.start()
+        }
         pin.onEdit = { [weak self] in self?.editPin($0) }
         pin.onDismiss = { [weak self] window in
             guard let self else { return }
@@ -1086,15 +1149,17 @@ extension RegionCaptureController {
             pin.close()
             return false
         }
+        if let session { pin.attach(session) }
         return true
     }
 
-    private func editPin(_ pin: StaticPinWindow) {
+    private func editPin(_ pin: PinWindow) {
         guard pins[ObjectIdentifier(pin)] === pin, pin.isVisible, !pin.editing, !sessionActive else { return }
         if let editor {
             editor.bringForward()
             return
         }
+        guard let pinSource = pin.source else { return }
         let document = pin.document
         let placement = pin.placement
         guard let source = try? EditorSource(sessionID: UUID(), image: document.mosaic.image,
@@ -1110,7 +1175,8 @@ extension RegionCaptureController {
             else { return false }
             var restored = placement
             if !screen.visibleFrame.contains(restored.frame) { restored.fit(in: screen.visibleFrame) }
-            return self.showPin(updated, placement: restored, screen: screen)
+            guard let frame = PinFrame(updated) else { return false }
+            return self.showPin(frame, placement: restored, screen: screen, source: pinSource)
         }
         openingPin = pin
         pin.beginEditing()

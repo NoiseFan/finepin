@@ -51,6 +51,24 @@ final class SelectionOverlayView: NSView {
     private var magnifierSample: MagnifierSampler.Sample?
     private var magnifierPlacement: MagnifierPlacement?
     var onPin: (() -> Void)?
+    var pinMode: PinMode = .still {
+        didSet {
+            if pinMode == .live {
+                pinButton.toolTip = String(localized: "pin.live.create")
+                pinButton.setAccessibilityLabel(pinButton.toolTip)
+                pinButton.setAccessibilityHelp(String(localized: "pin.live.help"))
+            }
+        }
+    }
+    private lazy var pinNotice = PinButton.liveNotice()
+    var waitingForPin = false {
+        didSet {
+            pinNotice.stringValue = waitingForPin ? String(localized: "pin.live.waiting") : String(localized: "pin.live.help")
+            if waitingForPin { window?.makeFirstResponder(self) }
+            updateToolbar()
+            needsLayout = true
+        }
+    }
     private lazy var pinButton = PinButton(.create, target: self, action: #selector(pinSelection))
     @objc private func pinSelection() { handleRegionAction(.pin) }
 
@@ -64,7 +82,7 @@ final class SelectionOverlayView: NSView {
     var board = NSPasteboard.general
 
     private func handleRegionAction(_ action: ShotToolbarAction) {
-        guard showsRegionToolbar, !adjustingSelection, window?.attachedSheet == nil else { return }
+        guard showsRegionToolbar, !adjustingSelection, !waitingForPin, window?.attachedSheet == nil else { return }
         if action != .output(.editor), action != .cancel {
             guard !(action == .redo && canvas?.dirtyText == true), canvas?.finishText() != false else { return }
         }
@@ -120,7 +138,7 @@ final class SelectionOverlayView: NSView {
         }
         let dirty = canvas?.dirtyText == true
         let composing = canvas?.textInput?.hasMarkedText() == true
-        pinButton.isEnabled = showsRegionToolbar && canvas?.drawing != true && !composing
+        pinButton.isEnabled = showsRegionToolbar && !waitingForPin && canvas?.drawing != true && !composing
         regionToolbar.update(state: ShotToolbarState(selectedTool: canvas?.selectedTool,
                                                      canUndo: !composing && (dirty || markup?.canUndo == true),
                                                      canRedo: !composing && !dirty && markup?.canRedo == true,
@@ -133,9 +151,11 @@ final class SelectionOverlayView: NSView {
             if showsRegionToolbar, regionToolbar.superview == nil {
                 addSubview(regionToolbar)
                 addSubview(pinButton)
+                if pinMode == .live { addSubview(pinNotice) }
             }
             regionToolbar.isHidden = !showsRegionToolbar
             pinButton.isHidden = !showsRegionToolbar
+            if pinMode == .live { pinNotice.isHidden = !showsRegionToolbar }
             updateToolbar()
             needsLayout = true
         }
@@ -214,6 +234,15 @@ final class SelectionOverlayView: NSView {
         regionToolbar.frame = ShotToolbarLayout.frame(size: regionToolbar.preferredSize,
                                                        beside: selection, in: visibleBounds)
         pinButton.frame = PinPlacement.buttonFrame(for: selection, avoiding: regionToolbar.frame, in: visibleBounds)
+        if pinMode == .live {
+            let width = min(visibleBounds.width - 20, pinNotice.intrinsicContentSize.width + 18)
+            let x = visibleBounds.midX - width / 2
+            var frame = CGRect(x: x, y: visibleBounds.maxY - 36, width: width, height: 24)
+            if frame.intersects(pinButton.frame) || frame.intersects(regionToolbar.frame) {
+                frame.origin.y = visibleBounds.minY + 12
+            }
+            pinNotice.frame = frame
+        }
         if let canvas {
             canvas.frame = selection
             let size = styles.intrinsicContentSize
@@ -446,6 +475,7 @@ final class SelectionOverlayView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
+        if waitingForPin { return hit == nil ? nil : self }
         let local = convert(point, from: superview)
         guard let canvas, hit === canvas, let selection, selectionHandle(at: local) != nil else { return hit }
         return annotationHandle(at: local, in: selection) ? canvas : self
@@ -467,6 +497,7 @@ final class SelectionOverlayView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !waitingForPin else { return }
         if canvas?.textInput != nil {
             _ = canvas?.finishText()
             return
@@ -507,6 +538,10 @@ final class SelectionOverlayView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if waitingForPin {
+            if event.keyCode == 53 { onCancel() }
+            return
+        }
         if let adjustment {
             if event.keyCode == 53 {
                 onAdjustSelection?(adjustment.selection)

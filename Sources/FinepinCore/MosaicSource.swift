@@ -32,10 +32,10 @@ final class MosaicSource {
     }
 
     init(image: CGImage, capacity: Int = 192 * 1024 * 1024,
-         makeGrid: @escaping (CGImage, Int) -> CGImage? = MosaicSource.sample) {
+         origin: CGPoint = .zero, makeGrid: ((CGImage, Int) -> CGImage?)? = nil) {
         self.image = image
         self.capacity = capacity
-        self.makeGrid = makeGrid
+        self.makeGrid = makeGrid ?? { Self.sample($0, block: $1, origin: origin) }
     }
 
     func grid(for block: Int) -> CGImage? {
@@ -62,12 +62,12 @@ final class MosaicSource {
     // downscaled CI graph can average adjacent cells, including their alpha.
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
-    static func sample(_ image: CGImage, block: Int) -> CGImage? {
+    static func sample(_ image: CGImage, block: Int, origin: CGPoint = .zero) -> CGImage? {
         guard sizes.contains(block), let space = CGColorSpace(name: CGColorSpace.sRGB),
               let filter = CIFilter(name: "CIPixellate") else { return nil }
         let base = CIImage(cgImage: image)
         filter.setValue(base.clampedToExtent(), forKey: kCIInputImageKey)
-        filter.setValue(CIVector(x: 0, y: base.extent.maxY), forKey: kCIInputCenterKey)
+        filter.setValue(CIVector(x: -origin.x, y: base.extent.maxY + origin.y), forKey: kCIInputCenterKey)
         filter.setValue(block, forKey: kCIInputScaleKey)
         guard let output = filter.outputImage else { return nil }
         return context.createCGImage(output, from: base.extent, format: .RGBA8, colorSpace: space)
