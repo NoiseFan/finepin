@@ -7,10 +7,10 @@ struct EditorSource {
     let imageSize: AnnotationHandoff.PixelSize
     let selection: AnnotationHandoff.PixelRect
     let crop: CGImage
-    let markup: RectangleMarkup
+    let markup: ShapeMarkup
 
     init(sessionID: UUID, image: CGImage, selection: CGRect? = nil,
-         markup: RectangleMarkup = RectangleMarkup()) throws {
+         markup: ShapeMarkup = ShapeMarkup()) throws {
         self.markup = markup
         self.sessionID = sessionID
         imageSize = try .init(width: image.width, height: image.height)
@@ -30,7 +30,7 @@ struct EditorSource {
         try AnnotationHandoff(sessionID: sessionID, source: .quickActions, destination: .editor,
                               imageSize: imageSize, selection: selection,
                               history: markup.history(),
-                              draft: nil, style: .init(tool: .rectangle, colorHex: markup.style.hex, fontSize: 16),
+                              draft: nil, style: .init(tool: markup.tool, colorHex: markup.style.hex, fontSize: 16),
                               focus: .canvas, sourceDismissed: sourceDismissed, destinationFocused: destinationFocused)
     }
 }
@@ -40,7 +40,7 @@ struct EditorSource {
 struct EditorDocument {
     let image: CGImage
     let handoff: AnnotationHandoff?
-    var markup: RectangleMarkup
+    var markup: ShapeMarkup
     var canUndo: Bool { markup.canUndo }
     var canRedo: Bool { markup.canRedo }
     var size: CGSize { CGSize(width: image.width, height: image.height) }
@@ -48,29 +48,30 @@ struct EditorDocument {
     init(crop: CGImage) {
         image = crop
         handoff = nil
-        markup = RectangleMarkup()
+        markup = ShapeMarkup()
     }
 
     init(source: EditorSource, accepted handoff: AnnotationHandoff) throws {
         guard source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
-              source.selection == handoff.selection, handoff.style.tool == .rectangle,
+              source.selection == handoff.selection, [.rectangle, .arrow].contains(handoff.style.tool),
               handoff.focus == .canvas, handoff.draft == nil else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
         self.handoff = handoff
         image = source.crop
-        markup = try RectangleMarkup(history: handoff.history, tint: handoff.style.colorHex)
+        markup = try ShapeMarkup(history: handoff.history, tint: handoff.style.colorHex)
+        guard markup.tool == handoff.style.tool else { throw AnnotationHandoff.ValidationError.invalidHistory }
     }
 
     mutating func append(_ rect: CGRect) {
         guard !rect.isEmpty else { return }
-        markup.commit(RectangleMark(rect: rect, style: markup.style), replacing: nil)
+        markup.commit(ShapeMark(rect: rect, style: markup.style), replacing: nil)
     }
 
     mutating func undo() { markup.undo() }
     mutating func redo() { markup.redo() }
 
-    func draw(in context: CGContext, gesture: RectangleGesture? = nil, selectionScale: CGFloat? = nil,
+    func draw(in context: CGContext, gesture: ShapeGesture? = nil, selectionScale: CGFloat? = nil,
               includeImage: Bool = true) {
         context.saveGState()
         defer { context.restoreGState() }
@@ -79,10 +80,13 @@ struct EditorDocument {
         if includeImage { context.draw(image, in: bounds) }
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
-        func drawMark(_ mark: RectangleMark) {
+        func drawMark(_ mark: ShapeMark) {
             context.setStrokeColor(mark.style.color)
             context.setLineWidth(CGFloat(mark.style.width))
-            context.stroke(mark.rect)
+            switch mark.geometry {
+            case .rectangle(let rect): context.stroke(rect)
+            case .arrow(let arrow): arrow.stroke(in: context)
+            }
         }
         for (index, mark) in markup.marks.enumerated() {
             if gesture?.target.index == index, let preview = gesture?.preview { drawMark(preview) }
@@ -90,18 +94,21 @@ struct EditorDocument {
         }
         if gesture?.target == .create, let preview = gesture?.preview { drawMark(preview) }
         if let scale = selectionScale, let index = markup.selected {
-            let rect = gesture?.preview?.rect ?? markup.marks[index].rect
-            context.setLineWidth(1 / scale)
-            context.setStrokeColor(gray: markup.style.rgb == 0xFFFFFF ? 0 : 1, alpha: 0.9)
-            context.stroke(rect)
+            let selected = gesture?.preview ?? markup.marks[index]
+            if let rect = selected.rect {
+                context.setLineWidth(1 / scale)
+                context.setStrokeColor(gray: markup.style.rgb == 0xFFFFFF ? 0 : 1, alpha: 0.9)
+                context.stroke(rect)
+                context.setLineWidth(1.5 / scale)
+                context.setStrokeColor(markup.style.color)
+                context.setLineDash(phase: 0, lengths: [4 / scale, 3 / scale])
+                context.stroke(rect)
+                context.setLineDash(phase: 0, lengths: [])
+            }
             context.setLineWidth(1.5 / scale)
             context.setStrokeColor(markup.style.color)
-            context.setLineDash(phase: 0, lengths: [4 / scale, 3 / scale])
-            context.stroke(rect)
-            context.setLineDash(phase: 0, lengths: [])
             context.setFillColor(gray: 1, alpha: 1)
-            for handle in RectangleHandle.allCases {
-                let center = handle.point(in: rect)
+            for (center, _) in selected.handles {
                 let circle = CGRect(x: center.x - 4 / scale, y: center.y - 4 / scale,
                                     width: 8 / scale, height: 8 / scale)
                 context.fillEllipse(in: circle)

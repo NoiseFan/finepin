@@ -32,6 +32,7 @@ final class ShotToolbar: NSView {
             build(allowsScrolling: allowsScrolling)
         case .regionActions:
             addTool(.rectangle)
+            addTool(.arrow)
             addDivider()
             addHistoryButtons()
             addDivider()
@@ -40,6 +41,7 @@ final class ShotToolbar: NSView {
             addOutputButtons()
         case .editorActions:
             addTool(.rectangle)
+            addTool(.arrow)
             addDivider()
             addHistoryButtons()
             addDivider()

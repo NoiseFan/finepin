@@ -857,7 +857,7 @@ final class RegionCaptureController: NSObject {
                     throw AnnotationHandoff.ValidationError.invalidSelection
                 }
                 source = try EditorSource(sessionID: sessionToken, image: view.image, selection: rect,
-                                          markup: view.canvas?.document?.markup ?? RectangleMarkup())
+                                          markup: view.canvas?.document?.markup ?? ShapeMarkup())
             }
         } catch {
             showEditorFailure(on: panel)

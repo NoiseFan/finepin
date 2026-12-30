@@ -5,21 +5,21 @@ import Testing
 struct RectangleMarkupTests {
     let rect = CGRect(x: 20, y: 40, width: 100, height: 60)
 
-    private func marked() -> RectangleMarkup {
-        var model = RectangleMarkup()
-        model.commit(RectangleMark(rect: rect, style: model.style), replacing: nil)
+    private func marked() -> ShapeMarkup {
+        var model = ShapeMarkup()
+        model.commit(ShapeMark(rect: rect, style: model.style), replacing: nil)
         return model
     }
 
     @Test func hollowInteriorAndDevicePointHitTolerance() {
         var model = marked()
         #expect(model.hit(at: CGPoint(x: 70, y: 70), scale: 1) == nil)
-        #expect(model.hit(at: CGPoint(x: 20, y: 40), scale: 1) == .resize(0, .topLeft))
+        #expect(model.hit(at: CGPoint(x: 20, y: 40), scale: 1) == .resize(0, .rectangle(.topLeft)))
         model.selected = nil
         #expect(model.hit(at: CGPoint(x: 50, y: 36), scale: 1) == .move(0))
         #expect(model.hit(at: CGPoint(x: 50, y: 36), scale: 2) == nil)
         #expect(model.hit(at: CGPoint(x: 50, y: 32), scale: 0.5) == .move(0))
-        model.commit(RectangleMark(rect: rect.offsetBy(dx: 0, dy: 4), style: RectangleStyle(width: 1)), replacing: nil)
+        model.commit(ShapeMark(rect: rect.offsetBy(dx: 0, dy: 4), style: ShapeStyle(width: 1)), replacing: nil)
         model.selected = nil
         #expect(model.hit(at: CGPoint(x: 50, y: 40), scale: 1) == .move(0))
         #expect(model.hit(at: CGPoint(x: 50, y: 44), scale: 1) == .move(1))
@@ -46,13 +46,13 @@ struct RectangleMarkupTests {
         for scale: CGFloat in [0.5, 1, 2] {
             for size in [CGSize(width: 100, height: 12), CGSize(width: 8, height: 8)] {
                 let box = CGRect(x: 20, y: 20, width: size.width / scale, height: size.height / scale)
-                var model = RectangleMarkup()
-                model.commit(RectangleMark(rect: box, style: model.style), replacing: nil)
+                var model = ShapeMarkup()
+                model.commit(ShapeMark(rect: box, style: model.style), replacing: nil)
                 for handle in RectangleHandle.allCases {
                     let point = handle.point(in: box)
                     let hit = model.hit(at: point, scale: scale)
-                    #expect(hit == .resize(0, handle))
-                    var gesture = try #require(RectangleGesture(at: point, scale: scale, markup: &model, canCreate: true))
+                    #expect(hit == .resize(0, .rectangle(handle)))
+                    var gesture = try #require(ShapeGesture(at: point, scale: scale, markup: &model, canCreate: true))
                     gesture.update(to: CGPoint(x: point.x + 3 / scale, y: point.y + 3 / scale),
                                    shift: true, markup: model)
                     let resized = try #require(gesture.preview?.rect)
@@ -71,18 +71,18 @@ struct RectangleMarkupTests {
     }
 
     @Test func hiddenHandlesAreSkippedAndEqualDistancesResolveConsistently() {
-        var model = RectangleMarkup()
+        var model = ShapeMarkup()
         let box = CGRect(x: -5, y: 10, width: 18, height: 20)
-        model.commit(RectangleMark(rect: box, style: model.style), replacing: nil)
+        model.commit(ShapeMark(rect: box, style: model.style), replacing: nil)
         let hit = model.hit(at: CGPoint(x: 0, y: 10), scale: 1, imageSize: CGSize(width: 60, height: 80))
-        #expect(hit == .resize(0, .top))
+        #expect(hit == .resize(0, .rectangle(.top)))
         let tie = model.hit(at: CGPoint(x: 8.5, y: 10), scale: 1)
-        #expect(tie == .resize(0, .top))
+        #expect(tie == .resize(0, .rectangle(.top)))
     }
 
     @Test func shiftUsesLongerAxisAndSwitchesWithoutPointerMotion() throws {
-        var model = RectangleMarkup()
-        var gesture = try #require(RectangleGesture(at: CGPoint(x: 8, y: 9), scale: 1, markup: &model, canCreate: true))
+        var model = ShapeMarkup()
+        var gesture = try #require(ShapeGesture(at: CGPoint(x: 8, y: 9), scale: 1, markup: &model, canCreate: true))
         gesture.update(to: CGPoint(x: 8, y: 49), shift: true, markup: model)
         #expect(gesture.preview?.rect == CGRect(x: 8, y: 9, width: 40, height: 40))
         gesture.update(to: CGPoint(x: 58, y: 20), shift: true, markup: model)
@@ -96,37 +96,37 @@ struct RectangleMarkupTests {
 
     @Test func stylesAndStrokeWidthsStayWithCreatedMarks() throws {
         var model = marked()
-        model.style = RectangleStyle(rgb: 0x007AFF, width: 12)
-        model.commit(RectangleMark(rect: rect, style: model.style), replacing: nil)
+        model.style = ShapeStyle(rgb: 0x007AFF, width: 12)
+        model.commit(ShapeMark(rect: rect, style: model.style), replacing: nil)
         model.selected = nil
         #expect(model.hit(at: CGPoint(x: 70, y: 34), scale: 1) == .move(1))
         #expect(model.hit(at: CGPoint(x: 70, y: 33), scale: 1) == nil)
-        #expect(model.marks[0].style == RectangleStyle())
+        #expect(model.marks[0].style == ShapeStyle())
         #expect(model.marks[1].style == model.style)
-        #expect(RectangleStyle.draggedWidth(from: 4, dx: 8, dy: 0) == 6)
-        #expect(RectangleStyle.draggedWidth(from: 4, dx: 8, dy: -8) == 4)
-        #expect(RectangleStyle.draggedWidth(from: 4, dx: -32, dy: 0) == 1)
-        #expect(RectangleStyle.draggedWidth(from: 9998, dx: 0, dy: 20) == 9999)
+        #expect(ShapeStyle.draggedWidth(from: 4, dx: 8, dy: 0) == 6)
+        #expect(ShapeStyle.draggedWidth(from: 4, dx: 8, dy: -8) == 4)
+        #expect(ShapeStyle.draggedWidth(from: 4, dx: -32, dy: 0) == 1)
+        #expect(ShapeStyle.draggedWidth(from: 9998, dx: 0, dy: 20) == 9999)
     }
 
     @Test func moveResizeUndoHandoffRedoDeleteAndBranch() throws {
         var model = marked()
-        var move = try #require(RectangleGesture(at: CGPoint(x: 45, y: 40), scale: 1, markup: &model, canCreate: true))
+        var move = try #require(ShapeGesture(at: CGPoint(x: 45, y: 40), scale: 1, markup: &model, canCreate: true))
         move.update(to: CGPoint(x: 55, y: 45), shift: false, markup: model)
         move.commit(to: &model)
         let moved = rect.offsetBy(dx: 10, dy: 5)
         #expect(model.marks[0].rect == moved)
-        var resize = try #require(RectangleGesture(at: moved.origin, scale: 1, markup: &model, canCreate: true))
+        var resize = try #require(ShapeGesture(at: moved.origin, scale: 1, markup: &model, canCreate: true))
         resize.update(to: CGPoint(x: 0, y: 5), shift: false, markup: model)
         resize.commit(to: &model)
         model.undo()
         #expect(model.marks[0].rect == moved)
-        var noop = try #require(RectangleGesture(at: moved.origin, scale: 1, markup: &model, canCreate: true))
+        var noop = try #require(ShapeGesture(at: moved.origin, scale: 1, markup: &model, canCreate: true))
         noop.update(to: CGPoint(x: 54, y: 6), shift: false, markup: model)
         noop.update(to: moved.origin, shift: false, markup: model)
         noop.commit(to: &model)
         #expect(model.canRedo)
-        var imported = try RectangleMarkup(history: model.history(), tint: model.style.hex)
+        var imported = try ShapeMarkup(history: model.history(), tint: model.style.hex)
         #expect(imported.canRedo && imported.selected == 0)
         imported.redo()
         #expect(imported.marks.first?.rect == CGRect(x: 0, y: 5, width: 130, height: 100))

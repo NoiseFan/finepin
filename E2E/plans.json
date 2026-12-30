@@ -149,6 +149,21 @@
       ]
     },
     {
+      "id": "capture.region.arrow",
+      "title": "箭头与矩形标注的移动、翻转和交接",
+      "status": "planned",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session", "clipboard"],
+      "steps": [
+        "从真实菜单框选已知图案，先画矩形，再画箭头，分别调整两个工具的临时样式",
+        "拖动线身或箭翼，拖动端点越过另一端，撤销翻转后打开编辑器并重做",
+        "在两个入口分别复制、保存、检查图像"
+      ],
+      "assertions": [
+        "箭头只显示两个端点，方向、位置、样式、重做分支和矩形层级跨入口一致",
+        "导出文件和剪贴板均保留底图及两种标注，不包含控件或旧位置残留"
+      ]
+    },
+    {
       "id": "capture.window.preselect",
       "title": "预选并确认窗口",
       "status": "planned",

@@ -53,21 +53,22 @@ final class SelectionOverlayView: NSView {
     private lazy var regionToolbar = ShotToolbar(contents: .regionActions) { [weak self] action in
         self?.handleRegionAction(action)
     }
-    private lazy var styles = RectangleStyleControls(compact: true) { [weak self] in self?.canvas?.setStyle($0) }
+    private lazy var styles = ShapeStyleControls(compact: true) { [weak self] in self?.canvas?.setStyle($0) }
     private(set) var canvas: EditorCanvas?
     var selectedPixels: CGRect?
 
     private func handleRegionAction(_ action: ShotToolbarAction) {
         guard showsRegionToolbar, window?.attachedSheet == nil else { return }
         switch action {
-        case .tool(.rectangle):
+        case .tool(let tool):
             if let canvas {
-                canvas.toolActive.toggle()
+                canvas.select(tool)
             } else {
                 guard let selectedPixels, let crop = image.cropping(to: selectedPixels) else { return }
                 let canvas = EditorCanvas()
                 canvas.embedded = true
                 canvas.document = EditorDocument(crop: crop)
+                if tool == .arrow { canvas.select(.arrow) }
                 canvas.onAction = { [weak self] in self?.handleRegionAction($0) }
                 canvas.onChange = { [weak self] in self?.updateToolbar() }
                 self.canvas = canvas
@@ -96,9 +97,12 @@ final class SelectionOverlayView: NSView {
     private func updateToolbar() {
         let active = canvas?.toolActive == true
         let markup = canvas?.document?.markup
-        if let markup { styles.update(markup.style) }
-        if styles.superview != nil { styles.isHidden = !active || !showsRegionToolbar }
-        regionToolbar.update(state: ShotToolbarState(selectedTool: active ? .rectangle : nil,
+        if let markup { styles.update(markup.style, tool: markup.tool) }
+        if styles.superview != nil {
+            styles.isHidden = !active || !showsRegionToolbar
+            needsLayout = true
+        }
+        regionToolbar.update(state: ShotToolbarState(selectedTool: canvas?.selectedTool,
                                                      canUndo: markup?.canUndo == true,
                                                      canRedo: markup?.canRedo == true,
                                                      canOutput: showsRegionToolbar && canvas?.drawing != true))
@@ -196,7 +200,9 @@ final class SelectionOverlayView: NSView {
             let above = toolbar.maxY + 6
             let preferAbove = toolbar.minY >= selection.maxY
             let useAbove = below < visibleBounds.minY || (preferAbove && above + size.height <= visibleBounds.maxY)
-            let x = max(visibleBounds.minX, min(toolbar.minX - 2, visibleBounds.maxX - size.width))
+            let buttonStep = ShotToolbarLayout.buttonSide + ShotToolbarLayout.interButtonSpacing
+            let anchor = toolbar.minX + (canvas.selectedTool == .arrow ? buttonStep : 0)
+            let x = max(visibleBounds.minX, min(anchor - 2, visibleBounds.maxX - size.width))
             let y = max(visibleBounds.minY, min(useAbove ? above : below, visibleBounds.maxY - size.height))
             styles.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
         }

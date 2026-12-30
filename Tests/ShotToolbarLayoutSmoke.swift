@@ -16,7 +16,7 @@ struct ShotToolbarLayoutSmoke {
         var actions: [ShotToolbarAction] = []
         let region = ShotToolbar(contents: .regionActions) { actions.append($0) }
         let buttons = region.subviews.compactMap { $0 as? NSButton }
-        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
+        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.arrow", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
         precondition(buttons.suffix(4).allSatisfy { !$0.isEnabled })
         region.update(state: ShotToolbarState(selectedTool: .rectangle, canUndo: true, canRedo: true, canOutput: true))
         region.frame.size = region.preferredSize
@@ -27,7 +27,7 @@ struct ShotToolbarLayoutSmoke {
             precondition(button.accessibilityLabel()?.isEmpty == false)
             button.performClick(nil)
         }
-        precondition(actions == [.tool(.rectangle), .undo, .redo, .cancel, .output(.editor), .output(.save), .output(.saveAs), .output(.copy)])
+        precondition(actions == [.tool(.rectangle), .tool(.arrow), .undo, .redo, .cancel, .output(.editor), .output(.save), .output(.saveAs), .output(.copy)])
         print("SHOT_TOOLBAR_REGION_ACTIONS_PASS")
     }
 }
