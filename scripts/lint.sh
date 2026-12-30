@@ -14,6 +14,7 @@ usage() {
 Usage: scripts/lint.sh [--root PATH] [--config PATH] [--self-test]
 
 Lint Swift sources, localized resources, and configured project text in PATH.
+New forced unwraps, casts, tries and implicit unwraps fail in production Swift.
 Chinese/CJK characters are rejected outside explicitly exempted locales. With
 --self-test, also run the checked-in passing and failing fixtures.
 EOF
@@ -307,7 +308,8 @@ check_localized_files() {
 }
 
 run_lint() {
-    local file
+    local file host
+    local -a swift_files=()
 
     [[ -d "$swift_root" ]] || { fail "$swift_source_dir: source directory is missing"; return; }
     [[ -d "$resource_root" ]] || { fail "$resource_dir: resource directory is missing"; return; }
@@ -315,7 +317,20 @@ run_lint() {
     while IFS= read -r -d '' file; do
         check_text_file "$file"
         parse_swift_file "$file"
+        swift_files+=("$file")
     done < <(find "$swift_root" -type f -name '*.swift' -print0 | sort -z)
+
+    host=$(dirname "$(xcrun -f swift)")/../lib/swift/host
+    if ((${#swift_files[@]} == 0)); then
+        fail "$swift_source_dir: no Swift files to check"
+    elif [[ ! -d "$host/SwiftParser.swiftmodule" || ! -d "$host/SwiftSyntax.swiftmodule" ]]; then
+        fail "SwiftParser and SwiftSyntax required from the active Xcode toolchain"
+    elif xcrun swift -I "$host" -L "$host" -Xlinker -rpath -Xlinker "$host" \
+        "$script_dir/lint-force.swift" "$swift_root" "${swift_files[@]}"; then
+        pass "$swift_source_dir: no new force operations"
+    else
+        fail "$swift_source_dir: Swift force check failed"
+    fi
 
     check_localized_files
     check_configured_chinese_paths
@@ -362,6 +377,22 @@ if [[ "$self_test" == true ]]; then
     run_fixture duplicate-key "$duplicate_fixture" failure
     run_fixture syntax-error "$syntax_fixture" failure
     run_fixture chinese "$chinese_fixture" failure
+
+    force_status=0
+    force_output=$("$script_dir/lint.sh" --root "$fixtures_dir/force" --config "$config" 2>&1) || force_status=$?
+    force_hits=$(printf '%s\n' "$force_output" | sed -n 's/^.*Sources\/\([^:]*:[0-9]*\):[0-9]*: error: \[no-force\].*/\1/p')
+    expected_hits='CaptureSettingsView.swift:5
+Fixture.swift:2
+Fixture.swift:4
+Fixture.swift:5
+Fixture.swift:6
+Fixture.swift:7'
+    if [[ "$force_status" == 1 && "$force_hits" == "$expected_hits" ]]; then
+        printf 'PASS self-test/force: rejected each unsafe operation and repeated exception\n'
+    else
+        printf '%s\n' "$force_output" >&2
+        fail "self-test/force: unexpected exit or diagnostics"
+    fi
 
     chinese_output=$("$script_dir/lint.sh" --root "$chinese_fixture" --config "$config" 2>&1 || true)
     chinese_character=$(printf '\344\270\255')
