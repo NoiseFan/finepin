@@ -261,6 +261,8 @@ struct RestoreSelectionSmoke {
         try key(53, in: guarded)
         print("PASS interrupted resize and drag, empty rectangle, display identity, mouse and modifier guards")
 
+        let album = try require(arguments.dropFirst().first, "region album directory")
+        try checkRegionMask(controller, album: URL(fileURLWithPath: album))
         try FileManager.default.removeItem(at: folder)
         try Data([42]).write(to: folder)
         let failed = try open()
