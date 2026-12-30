@@ -11,6 +11,12 @@ extension ScrollStitcher: ScrollCaptureSessionMatching {}
 /// consumes presentation changes on the main actor and owns the output action.
 @MainActor
 final class ScrollCaptureSession {
+    private enum Sample {
+        case regular
+        case boundary
+        case closing
+    }
+
     struct State: Equatable {
         let phase: ScrollPolicy.Phase
         let mode: ScrollMode
@@ -216,18 +222,27 @@ final class ScrollCaptureSession {
     private func pump() {
         guard matching == nil, let item = queued, let now = validate() else { return }
         let first = policy.phase == .preparing
-        if let after = policy.automaticObservationAfter, now - after < .milliseconds(50) { return }
+        let after = policy.automaticObservationAfter
+        let carry = boundTarget != nil && (after.map { item.time <= $0 } ?? true)
+        if !carry, let after, now - after < .milliseconds(50) { return }
         // A fresh physical gesture changes the AX focus. Waiting for that
         // read before every manual match would starve continuous input.
         if boundTarget != nil, positions.awaitingFirst(at: now) { return }
         queued = nil
+        if carry {
+            if let ticket = policy.beginCarriedMatch(observedAt: item.time, now: now) {
+                match(item, ticket: ticket, position: nil, sample: .boundary)
+            }
+            return
+        }
         let position = positions.latest(at: now)
         let ticket = first ? nil : policy.beginMatch(observedAt: item.time, now: now, position: position)
         guard first || ticket != nil else { return }
         match(item, ticket: ticket, position: position)
     }
 
-    private func match(_ item: ScrollStreamObservation, ticket: ScrollPolicy.Match?, position: ScrollPolicy.Position?) {
+    private func match(_ item: ScrollStreamObservation, ticket: ScrollPolicy.Match?, position: ScrollPolicy.Position?,
+                       sample: Sample = .regular) {
         let confirmedReference = item.kind == .idle && item.image === reference
         matching = Task { [weak self, matcher, snapshot, previewBound, positions, wheel, clock, samePixels] in
             let result = confirmedReference ? .unchanged : await matcher.match(item.image, against: snapshot)
@@ -244,12 +259,12 @@ final class ScrollCaptureSession {
                 confirmation = positions.latest(at: clock.now())
             }
             guard !Task.isCancelled else { return }
-            // Consume only the sample we actually compared. While duplicate
-            // buffers keep arriving, compare the latest directly rather than
-            // restarting the matcher, AX confirmation and preview pipeline.
-            if case .unchanged = result {
-                while !Task.isCancelled, let candidate = self?.queued {
-                    guard await samePixels(item.image, candidate.image), !Task.isCancelled else { break }
+            // Freeze the batch at the newest sample after at most two
+            // comparisons. A slower consumer must never wait for silence.
+            if sample == .regular, case .unchanged = result {
+                for _ in 0..<2 {
+                    guard let candidate = self?.queued,
+                          await samePixels(item.image, candidate.image), !Task.isCancelled else { break }
                     if self?.queued?.displayTime == candidate.displayTime {
                         self?.queued = nil
                         break
@@ -257,11 +272,16 @@ final class ScrollCaptureSession {
                 }
             }
             guard !Task.isCancelled else { return }
-            self?.commit(result, thumbnail: thumbnail, ticket: ticket, item: item, confirmation: confirmation)
+            self?.commit(result, thumbnail: thumbnail, ticket: ticket, item: item,
+                         confirmation: confirmation, sample: sample)
         }
     }
 
     nonisolated static func identical(_ lhs: CGImage, _ rhs: CGImage) async -> Bool {
+        pixelsEqual(lhs, rhs)
+    }
+
+    private nonisolated static func pixelsEqual(_ lhs: CGImage, _ rhs: CGImage) -> Bool {
         if lhs === rhs { return true }
         guard lhs.width == rhs.width, lhs.height == rhs.height, !Task.isCancelled else { return false }
         let width = lhs.width
@@ -282,7 +302,8 @@ final class ScrollCaptureSession {
     }
 
     private func commit(_ result: ScrollStitchResult, thumbnail: CGImage?, ticket: ScrollPolicy.Match?,
-                        item: ScrollStreamObservation, confirmation: ScrollPolicy.Position?) {
+                        item: ScrollStreamObservation, confirmation: ScrollPolicy.Position?,
+                        sample: Sample) {
         matching = nil
         guard let now = validate() else { return }
         if case .accepted = result, thumbnail == nil { interrupt(); return }
@@ -290,7 +311,14 @@ final class ScrollCaptureSession {
             // Pixel comparison may have overlapped a newer AX poll.
             let latest = positions.latest(at: now)
             let position = confirmation == latest ? confirmation : nil
+            if boundTarget != nil {
+                // The pending ticket prevents a post while recording the
+                // latest position for this decision.
+                _ = policy.nextWheel(at: now, targetIsCurrent: true, position: latest)
+            }
             if let newer = queued, boundTarget != nil || position?.proposesBottom == true,
+               let nextSample = successor(after: result.disposition, sample: sample, ticket: ticket,
+                                          current: item.image, queued: newer.image, at: now, position: position),
                let next = policy.advance(ticket, past: result.disposition, to: newer.time,
                                          now: now, position: position) {
                 queued = nil
@@ -298,15 +326,10 @@ final class ScrollCaptureSession {
                     snapshot = candidate
                     preview = thumbnail
                 }
-                reference = item.image
-                match(newer, ticket: next, position: position)
+                if result.disposition != .rejected { reference = item.image }
+                match(newer, ticket: next, position: position, sample: nextSample)
                 publish()
                 return
-            }
-            // Fold in any AX change observed during the last await. The
-            // pending ticket keeps nextWheel from granting a new post.
-            if boundTarget != nil {
-                _ = policy.nextWheel(at: now, targetIsCurrent: true, position: latest)
             }
             let accepted = policy.resolve(result.disposition, for: ticket, at: now, manualPosition: position)
             if accepted || result.disposition == .unchanged { reference = item.image }
@@ -323,7 +346,32 @@ final class ScrollCaptureSession {
             preview = thumbnail
         }
         publish()
-        pump()
+        // Carry one late observation immediately. A further arrival waits
+        // for the following tick, giving delivery a chance to progress.
+        if ticket?.carried != true || result.disposition != .unchanged { pump() }
+    }
+
+    /// Usually a late frame can move into the next batch. At bottom or
+    /// stall there may be no next batch, so check before closing the gate.
+    private func successor(after result: ScrollPolicy.Stitch, sample: Sample, ticket: ScrollPolicy.Match,
+                           current: CGImage, queued: CGImage, at now: Duration,
+                           position: ScrollPolicy.Position?) -> Sample? {
+        if result == .rejected { return .regular }
+        guard !ticket.carried else { return nil }
+        guard result == .unchanged else { return .regular }
+        switch sample {
+        case .regular:
+            return .boundary
+        case .boundary, .closing:
+            var proposed = policy
+            proposed.resolve(.unchanged, for: ticket, at: now, manualPosition: position)
+            guard proposed.mode != policy.mode || proposed.phase != policy.phase else { return nil }
+            // Only a pending stop overtaken during its own final match
+            // pays for a synchronous comparison. No await can replace the
+            // checked slot between this decision and policy.resolve.
+            if sample == .closing, Self.pixelsEqual(current, queued) { return nil }
+            return .closing
+        }
     }
 
     private func discardMatch() {

@@ -16,11 +16,15 @@ struct ScrollCaptureSessionTests {
         var afterMatch: (() async throws -> Void)?
         var compared: CheckedContinuation<Void, Never>?
         var delayComparison = false
+        var comparisonDelay = Duration.zero
+        var comparisons = 0
         var delayMatch = false
         var held: CheckedContinuation<Void, Never>?
 
         func compare(_ lhs: CGImage, _ rhs: CGImage) async -> Bool {
+            comparisons += 1
             let equal = await ScrollCaptureSession.identical(lhs, rhs)
+            if comparisonDelay > .zero { try? await Task.sleep(for: comparisonDelay) }
             if delayComparison {
                 delayComparison = false
                 await withCheckedContinuation { compared = $0 }
@@ -36,7 +40,9 @@ struct ScrollCaptureSessionTests {
             }
             matches += 1
             if let afterMatch {
-                do { try await afterMatch() } catch { Issue.record(error) }
+                do { try await afterMatch() } catch {
+                    if !Task.isCancelled { Issue.record(error) }
+                }
             }
             return result
         }
@@ -181,10 +187,10 @@ struct ScrollCaptureSessionTests {
         }
     }
 
-    func page(offset: Int = 0, bar: Int = 0, height: Int = 144) -> CGImage {
+    func page(offset: Int = 0, bar: Int = 0, height: Int = 144, alternate: Bool = false) -> CGImage {
+        let layout = alternate ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast
         let context = CGContext(data: nil, width: 64, height: height, bitsPerComponent: 8, bytesPerRow: 256,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: layout.rawValue)!
         let pixels = context.data!.assumingMemoryBound(to: UInt32.self)
         for y in 0..<height {
             let value: UInt32
@@ -771,19 +777,255 @@ extension ScrollCaptureSessionTests {
         try await verifyOutput(rig, .copy, expected: page(bar: 48, height: 165))
     }
 
-    @Test func identicalObjectsAtSixtyHzSettleWhileMatcherIsSlowerThanTheProducer() async throws {
+    @Test func identicalObjectsAtSixtyHzSettleWhileMatchingAndComparingAreSlow() async throws {
         let rig = try Rig()
         try await rig.begin(page(bar: 48))
         let preview = rig.session.preview
         rig.matcher.afterMatch = { try await Task.sleep(for: .milliseconds(45)) }
-        for _ in 0..<140 {
+        rig.matcher.comparisonDelay = .milliseconds(45)
+        for _ in 0..<220 {
             rig.advance(50)
             rig.send(page(bar: 48), after: 1)
             try await Task.sleep(for: .milliseconds(16))
             if !rig.notices.isEmpty { break }
         }
         #expect(rig.notices == [.stalled] && rig.session.state.mode == .manual)
+        #expect(rig.matcher.comparisons > 0 && rig.distance >= 42)
         #expect(rig.session.preview === preview)
         try await verifyOutput(rig, .copy, expected: page(bar: 48))
+    }
+
+    @Test(arguments: [false, true])
+    func slowerPixelComparisonStillAdvancesDuringContinuousInput(slowMatch: Bool) async throws {
+        let rig = try Rig()
+        try await rig.begin(page(bar: 48))
+        try await rig.batch()
+        rig.matcher.delayMatch = true
+        rig.matcher.comparisonDelay = .milliseconds(45)
+        if slowMatch { rig.matcher.afterMatch = { try await Task.sleep(for: .milliseconds(45)) } }
+        rig.send(page(bar: 48))
+        try await rig.wait { rig.matcher.held != nil }
+        let checks = rig.checks
+        rig.send(page(bar: 48), after: 16)
+        try await rig.wait { rig.checks > checks }
+        rig.release()
+        try await rig.wait { rig.matcher.comparisons > 0 }
+        for _ in 0..<24 {
+            rig.advance(15)
+            rig.send(page(bar: 48), after: 1)
+            try await Task.sleep(for: .milliseconds(16))
+            if rig.distance > 21 { break }
+        }
+        #expect(rig.distance > 21)
+        #expect(rig.matcher.comparisons <= 2)
+        try await verifyOutput(rig, .save, expected: page(bar: 48))
+    }
+
+    @Test func queuedRecoveryAfterRejectedFrameConsumesRetryWithoutIdle() async throws {
+        let rig = try Rig()
+        try await rig.begin(page(bar: 48))
+        try await rig.batch()
+        rig.matcher.delayMatch = true
+        rig.send(page(offset: 400, bar: 48))
+        try await rig.wait { rig.matcher.held != nil }
+        let checks = rig.checks
+        rig.send(page(offset: 21, bar: 48), after: 600)
+        try await rig.wait { rig.checks > checks }
+        rig.release()
+        try await rig.wait {
+            if rig.session.state.pixelSize?.height == 165 { return true }
+            rig.advance(100)
+            return rig.session.state.phase != .capturing || rig.distance > 21
+        }
+        #expect(rig.session.state.phase == .capturing && rig.distance == 21)
+        try #require(rig.session.state.pixelSize?.height == 165)
+        try await verifyOutput(rig, .copy, expected: page(bar: 48, height: 165))
+    }
+
+    @Test func queuedRejectsStillExhaustThreeRetriesAndKeepTheOriginalReference() async throws {
+        let rig = try Rig()
+        try await rig.begin(page(bar: 48))
+        try await rig.batch()
+        rig.matcher.afterMatch = { [weak rig] in
+            guard let rig, rig.matcher.matches <= 5 else { return }
+            let checks = rig.checks
+            rig.send(page(offset: 400, bar: 48), after: 16)
+            try await rig.wait { rig.checks > checks }
+        }
+        rig.send(page(offset: 400, bar: 48))
+        try await rig.wait { rig.session.state.needsRollback }
+        #expect(rig.matcher.matches == 5 && rig.distance == 21)
+        #expect(rig.session.state.mode == .manual)
+        rig.matcher.afterMatch = nil
+        rig.send(page(bar: 48))
+        try await rig.wait { !rig.session.state.needsRollback }
+        rig.send(page(offset: 12, bar: 48))
+        try await rig.wait { rig.session.state.pixelSize?.height == 156 }
+        try await verifyOutput(rig, .copy, expected: page(bar: 48, height: 156))
+    }
+
+    @Test func changingStorageWithIdenticalPixelsCannotExtendABatchIndefinitely() async throws {
+        let rig = try Rig()
+        let first = page(bar: 48)
+        let other = page(bar: 48, alternate: true)
+        try #require(first.bitmapInfo != other.bitmapInfo)
+        try #require(await ScrollCaptureSession.identical(first, other))
+        try await rig.begin(first)
+        try await rig.batch()
+        rig.matcher.afterMatch = { try await Task.sleep(for: .milliseconds(45)) }
+        rig.matcher.comparisonDelay = .milliseconds(45)
+        rig.send(page(bar: 48))
+        // Keep replacing the pending sample with a different pixel layout
+        // from the buffer in flight, even while the comparator is busy.
+        for _ in 0..<32 {
+            let alternate = rig.matcher.matches.isMultiple(of: 2)
+            rig.advance(15)
+            rig.send(page(bar: 48, alternate: alternate), after: 1)
+            try await Task.sleep(for: .milliseconds(16))
+            if rig.distance > 21 { break }
+        }
+        #expect(rig.distance > 21)
+        try await verifyOutput(rig, .copy, expected: page(bar: 48))
+    }
+
+    @Test(arguments: [false, true])
+    func motionAfterTheFrozenSampleIsCarriedWithoutPayingForTheNextBatch(bottom: Bool) async throws {
+        let rig = try Rig()
+        if bottom { rig.position = .init(value: 1, maximum: 1) }
+        try await rig.begin(page(bar: 48))
+        if bottom {
+            try await rig.wait { rig.reads > 0 }
+            rig.advance()
+            try await rig.wait { rig.reads >= 2 }
+            rig.send(page(bar: 48))
+            try await rig.wait { rig.reads >= 3 }
+        } else {
+            try await rig.batch()
+        }
+        rig.matcher.delayMatch = true
+        rig.matcher.delayComparison = true
+        rig.send(page(bar: 48))
+        try await rig.wait { rig.matcher.held != nil }
+
+        func enqueue(_ offset: Int) async throws {
+            let checks = rig.checks
+            rig.send(page(offset: offset, bar: 48), after: 10)
+            try await rig.wait { rig.checks > checks }
+        }
+        try await enqueue(0)
+        rig.release()
+        try await rig.wait { rig.matcher.compared != nil }
+        rig.matcher.delayComparison = true
+        try await enqueue(0)
+        rig.release()
+        try await rig.wait { rig.matcher.compared != nil }
+        rig.matcher.delayMatch = true
+        try await enqueue(0)
+        rig.release()
+        try await rig.wait { rig.matcher.held != nil }
+        // This image reached the session after the final comparison cutoff.
+        try await enqueue(21)
+        rig.release()
+        try await rig.wait { rig.session.state.pixelSize?.height == 165 || rig.session.state.phase != .capturing }
+        try #require(rig.session.state.pixelSize?.height == 165)
+        #expect(rig.distance == (bottom ? 0 : 21) && rig.matcher.comparisons == 2)
+        if !bottom { try await rig.batch() }
+        rig.advance(2_001)
+        #expect(rig.session.state.phase == .stopped(.interrupted))
+        try await verifyOutput(rig, .copy, expected: page(bar: 48, height: 165))
+    }
+}
+
+extension ScrollCaptureSessionTests {
+    /// Suspend the last stability match while the source is still live.
+    private func closingRig(bottom: Bool, offset: Int = 0) async throws -> Rig {
+        let rig = try Rig()
+        if bottom { rig.position = .init(value: 1, maximum: 1) }
+        try await rig.begin(page(offset: offset, bar: 48))
+        if bottom {
+            try await rig.wait { rig.reads > 0 }
+            rig.advance()
+            try await rig.wait { rig.reads >= 2 }
+            rig.send(page(offset: offset, bar: 48))
+            try await rig.wait { rig.reads >= 3 }
+        } else {
+            for index in 1...3 {
+                try await rig.batch()
+                rig.send(page(offset: offset, bar: 48), after: 800)
+                try await rig.wait { rig.matcher.matches == index + 1 }
+            }
+            try await rig.batch()
+        }
+        rig.matcher.delayMatch = true
+        rig.matcher.delayComparison = true
+        rig.send(page(offset: offset, bar: 48), after: bottom ? 70 : 800)
+        try await rig.wait { rig.matcher.held != nil }
+
+        // Replace the candidate during both comparisons, then again while
+        // matching the boundary so the policy proposes a stop.
+        for step in 0..<4 {
+            let checks = rig.checks
+            rig.send(page(offset: offset, bar: 48), after: 10)
+            try await rig.wait { rig.checks > checks }
+            if step == 1 { rig.matcher.delayComparison = true }
+            if step >= 2 { rig.matcher.delayMatch = true }
+            rig.release()
+            if step < 2 { try await rig.wait { rig.matcher.compared != nil } }
+            else { try await rig.wait { rig.matcher.held != nil } }
+        }
+        return rig
+    }
+
+    @Test(arguments: [false, true])
+    func closingChangeReplacesThePendingStopWithTheActualTail(bottom: Bool) async throws {
+        let rig = try await closingRig(bottom: bottom)
+        let distance = rig.distance
+        let checks = rig.checks
+        rig.send(page(offset: 21, bar: 48), after: 10)
+        try await rig.wait { rig.checks > checks }
+        rig.release()
+        try await rig.wait {
+            rig.session.state.pixelSize?.height == 165 || rig.session.state.phase != .capturing || !rig.notices.isEmpty
+        }
+        try #require(rig.session.state.pixelSize?.height == 165)
+        #expect(rig.distance == distance && rig.notices.isEmpty && rig.session.state.mode == .automatic)
+        if bottom {
+            rig.idle()
+            try await rig.wait { rig.session.state.phase == .stopped(.bottom) }
+        }
+        try await verifyOutput(rig, .copy, expected: page(bar: 48, height: 165))
+    }
+
+    @Test(arguments: [false, true])
+    func closingWithEquivalentNewBuffersTerminatesWithoutMoreMatches(bottom: Bool) async throws {
+        let rig = try await closingRig(bottom: bottom)
+        let prior = rig.matcher.matches
+        rig.matcher.afterMatch = { [weak rig] in
+            guard let rig, rig.matcher.matches < prior + 8 else { return }
+            let checks = rig.checks
+            rig.send(page(bar: 48, alternate: true), after: 1)
+            try await rig.wait { rig.checks > checks }
+        }
+        rig.release()
+        try await rig.wait { rig.session.state.phase == .stopped(.bottom) || !rig.notices.isEmpty }
+        #expect(rig.matcher.matches == prior + 1)
+        #expect(rig.notices == (bottom ? [] : [.stalled]))
+        try await verifyOutput(rig, .save, expected: page(bar: 48))
+    }
+
+    @Test func closingReverseMovementStillChargesTheRetryBudget() async throws {
+        let rig = try await closingRig(bottom: true, offset: 21)
+        let prior = rig.matcher.matches
+        rig.matcher.afterMatch = { [weak rig] in
+            guard let rig, rig.matcher.matches <= prior + 5 else { return }
+            let checks = rig.checks
+            rig.send(page(bar: 48), after: 1)
+            try await rig.wait { rig.checks > checks }
+        }
+        rig.release()
+        try await rig.wait { rig.session.state.needsRollback || rig.session.state.phase != .capturing }
+        #expect(rig.session.state.mode == .manual && rig.session.state.needsRollback)
+        #expect(rig.matcher.matches == prior + 5 && rig.distance == 0)
+        try await verifyOutput(rig, .copy, expected: page(offset: 21, bar: 48))
     }
 }
