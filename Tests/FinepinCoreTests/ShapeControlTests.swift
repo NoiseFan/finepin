@@ -1,0 +1,142 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import FinepinCore
+
+struct ShapeControlTests {
+    private let ink = ShapeStyle(rgb: 0xFF3B30, width: 4)
+    private let blue = ShapeStyle(rgb: 0x007AFF, width: 7)
+    private let rect = CGRect(x: 40, y: 40, width: 160, height: 80)
+
+    // Inspect the top-left raster at 2x backing resolution. The viewport
+    // scale (points per image pixel) varies independently of that density.
+    private func render(_ document: EditorDocument, at scale: CGFloat) throws -> CGContext {
+        let factor = scale * 2
+        let target = MosaicReference.bitmap(Int(document.size.width * factor), Int(document.size.height * factor))
+        target.scaleBy(x: factor, y: factor)
+        #expect(document.draw(in: target, selectionScale: scale))
+        return target
+    }
+
+    private func rgb(_ target: CGContext, _ x: Int, _ y: Int) -> Int {
+        let pixel = target.data!.advanced(by: target.bytesPerRow * y + x * 4).assumingMemoryBound(to: UInt8.self)
+        return Int(pixel[0]) << 16 | Int(pixel[1]) << 8 | Int(pixel[2])
+    }
+
+    @Test(arguments: [CGFloat(0.5), 1, 1.5, 2])
+    func controlsKeepTheirPointSizeAndUseTheLivePalette(scale: CGFloat) throws {
+        var doc = EditorDocument(crop: MosaicReference.pattern(240, 160))
+        let start = rect.origin
+        let end = CGPoint(x: rect.maxX, y: start.y)
+        for width in [4, 40] {
+            let style = ShapeStyle(rgb: ink.rgb, width: width)
+            let arrow = ArrowGeometry(start: start, end: end, width: width, imageWidth: doc.size.width)
+            for mark in [ShapeMark(rect: rect, style: style), ShapeMark(arrow: arrow, style: style)] {
+                doc.markup = ShapeMarkup()
+                doc.markup.commit(mark, replacing: nil)
+                let before = try render(doc, at: scale)
+                doc.markup.style = blue
+                let after = try render(doc, at: scale)
+                #expect(doc.markup.marks == [mark] && doc.markup.selected == 0)
+                #expect(try doc.markup.history().undoCount == 1)
+                let x = Int(start.x * scale * 2)
+                let y = Int(start.y * scale * 2)
+                #expect(rgb(before, x + 9, y) == ink.rgb)
+                for (point, _) in mark.handles {
+                    let cx = Int(point.x * scale * 2)
+                    let cy = Int(point.y * scale * 2)
+                    for offset in [-11, -10, 9, 10] {
+                        #expect(rgb(after, cx + offset, cy) == blue.rgb)
+                    }
+                    for offset in [-7, 0, 6] {
+                        #expect(rgb(after, cx, cy + offset) == 0xFFFFFF)
+                    }
+                    #expect(rgb(after, cx, cy - 13) != blue.rgb)
+                }
+
+                // Three on, two off along the centerline. Gaps reveal the
+                // original ink, including when the selected arrow is thick.
+                let segment = (x + 16..<x + 36).map { rgb(after, $0, y) }
+                // The rounded corner shifts the phase by a fraction of a
+                // pixel. Integrate red coverage across two complete periods.
+                let red = segment.reduce(0) { $0 + ($1 >> 16) }
+                #expect(abs(red - 8 * 255) <= 4)
+                #expect(segment.filter { $0 == blue.rgb }.count >= 10)
+                #expect(segment.filter { $0 == ink.rgb }.count >= 6)
+                #expect(segment.prefix(10).elementsEqual(segment.suffix(10)))
+                #expect(rgb(after, x + 20, y - 2) == ink.rgb)
+                #expect(rgb(after, x + 20, y + 1) == ink.rgb)
+            }
+        }
+    }
+
+    @Test(arguments: [CGFloat(0.5), 1, 2])
+    func visibleRimResizesButAnInvisibleTangentDoesNot(scale: CGFloat) throws {
+        var doc = EditorDocument(crop: MosaicReference.pattern(240, 160))
+        doc.markup.style = blue
+        let edge = CGPoint(x: 0, y: 40)
+        let inside = CGPoint(x: 0.5 / scale, y: 40)
+        let box = CGRect(x: -5 / scale, y: 40, width: 160, height: 80)
+        doc.markup.commit(ShapeMark(rect: box, style: ink), replacing: nil)
+        let target = try render(doc, at: scale)
+        #expect(rgb(target, 0, Int(80 * scale)) == blue.rgb)
+        var drag = try #require(ShapeGesture(at: inside, scale: scale, markup: &doc.markup,
+                                             canCreate: true, imageSize: doc.size))
+        #expect(drag.target == .resize(0, .rectangle(.topLeft)))
+        drag.update(to: CGPoint(x: 10.5 / scale, y: 50), shift: false, markup: doc.markup)
+        #expect(drag.preview?.rect?.origin == CGPoint(x: 5 / scale, y: 50))
+        #expect(doc.markup.marks[0].rect == box)
+        let tangent = box.offsetBy(dx: -1 / scale, dy: 0)
+        doc.markup.commit(ShapeMark(rect: tangent, style: ink), replacing: 0)
+        #expect(doc.markup.handle(at: edge, scale: scale, imageSize: doc.size) == nil)
+        #expect(doc.markup.handle(at: tangent.origin, scale: scale, imageSize: doc.size) == nil)
+    }
+
+    @Test func overlappingTargetsChooseNearestVisibleHandleOnSelectedStroke() {
+        var doc = EditorDocument(crop: MosaicReference.pattern(240, 160))
+        let tiny = CGRect(x: 40, y: 40, width: 8, height: 8)
+        doc.markup.commit(ShapeMark(mosaic: tiny, block: 4), replacing: nil)
+        doc.markup.commit(ShapeMark(mosaic: rect, block: 16), replacing: nil)
+        doc.markup.selected = 0
+        for handle in RectangleHandle.allCases {
+            let p = handle.point(in: tiny)
+            #expect(doc.markup.hit(at: p, scale: 0.5) == .resize(0, .rectangle(handle)))
+        }
+        #expect(doc.markup.handle(at: CGPoint(x: rect.maxX, y: rect.maxY), scale: 1, imageSize: doc.size) == nil)
+        let arrow = ArrowGeometry(start: tiny.origin, end: CGPoint(x: 44, y: 40), width: 4, imageWidth: 240)
+        doc.markup.commit(ShapeMark(arrow: arrow, style: ink), replacing: nil)
+        #expect(doc.markup.hit(at: CGPoint(x: 42, y: 40), scale: 1) == .resize(2, .arrow(.start)))
+        #expect(doc.markup.hit(at: CGPoint(x: 43, y: 40), scale: 1) == .resize(2, .arrow(.end)))
+        #expect(doc.markup.hit(at: CGPoint(x: 50, y: 40), scale: 1) == .resize(2, .arrow(.end)))
+        #expect(doc.markup.hit(at: CGPoint(x: 50.1, y: 40), scale: 1) == .move(1))
+    }
+
+    @Test func mosaicShowsOnlyTheSelectedStrokeAndPreservesTheCompositeInEveryGap() throws {
+        var doc = EditorDocument(crop: MosaicReference.pattern(240, 160))
+        let back = CGRect(x: 20, y: 24, width: 120, height: 80)
+        let front = CGRect(x: 100, y: 64, width: 120, height: 80)
+        doc.markup.commit(ShapeMark(mosaic: back, block: 8), replacing: nil)
+        doc.markup.commit(ShapeMark(mosaic: front, block: 16), replacing: nil)
+        doc.markup.style = blue
+        doc.markup.selected = nil
+        let plain = try render(doc, at: 1)
+        doc.markup.selected = 0
+        let selected = try render(doc, at: 1)
+        for handle in RectangleHandle.allCases {
+            let point = handle.point(in: back)
+            let x = Int(point.x * 2)
+            let y = Int(point.y * 2)
+            #expect(rgb(selected, x, y) == 0xFFFFFF)
+            #expect(rgb(selected, x + 9, y) == blue.rgb)
+            let other = handle.point(in: front)
+            let u = Int(other.x * 2)
+            let v = Int(other.y * 2)
+            #expect(rgb(selected, u, v) == rgb(plain, u, v))
+        }
+        // Two 5 pt periods away from the handles, at 2x backing.
+        let row = 60..<80
+        #expect(row.filter { rgb(selected, $0, 48) == blue.rgb }.count >= 10)
+        #expect(row.filter { rgb(selected, $0, 48) == rgb(plain, $0, 48) }.count >= 6)
+        #expect(row.allSatisfy { rgb(selected, $0, 49) == rgb(plain, $0, 49) })
+    }
+}
