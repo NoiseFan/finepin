@@ -11,7 +11,7 @@ fi
 # private pasteboards enter this host. Never order a panel on screen or sample
 # the user's mouse. Deliver Cancel directly to both save sheet callbacks.
 if grep -nE 'precondition|fatalError|assert(ionFailure)?\(|[][:alnum:]_)}]!([^=]|$)|func main\(.*\)[^{]*throws' \
-    Tests/RestoreSelectionSmoke.swift Tests/Showcase/RegionMaskChecks.swift; then
+    Tests/RestoreSelectionSmoke.swift Tests/Showcase/{RegionMaskChecks,WindowMaskChecks}.swift; then
     echo 'Fixture checks must throw and clean up before exiting.' >&2
     exit 1
 fi
@@ -59,6 +59,8 @@ for source in Sources/*.swift; do
             cat Tests/RestoreSelectionSmoke.swift >> "$temp/RegionCaptureController.swift"
             printf '\n#sourceLocation(file: "Tests/Showcase/RegionMaskChecks.swift", line: 1)\n' >> "$temp/RegionCaptureController.swift"
             cat Tests/Showcase/RegionMaskChecks.swift >> "$temp/RegionCaptureController.swift"
+            printf '\n#sourceLocation(file: "Tests/Showcase/WindowMaskChecks.swift", line: 1)\n' >> "$temp/RegionCaptureController.swift"
+            cat Tests/Showcase/WindowMaskChecks.swift >> "$temp/RegionCaptureController.swift"
             ;;
         Sources/RegionSelectionOverlay.swift|Sources/EditorCanvas.swift|Sources/AnnotationTextView.swift)
             sed 's/NSPasteboard\.general/RestoreSelectionSmoke.board/g' "$source" > "$temp/${source##*/}"

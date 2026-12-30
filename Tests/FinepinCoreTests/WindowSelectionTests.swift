@@ -110,6 +110,39 @@ struct WindowSelectionTests {
         ])
     }
 
+    @Test func hoverAndShiftPreviewOnlyTheCorrectPartOfASpanningWindow() {
+        let second = display.offsetBy(dx: display.width, dy: 0)
+        let spanning = CGRect(x: 180, y: 40, width: 180, height: 100)
+        let left = CGRect(x: 180, y: 40, width: 60, height: 100)
+        let right = CGRect(x: 0, y: 40, width: 120, height: 100)
+        var picker = FinepinWindowSelectionController(targets: .init(frontToBack: [
+            .init(id: 1, bounds: front), .init(id: 2, bounds: spanning)
+        ]))
+        let end = CGPoint(x: 239, y: 60)
+        let start = CGPoint(x: 0, y: 60)
+        picker.updatePointer(at: end, display: display, displayID: 1)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == left)
+        #expect(picker.highlights(on: second, displayID: 2).hovered == nil)
+        picker.updatePointer(at: start, display: second, displayID: 2)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == nil)
+        #expect(picker.highlights(on: second, displayID: 2).hovered == right)
+        picker.beginPointer(at: end, display: display, displayID: 1, shiftHeld: true)
+        _ = picker.endPointer(at: end, display: display, displayID: 1, shiftHeld: true)
+        picker.updatePointer(at: end, display: display, displayID: 1)
+        #expect(picker.highlights(on: display, displayID: 1).selected == [left])
+        #expect(picker.highlights(on: display, displayID: 1).hovered == nil)
+        picker.updatePointer(at: start, display: second, displayID: 2)
+        #expect(picker.highlights(on: second, displayID: 2).selected.isEmpty)
+        #expect(picker.highlights(on: second, displayID: 2).hovered == nil)
+        picker.updatePointer(at: CGPoint(x: 60, y: 60), display: display, displayID: 1)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == front)
+        picker.exclude(1)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == nil)
+        #expect(picker.highlights(on: display, displayID: 1).selected == [left])
+        picker.exclude(2)
+        #expect(picker.highlights(on: display, displayID: 1).selected.isEmpty)
+    }
+
     @Test func candidateThresholdUsesBothWindowSides() {
         let narrow = FinepinWindowTargets.Entry(id: 1, bounds: CGRect(x: 0, y: 0, width: 39, height: 60))
         let wide = FinepinWindowTargets.Entry(id: 2, bounds: CGRect(x: 50, y: 0, width: 40, height: 60))
