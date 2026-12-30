@@ -1,0 +1,12 @@
+"scroll.save" = "保存";
+"scroll.startAutomatic" = "开始自动滚动（空格）";
+"scroll.switchToManual" = "切回手动滚动（空格）";
+"scroll.preparing" = "准备中";
+"scroll.automatic" = "自动滚动中";
+"scroll.paused" = "拼接已暂停，请向上滚回上次成功位置";
+"scroll.stalled" = "画面未变化，已切换为手动滚动。";
+"scroll.targetLeft" = "滚动目标已离开选区";
+"scroll.bottom" = "已到达页尾";
+"scroll.imageLimit" = "已达到长图上限";
+"scroll.interrupted" = "取帧已中断";
+"scroll.generating" = "生成中";

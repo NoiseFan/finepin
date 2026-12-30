@@ -1,0 +1,12 @@
+"scroll.save" = "Save";
+"scroll.startAutomatic" = "Start automatic scrolling (Space)";
+"scroll.switchToManual" = "Switch to manual scrolling (Space)";
+"scroll.preparing" = "Preparing";
+"scroll.automatic" = "Scrolling automatically";
+"scroll.paused" = "Stitching paused. Scroll back up to the last match.";
+"scroll.stalled" = "No change detected. Switched to manual scrolling.";
+"scroll.targetLeft" = "The scroll target left the selection.";
+"scroll.bottom" = "Reached the end of the page";
+"scroll.imageLimit" = "Reached the image size limit";
+"scroll.interrupted" = "Capture interrupted";
+"scroll.generating" = "Generating";

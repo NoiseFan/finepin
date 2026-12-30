@@ -5,7 +5,7 @@ import AppKit
 final class ShotToolbar: NSView {
     enum Contents {
         case all(allowsScrolling: Bool)
-        case regionActions
+        case regionActions, scrollActions
         case editorActions, pinEditor, pinOutputs
     }
 
@@ -41,6 +41,15 @@ final class ShotToolbar: NSView {
             addCancelButton()
             addEditorButton()
             addOutputButtons()
+        case .scrollActions:
+            addCancelButton()
+            addEditorButton()
+            addScrollButton()
+            buttons[.scroll]?.contentTintColor = .controlAccentColor
+            buttons[.scroll]?.setAccessibilityValue(String(localized: "toolbar.selected"))
+            addButton(.output(.save), key: "scroll.save", table: "ScrollCapture",
+                      icon: ShotIcons.load(output: .save), symbol: "folder")
+            addCopyButton()
         case .editorActions, .pinEditor:
             addTool(.rectangle)
             addTool(.arrow)
@@ -74,7 +83,7 @@ final class ShotToolbar: NSView {
         return CGSize(width: size.width, height: size.height)
     }
 
-    func update(state: ShotToolbarState) {
+    func update(state: ShotToolbarState, scrollToolTip: String? = nil) {
         self.state = state
         for (tool, button) in toolButtons {
             let selected = tool == state.selectedTool
@@ -84,7 +93,14 @@ final class ShotToolbar: NSView {
         buttons[.pin]?.isEnabled = state.canOutput
         buttons[.undo]?.isEnabled = state.canUndo
         buttons[.redo]?.isEnabled = state.canRedo
-        buttons[.scroll]?.isEnabled = state.canScroll
+        if let scroll = buttons[.scroll] {
+            scroll.isEnabled = state.canScroll
+            let tip = scrollToolTip ?? String(localized: "toolbar.scroll")
+            if scroll.toolTip != tip {
+                scroll.toolTip = tip
+                scroll.setAccessibilityHelp(scrollToolTip)
+            }
+        }
         for output in ShotToolbarOutput.allCases { buttons[.output(output)]?.isEnabled = state.canOutput }
     }
 
@@ -112,7 +128,7 @@ final class ShotToolbar: NSView {
         addHistoryButtons()
         addDivider()
         addCancelButton()
-        if allowsScrolling { addButton(.scroll, key: "toolbar.scroll", icon: ShotIcons.load(named: "ScrollingCapture"), symbol: "macwindow.badge.plus") }
+        if allowsScrolling { addScrollButton() }
         addEditorButton()
         addOutputButtons()
     }
@@ -130,10 +146,18 @@ final class ShotToolbar: NSView {
         addButton(.cancel, key: "toolbar.cancel", icon: ShotIcons.load(named: "Close"), symbol: "xmark")
     }
 
+    private func addScrollButton() {
+        addButton(.scroll, key: "toolbar.scroll", icon: ShotIcons.load(named: "ScrollingCapture"), symbol: "macwindow.badge.plus")
+    }
+
     private func addOutputButtons() {
         addButton(.output(.save), key: "toolbar.save", icon: ShotIcons.load(output: .save), symbol: "folder")
         buttons[.output(.save)]?.toolTip = String(localized: "toolbar.save.desktop")
         addButton(.output(.saveAs), key: "toolbar.saveAs", icon: ShotIcons.load(output: .saveAs), symbol: "square.and.arrow.down")
+        addCopyButton()
+    }
+
+    private func addCopyButton() {
         addButton(.output(.copy), key: "toolbar.copy", icon: ShotIcons.load(output: .copy), symbol: "doc.on.doc")
     }
 
@@ -143,8 +167,8 @@ final class ShotToolbar: NSView {
         addSubview(button)
     }
 
-    private func addButton(_ action: ShotToolbarAction, key: String, icon: NSImage?, symbol: String) {
-        let button = makeButton(action, title: String(localized: .init(key)), icon: icon, symbol: symbol)
+    private func addButton(_ action: ShotToolbarAction, key: String, table: String? = nil, icon: NSImage?, symbol: String) {
+        let button = makeButton(action, title: String(localized: .init(key), table: table), icon: icon, symbol: symbol)
         buttons[action] = button
         addSubview(button)
     }
