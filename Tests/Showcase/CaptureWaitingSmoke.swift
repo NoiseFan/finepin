@@ -100,7 +100,8 @@ struct CaptureWaitingSmoke {
                     case .ignored:
                         updateWaiting()
                         if !held { _ = refresh() }
-                    case .confirmed(let ids):
+                    case .confirmed(let ids, let displayID):
+                        check(displayID == 1, "Confirmation must retain the group display")
                         confirmed.append(ids)
                         for target in overlays { target.setMagnifierVisible(false) }
                     default: check(false, "Unexpected Shift result")
@@ -248,9 +249,6 @@ struct CaptureWaitingSmoke {
         check(confirmed == [[11, 22]] && !second.magnifierVisible, "Release must confirm the group exactly once")
         print("PASS Shift-down, plus, Shift-up zoom, cross-display routing, unchanged color and single group confirmation")
         second.updateWaitingState(hasSelection: false, selectingMultiple: false)
-        second.previewImage = second.image
-        precondition(!second.isWaitingForCapture && second.magnifierColorHex == nil)
-        second.previewImage = nil
         second.selection = CGRect(x: 100, y: 50, width: 250, height: 180)
         second.selectedPixels = CGRect(x: 100, y: 170, width: 250, height: 180)
         second.showsRegionToolbar = true

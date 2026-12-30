@@ -150,7 +150,7 @@ struct FinepinWindowSelectionController {
         case region(CGRect)
         case desktop(CGPoint)
         case toggled(Set<UInt32>)
-        case confirmed(Set<UInt32>)
+        case confirmed(Set<UInt32>, displayID: UInt32)
         case selectionFailed
     }
 
@@ -267,7 +267,7 @@ struct FinepinWindowSelectionController {
             return .toggled(selection.ids)
         }
 
-        return .confirmed([id])
+        return .confirmed([id], displayID: displayID)
     }
 
     mutating func releaseShift() -> Action {
@@ -284,11 +284,12 @@ struct FinepinWindowSelectionController {
     }
 
     private mutating func confirmSelection() -> Action {
+        let displayID = selection.displayID
         let ids = selection.take()
         isSelectingMultiple = false
         hoveredWindowID = nil
         guard !ids.isEmpty else { return .ignored }
-        guard Set(targets.selected(ids).map(\.id)) == ids else { return .selectionFailed }
-        return .confirmed(ids)
+        guard let displayID, Set(targets.selected(ids).map(\.id)) == ids else { return .selectionFailed }
+        return .confirmed(ids, displayID: displayID)
     }
 }

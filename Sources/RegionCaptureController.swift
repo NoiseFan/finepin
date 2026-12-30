@@ -17,9 +17,8 @@ final class RegionCaptureController: NSObject {
         let image: CGImage
         let outputScale: CGFloat
     }
-    private var pendingWindowCapture: WindowBitmap?
-    private var pendingWindowCaptureImage: CGImage? { pendingWindowCapture?.image }
-    private var pendingWindowCaptureURL: URL?
+    private var windowActions: WindowActionsView? { panels.first?.contentView as? WindowActionsView }
+    private var copyingWindow = false
     private var windowEntries: [FinepinWindowTargets.Entry] = []
     private var windowSelectionController: FinepinWindowSelectionController?
     private var originApplication: NSRunningApplication?
@@ -300,7 +299,7 @@ final class RegionCaptureController: NSObject {
         }
         switch captureSession.phase {
         case .saving, .failed: return false
-        default: return pendingLive == nil && windowCaptureTask == nil && pendingWindowCaptureImage == nil && savePanel == nil
+        default: return pendingLive == nil && windowCaptureTask == nil && windowActions == nil && savePanel == nil
         }
     }
 
@@ -403,7 +402,7 @@ final class RegionCaptureController: NSObject {
         case let .desktop(point):
             guard !regionOnly, selectedRect == nil, let panel, isExposedDesktopPoint(point, below: panel) else { return }
             selectFullScreen(on: panel)
-        case let .confirmed(ids):
+        case let .confirmed(ids, displayID):
             guard acceptsSelectionInput, selectedRect == nil else { return }
             let token = sessionToken
             hideAllMagnifiers()
@@ -418,7 +417,7 @@ final class RegionCaptureController: NSObject {
                     self.handleWindowCaptureFailure()
                     return
                 }
-                self.presentWindowPreview(image.image, outputScale: image.outputScale)
+                self.presentWindowPreview(image.image, outputScale: image.outputScale, on: displayID)
             }
         case .selectionFailed:
             clearWindowSelectionState()
@@ -430,10 +429,35 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    func presentWindowPreview(_ image: CGImage, outputScale: CGFloat) {
-        guard sessionActive, selectedRect == nil, editor == nil else { return }
-        pendingWindowCapture = WindowBitmap(image: image, outputScale: outputScale)
-        clearWindowSelectionState()
+    func presentWindowPreview(_ image: CGImage, outputScale: CGFloat, on displayID: CGDirectDisplayID) {
+        guard sessionActive, selectedRect == nil, editor == nil, acceptsSelectionInput else { return }
+        guard let panel = panels.first(where: { ($0.contentView as? SelectionOverlayView)?.displayID == displayID }),
+              let picker = panel.contentView as? SelectionOverlayView,
+              outputScale.isFinite, outputScale > 0 else {
+            handleWindowCaptureFailure()
+            return
+        }
+        // Retire the picker's callbacks, including those on other displays.
+        sessionToken = UUID()
+        let token = sessionToken
+        var document = EditorDocument(crop: image, scale: outputScale)
+        document.markup = picker.currentStyles
+        let actions = WindowActionsView(document: document, clipboard: regionClipboard,
+                                        onOutput: { [weak self, weak panel] output in
+                                            guard let self, self.isCurrentSession(token) else { return }
+                                            self.performOutput(output, on: panel)
+                                        }, onCancel: { [weak self] in
+                                            guard let self, self.isCurrentSession(token), self.savePanel == nil else { return }
+                                            self.cancelSession()
+                                        })
+        for other in panels where other !== panel { other.orderOut(nil) }
+        panels = [panel]
+        snapshots.removeAll()
+        windowEntries.removeAll()
+        windowSelectionController = nil
+        panel.contentView = actions
+        if panel.isVisible { panel.makeKey() }
+        panel.makeFirstResponder(actions.canvas)
     }
 
     private func captureWindowImage(ids: Set<UInt32>, token: UUID) async -> WindowBitmap? {
@@ -540,88 +564,13 @@ final class RegionCaptureController: NSObject {
         return WindowBitmap(image: image, outputScale: plan.outputScale)
     }
 
-    private func presentWindowSavePanel(for image: CGImage) {
-        guard savePanel == nil else { return }
-        guard let captureURL = writeTemporaryPNG(image: image) else {
-            presentWindowCaptureFailure()
-            return
-        }
-        if let pendingWindowCaptureURL {
-            try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
-        }
-        pendingWindowCaptureURL = captureURL
-        let panel = NSSavePanel()
-        savePanel = panel
-        let token = sessionToken
-        panel.title = String(localized: "capture.save.title")
-        panel.nameFieldStringValue = ScreenshotFile.filename()
-        panel.allowedContentTypes = [.png]
-        panel.canCreateDirectories = true
-        panel.begin { [weak self, weak panel] response in
-            Task { @MainActor in
-                guard let self, let panel else {
-                    try? FileManager.default.removeItem(at: captureURL)
-                    return
-                }
-                guard self.isCurrentSession(token), self.savePanel === panel else {
-                    try? FileManager.default.removeItem(at: captureURL)
-                    return
-                }
-                self.savePanel = nil
-                guard response == .OK, let destinationURL = panel.url else {
-                    try? FileManager.default.removeItem(at: captureURL)
-                    self.pendingWindowCaptureURL = nil
-                    return
-                }
-                do {
-                    if FileManager.default.fileExists(atPath: destinationURL.path) {
-                        _ = try FileManager.default.replaceItemAt(destinationURL,
-                                                                   withItemAt: captureURL)
-                    } else {
-                        try FileManager.default.moveItem(at: captureURL, to: destinationURL)
-                    }
-                    self.pendingWindowCaptureURL = nil
-                    self.endSession()
-                } catch {
-                    self.presentWindowSaveFailure()
-                }
-            }
-        }
-    }
-
-    private func presentWindowSaveFailure() {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "capture.save.failure.title")
-        alert.informativeText = String(localized: "capture.save.failure.message")
-        alert.addButton(withTitle: String(localized: "capture.save.failure.retry"))
-        alert.addButton(withTitle: String(localized: "capture.permission.cancel"))
-        if alert.runModal() == .alertFirstButtonReturn, let image = pendingWindowCaptureImage {
-            presentWindowSavePanel(for: image)
-        } else {
-            removePendingWindowCaptureURL()
-            clearWindowSelectionState()
-        }
-    }
-
-    private func removePendingWindowCaptureURL() {
-        guard let pendingWindowCaptureURL else { return }
-        try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
-        self.pendingWindowCaptureURL = nil
-    }
-
     private func clearWindowSelectionState() {
         for panel in panels {
             guard let view = panel.contentView as? SelectionOverlayView else { continue }
-            view.windowSelectionMode = pendingWindowCaptureImage == nil
-                && windowSelectionController != nil
-            view.previewImage = pendingWindowCaptureImage
+            view.windowSelectionMode = windowSelectionController != nil
             view.selectedWindowRects = []
             view.hoveredWindowRect = nil
-            view.windowSelectionMessage = pendingWindowCaptureImage == nil
-                ? nil
-                : String(localized: "capture.window.ready")
-            view.setMagnifierVisible(pendingWindowCaptureImage == nil)
-            view.showsWaitingHint = pendingWindowCaptureImage == nil && selectedRect == nil
+            view.updateWaitingState(hasSelection: false, selectingMultiple: false)
         }
     }
 
@@ -786,28 +735,29 @@ final class RegionCaptureController: NSObject {
     private func performOutput(_ output: ShotToolbarOutput, on panel: SelectionOverlayPanel?,
                                retrying: Bool = false) {
         guard scrolling == nil, pendingLive == nil, savePanel == nil, windowCaptureTask == nil, let panel else { return }
-        if let image = pendingWindowCaptureImage {
-            switch output {
-            case .save, .saveAs: presentWindowSavePanel(for: image)
-            case .copy: copyWindowCapture(image)
-            case .editor: openEditor(on: panel)
-            }
-            return
-        }
-        guard let view = panel.contentView as? SelectionOverlayView,
-              view.showsRegionToolbar, !view.adjustingSelection, view.canvas?.drawing != true, selectedDisplay == view.displayID,
-              let selection = selectedRect else { return }
-        if output == .editor {
-            guard case .selected = captureSession.phase else { return }
-            openEditor(on: panel)
-            return
-        }
-        guard retrying ? captureSession.retrySaving() : captureSession.beginSaving() else { return }
         let png: Data?
-        if let canvas = view.canvas {
-            png = canvas.document?.outputPNG()
+        if let actions = windowActions {
+            guard actions === panel.contentView, !copyingWindow, !actions.canvas.drawing else { return }
+            if output == .editor {
+                openEditor(on: panel)
+                return
+            }
+            png = actions.canvas.document?.outputPNG()
         } else {
-            png = pixelRect(for: selection, in: view.bounds).flatMap { view.image.cropping(to: $0)?.screenshotPNG() }
+            guard let view = panel.contentView as? SelectionOverlayView,
+                  view.showsRegionToolbar, !view.adjustingSelection, view.canvas?.drawing != true,
+                  selectedDisplay == view.displayID, let selection = selectedRect else { return }
+            if output == .editor {
+                guard case .selected = captureSession.phase else { return }
+                openEditor(on: panel)
+                return
+            }
+            guard retrying ? captureSession.retrySaving() : captureSession.beginSaving() else { return }
+            if let canvas = view.canvas {
+                png = canvas.document?.outputPNG()
+            } else {
+                png = pixelRect(for: selection, in: view.bounds).flatMap { view.image.cropping(to: $0)?.screenshotPNG() }
+            }
         }
         guard let png else {
             presentOutputFailure(output, on: panel)
@@ -824,10 +774,22 @@ final class RegionCaptureController: NSObject {
         case .saveAs:
             presentSavePanel(for: png, on: panel)
         case .copy:
-            regionClipboard.clearContents()
-            guard regionClipboard.setData(png, forType: .png) else {
-                presentOutputFailure(.copy, on: panel)
-                return
+            if windowActions != nil {
+                let token = sessionToken
+                copyingWindow = true
+                let result = CapturePasteboard(board: regionClipboard).replace(with: png) { isCurrentSession(token) }
+                copyingWindow = false
+                guard isCurrentSession(token) else { return }
+                guard result == .delivered else {
+                    presentOutputFailure(.copy, on: panel, restoreFailed: result == .restoreFailed)
+                    return
+                }
+            } else {
+                regionClipboard.clearContents()
+                guard regionClipboard.setData(png, forType: .png) else {
+                    presentOutputFailure(.copy, on: panel)
+                    return
+                }
             }
             finishOutput(.copiedToClipboard)
         case .editor:
@@ -836,7 +798,7 @@ final class RegionCaptureController: NSObject {
     }
 
     private func finishOutput(_ output: RegionCaptureOutput) {
-        guard captureSession.succeed(output) else { return }
+        guard windowActions != nil || captureSession.succeed(output) else { return }
         endSession()
     }
 
@@ -856,7 +818,8 @@ final class RegionCaptureController: NSObject {
             guard response == .OK, let destination = panel.url else {
                 self.captureSession.cancelSaving()
                 overlay.makeKey()
-                overlay.makeFirstResponder((overlay.contentView as? SelectionOverlayView)?.canvas ?? overlay.contentView)
+                let canvas = self.windowActions?.canvas ?? (overlay.contentView as? SelectionOverlayView)?.canvas
+                overlay.makeFirstResponder(canvas?.inputTarget ?? overlay.contentView)
                 return
             }
             do {
@@ -868,22 +831,32 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    private func presentOutputFailure(_ output: ShotToolbarOutput, on panel: SelectionOverlayPanel) {
-        guard captureSession.failSaving() else { return }
+    private func presentOutputFailure(_ output: ShotToolbarOutput, on panel: SelectionOverlayPanel,
+                                      restoreFailed: Bool = false) {
+        guard windowActions != nil || captureSession.failSaving() else { return }
         let alert = NSAlert()
         let copy = output == .copy
         alert.messageText = copy ? String(localized: "capture.copy.failure.title")
             : String(localized: "capture.save.failure.title")
-        alert.informativeText = copy ? String(localized: "capture.copy.failure.message")
-            : String(localized: "capture.save.failure.message")
+        if restoreFailed {
+            alert.informativeText = String(localized: "scroll.restoreFailed", table: "ScrollCapture")
+        } else if windowActions != nil {
+            alert.informativeText = String(localized: "editor.output.failure")
+        } else {
+            alert.informativeText = copy ? String(localized: "capture.copy.failure.message")
+                : String(localized: "capture.save.failure.message")
+        }
         alert.addButton(withTitle: copy ? String(localized: "capture.copy.failure.retry")
             : String(localized: "toolbar.saveAs"))
-        alert.addButton(withTitle: String(localized: "capture.permission.cancel")).keyEquivalent = "\u{1b}"
+        let cancel = windowActions == nil ? String(localized: "capture.permission.cancel") : String(localized: "editor.continue")
+        alert.addButton(withTitle: cancel).keyEquivalent = "\u{1b}"
         let token = sessionToken
         alert.beginSheetModal(for: panel) { [weak self, weak panel] response in
             guard let self, let panel, self.isCurrentSession(token) else { return }
             if response == .alertFirstButtonReturn {
                 self.performOutput(copy ? .copy : .saveAs, on: panel, retrying: true)
+            } else if let actions = self.windowActions {
+                panel.makeFirstResponder(actions.canvas.inputTarget)
             } else {
                 self.cancelSession()
             }
@@ -914,38 +887,23 @@ final class RegionCaptureController: NSObject {
         endSession()
     }
 
-    private func copyWindowCapture(_ image: CGImage) {
-        guard let data = image.screenshotPNG() else {
-            handleWindowCaptureFailure()
-            return
-        }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        guard pasteboard.setData(data, forType: .png) else {
-            handleWindowCaptureFailure()
-            return
-        }
-        endSession()
-    }
-
     private func openEditor(on panel: SelectionOverlayPanel, longImage: CGImage? = nil) {
-        guard editor == nil, let view = panel.contentView as? SelectionOverlayView else { return }
+        guard editor == nil else { return }
+        let view = panel.contentView as? SelectionOverlayView
         let source: EditorSource
         do {
-            if let longImage {
+            if let actions = windowActions {
+                source = try actions.editorSource(sessionID: sessionToken)
+            } else if let view, let longImage {
                 source = try EditorSource(sessionID: sessionToken, image: longImage, markup: view.currentStyles,
                                           scale: view.pixelScale)
-            } else if let bitmap = pendingWindowCapture {
-                source = try EditorSource(sessionID: sessionToken, image: bitmap.image, markup: view.currentStyles,
-                                          scale: bitmap.outputScale)
-            } else {
-                guard let selection = selectedRect, let rect = pixelRect(for: selection, in: view.bounds) else {
-                    throw AnnotationHandoff.ValidationError.invalidSelection
-                }
+            } else if let view, let selection = selectedRect, let rect = pixelRect(for: selection, in: view.bounds) {
                 source = try EditorSource(sessionID: sessionToken, image: view.image, selection: rect,
                                           markup: view.canvas?.document?.markup ?? view.initialStyles,
                                           scale: view.pixelScale, draft: view.canvas?.pendingText,
                                           mosaic: view.canvas?.document?.mosaic)
+            } else {
+                throw AnnotationHandoff.ValidationError.invalidSelection
             }
         } catch {
             if let scrolling { scrolling.outputFailed() } else { showEditorFailure(on: panel) }
@@ -962,7 +920,7 @@ final class RegionCaptureController: NSObject {
         }
         // Focus now belongs to the editor handoff. Its failure path restores
         // the locked preview and allows delivery of the same image again.
-        view.scrollCapture = nil
+        view?.scrollCapture = nil
         panels.forEach { $0.orderOut(nil) }
         candidate.bringForward()
 
@@ -984,12 +942,12 @@ final class RegionCaptureController: NSObject {
                 self.editor = nil
                 self.panels.forEach { $0.orderFrontRegardless() }
                 panel.makeKey()
-                if let scrolling = self.scrolling {
+                if let scrolling = self.scrolling, let view {
                     view.scrollCapture = scrolling
                     panel.makeFirstResponder(view)
                     scrolling.outputFailed()
                 } else {
-                    panel.makeFirstResponder(view.canvas?.inputTarget ?? view)
+                    panel.makeFirstResponder(self.windowActions?.canvas.inputTarget ?? view?.canvas?.inputTarget ?? view)
                     self.showEditorFailure(on: panel)
                 }
                 return
@@ -1010,20 +968,6 @@ final class RegionCaptureController: NSObject {
         alert.beginSheetModal(for: panel)
     }
 
-    private func writeTemporaryPNG(image: CGImage) -> URL? {
-        guard let data = image.screenshotPNG() else { return nil }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Finepin-Window-\(UUID().uuidString)")
-            .appendingPathExtension("png")
-        do {
-            try data.write(to: url, options: .atomic)
-            return url
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            return nil
-        }
-    }
-
     private func presentWindowCaptureFailure() {
         let alert = NSAlert()
         alert.messageText = String(localized: "capture.window.failure.title")
@@ -1035,11 +979,6 @@ final class RegionCaptureController: NSObject {
     private func handleWindowCaptureFailure() {
         windowCaptureTask?.cancel()
         windowCaptureTask = nil
-        pendingWindowCapture = nil
-        if let pendingWindowCaptureURL {
-            try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
-            self.pendingWindowCaptureURL = nil
-        }
         clearWindowSelectionState()
         presentWindowCaptureFailure()
     }
@@ -1066,11 +1005,6 @@ final class RegionCaptureController: NSObject {
         snapshots.removeAll()
         displaySnapshots.removeAll()
         displaySignatures.removeAll()
-        if let pendingWindowCaptureURL {
-            try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
-            self.pendingWindowCaptureURL = nil
-        }
-        pendingWindowCapture = nil
         windowEntries.removeAll()
         windowSelectionController = nil
         selectedDisplay = nil
@@ -1093,7 +1027,7 @@ final class RegionCaptureController: NSObject {
 }
 
 @MainActor
-private struct ScrollPasteboard: ScrollPNGDestination {
+private struct CapturePasteboard: ScrollPNGDestination {
     let board: NSPasteboard
 
     var changeCount: Int { board.changeCount }
@@ -1145,7 +1079,7 @@ extension RegionCaptureController {
             case .editor(let image):
                 self.openEditor(on: panel, longImage: image)
             case .copy(let png):
-                let board = ScrollPasteboard(board: self.regionClipboard)
+                let board = CapturePasteboard(board: self.regionClipboard)
                 let copied = capture.copy(png, to: board) {
                     self.isCurrentSession(token) && self.scrolling === capture
                 }

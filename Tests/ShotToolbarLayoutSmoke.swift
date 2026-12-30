@@ -167,11 +167,6 @@ struct ShotToolbarLayoutSmoke {
         try example("selection")
         button("scroll").performClick(nil)
         precondition(scrolls == 1)
-        view.previewImage = context.makeImage()
-        view.layout()
-        toolbar.layout()
-        checkGeometry(toolbar, in: view, scrolling: false)
-        view.previewImage = nil
         select(screen)
         try example("hidden", scrolling: false)
         select(crop)

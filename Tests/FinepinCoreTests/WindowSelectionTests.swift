@@ -132,7 +132,7 @@ struct WindowSelectionTests {
         controller.beginPointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1, shiftHeld: true)
         #expect(controller.endPointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1,
                                       shiftHeld: true) == .toggled([2]))
-        #expect(controller.releaseShift() == .confirmed([2]))
+        #expect(controller.releaseShift() == .confirmed([2], displayID: 1))
         #expect(controller.selectedWindowIDs.isEmpty)
     }
 
@@ -154,6 +154,13 @@ struct WindowSelectionTests {
         #expect(controller.endPointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1,
                                       shiftHeld: true) == .toggled([]))
         #expect(controller.selectedWindowIDs.isEmpty)
+        let point = CGPoint(x: 80, y: 50)
+        controller.beginPointer(at: point, display: secondary, displayID: 2, shiftHeld: true)
+        #expect(controller.endPointer(at: point, display: secondary, displayID: 2, shiftHeld: true) == .toggled([2]))
+        #expect(controller.releaseShift() == .confirmed([2], displayID: 2))
+        controller.beginPointer(at: point, display: secondary, displayID: 2, shiftHeld: false)
+        #expect(controller.endPointer(at: point, display: secondary, displayID: 2,
+                                      shiftHeld: false) == .confirmed([2], displayID: 2))
     }
 
     @Test func dragPastThresholdDoesNotToggleOrConfirmAWindow() {
@@ -172,7 +179,7 @@ struct WindowSelectionTests {
         controller.beginPointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1, shiftHeld: true)
         #expect(controller.releaseShift() == .ignored)
         #expect(controller.endPointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1,
-                                      shiftHeld: false) == .confirmed([1]))
+                                      shiftHeld: false) == .confirmed([1], displayID: 1))
     }
 
     @Test func shiftPressedDuringAnOrdinaryGestureDoesNotAffectTheNextGesture() {
@@ -181,7 +188,7 @@ struct WindowSelectionTests {
         _ = controller.setShiftHeld(true, pointerIsDown: true)
         _ = controller.setShiftHeld(false, pointerIsDown: true)
         #expect(controller.endPointer(at: CGPoint(x: 80, y: 50), display: display, displayID: 1,
-                                      shiftHeld: false) == .confirmed([1]))
+                                      shiftHeld: false) == .confirmed([1], displayID: 1))
 
         _ = controller.setShiftHeld(true)
         controller.beginPointer(at: CGPoint(x: 150, y: 70), display: display, displayID: 1, shiftHeld: true)
@@ -215,7 +222,7 @@ struct WindowSelectionTests {
                                       shiftHeld: false) == .region(CGRect(x: 80, y: 50, width: 3, height: 3)))
         controller.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
         #expect(controller.endPointer(at: CGPoint(x: 83.9, y: 50), display: display, displayID: 1,
-                                      shiftHeld: false) == .confirmed([1]))
+                                      shiftHeld: false) == .confirmed([1], displayID: 1))
     }
 
     @Test func reachingFourPointsLatchesTheDragEvenWhenReturningToTheOrigin() {
@@ -255,7 +262,7 @@ struct WindowSelectionTests {
         #expect(controller.releaseShift() == .ignored)
         #expect(controller.selectedWindowIDs == [1])
         #expect(controller.endPointer(at: start, display: display, displayID: 1,
-                                      shiftHeld: false) == .confirmed([1]))
+                                      shiftHeld: false) == .confirmed([1], displayID: 1))
         #expect(controller.selectedWindowIDs.isEmpty)
         #expect(!controller.isSelectingMultiple)
         #expect(controller.releaseShift() == .ignored)
@@ -271,7 +278,7 @@ struct WindowSelectionTests {
         #expect(!controller.isSelectingMultiple)
         let point = CGPoint(x: 80, y: 50)
         controller.beginPointer(at: point, display: display, displayID: 1, shiftHeld: false)
-        #expect(controller.endPointer(at: point, display: display, displayID: 1, shiftHeld: false) == .confirmed([1]))
+        #expect(controller.endPointer(at: point, display: display, displayID: 1, shiftHeld: false) == .confirmed([1], displayID: 1))
     }
 
     @Test func shiftReleaseOnAnotherDisplayDefersAndKeepsTheOriginalGroup() {
@@ -283,7 +290,7 @@ struct WindowSelectionTests {
         #expect(controller.setShiftHeld(false) == .ignored)
         #expect(controller.selectedWindowIDs == [1])
         #expect(controller.endPointer(at: point, display: secondary, displayID: 2,
-                                      shiftHeld: false) == .confirmed([1]))
+                                      shiftHeld: false) == .confirmed([1], displayID: 1))
         #expect(controller.selection.displayID == nil)
     }
 
@@ -293,7 +300,7 @@ struct WindowSelectionTests {
         #expect(controller.setShiftHeld(false, pointerIsDown: true) == .ignored)
         #expect(controller.setShiftHeld(true, pointerIsDown: true) == .ignored)
         #expect(controller.endPointer(at: CGPoint(x: 120, y: 50), display: display, displayID: 1,
-                                      shiftHeld: true) == .confirmed([1]))
+                                      shiftHeld: true) == .confirmed([1], displayID: 1))
         #expect(controller.selectedWindowIDs.isEmpty)
     }
 
@@ -315,7 +322,7 @@ struct WindowSelectionTests {
         controller.updatePointer(at: overlap, display: display, displayID: 1)
         #expect(controller.hoveredWindowID == 2)
         controller.beginPointer(at: overlap, display: display, displayID: 1, shiftHeld: false)
-        #expect(controller.endPointer(at: overlap, display: display, displayID: 1, shiftHeld: false) == .confirmed([2]))
+        #expect(controller.endPointer(at: overlap, display: display, displayID: 1, shiftHeld: false) == .confirmed([2], displayID: 1))
     }
 
     @Test func excludingTwoClosedWindowsKeepsBothOutOfTheRetryCandidates() {
@@ -336,7 +343,7 @@ struct WindowSelectionTests {
         #expect(controller.hoveredWindowID == 2)
         controller.exclude(2)
         #expect(controller.hoveredWindowID == nil)
-        #expect(controller.setShiftHeld(false) == .confirmed([1]))
+        #expect(controller.setShiftHeld(false) == .confirmed([1], displayID: 1))
     }
 
     @Test func closingAWindowDuringDeferredConfirmationCannotProduceAPartialResult() {

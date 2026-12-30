@@ -16,8 +16,7 @@
 "capture.window.failure.title" = "无法截取窗口";
 "capture.window.failure.message" = "所选窗口已不可用。Finepin 已清除本组窗口并返回选择状态。";
 "capture.window.failure.dismiss" = "好";
-"capture.window.pending" = "已选择窗口，完整窗口截图功能尚未接入。";
-"capture.window.ready" = "窗口成图已就绪 · 回车复制 · ⌘S 保存 · ⌘O 打开 Finepin 编辑器";
+"capture.window.canvas" = "窗口截图画布";
 "editor.title" = "Finepin 编辑器";
 "editor.canvas" = "截图画布";
 "editor.output.failure" = "编辑内容已保留。你可以重试或继续编辑。";

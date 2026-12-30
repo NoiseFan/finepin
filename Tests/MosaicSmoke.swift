@@ -140,8 +140,12 @@ extension RegionToolbarSmoke {
     static func mosaicWindow(_ controller: RegionCaptureController, board: NSPasteboard) throws {
         let view = try selectedOverlay(controller, select: false)
         let image = MosaicReference.pattern(128, 80, transparent: true)
-        controller.presentWindowPreview(image, outputScale: 2)
-        view.keyDown(with: command(31, on: view.window!))
+        guard let targetPanel = view.window else { throw Failure("missing target panel") }
+        controller.presentWindowPreview(image, outputScale: 2, on: view.displayID)
+        guard let fixed = targetPanel.contentView as? WindowActionsView,
+              fixed.canvas.performKeyEquivalent(with: command(31, on: targetPanel)) else {
+            throw Failure("window editor command was not handled")
+        }
         let editor = try focusedCanvas()
         try mosaicButton(editor.superview!).performClick(nil)
         try draw(editor, from: CGPoint(x: 90, y: 32), to: .zero)
