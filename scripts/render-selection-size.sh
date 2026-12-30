@@ -7,5 +7,5 @@ mkdir -p "$dir"
 xcrun swiftc -swift-version 6 -parse-as-library \
     Sources/FinepinCore/{SelectionSize,ScreenshotFile}.swift \
     Sources/SelectionSizeControl.swift Tests/Showcase/LakeScene.swift \
-    E2E/SelectionSizeShowcase.swift -o "$dir/SelectionSizeShowcase"
+    Tests/Showcase/SelectionSizeShowcase.swift -o "$dir/SelectionSizeShowcase"
 "$dir/SelectionSizeShowcase" "$dir"
