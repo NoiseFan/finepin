@@ -285,6 +285,8 @@ struct LineSmoke {
             let tip = fixed.convert(CGPoint(x: 25, y: 0), from: fixedPanel)
             try check(abs(center.x - tip.x) < 0.01 && fixed.hitTest(center) === line)
         }
+        try checkEdges(second, image: image, scale: scale, event: event)
+        try checkEdges(editor, image: image, scale: scale, event: event)
         try check(preferences.width(.line) == 8 && preferences.color(.line) == 4)
         print("PASS line controls, two canvases, gestures, history, clean PNG", scale, args.last ?? "")
     }

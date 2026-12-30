@@ -12,6 +12,21 @@ struct LineGeometry: Codable, Equatable {
         start != end && [start.x, start.y, end.x, end.y].allSatisfy(\.isFinite)
     }
 
+    // A new stroke starts inside the crop. Stop both coordinates at the
+    // first edge the segment reaches, keeping its direction and a visible tip.
+    func clipped(to bounds: CGRect) -> Self {
+        let x = min(bounds.maxX, max(bounds.minX, end.x))
+        let y = min(bounds.maxY, max(bounds.minY, end.y))
+        guard x != end.x || y != end.y else { return self }
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let tx = x == end.x ? 1 : (x - start.x) / dx
+        let ty = y == end.y ? 1 : (y - start.y) / dy
+        let tip = CGPoint(x: tx <= ty ? x : start.x + dx * ty,
+                          y: ty <= tx ? y : start.y + dy * tx)
+        return Self(start: start, end: tip)
+    }
+
     func offset(by delta: CGSize) -> Self {
         Self(start: CGPoint(x: start.x + delta.width, y: start.y + delta.height),
              end: CGPoint(x: end.x + delta.width, y: end.y + delta.height))
