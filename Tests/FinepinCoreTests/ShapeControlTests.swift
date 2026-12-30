@@ -70,6 +70,56 @@ struct ShapeControlTests {
         }
     }
 
+    @Test(arguments: [CGFloat(0.5), 1, 1.5, 2])
+    func arrowGuideStartsThreePointsInsideEachEndpoint(scale: CGFloat) throws {
+        let origin = CGPoint(x: 10, y: 20)
+        let image = MosaicReference.pattern(180, 160)
+        for tip in [CGPoint(x: 139, y: 20), CGPoint(x: 10, y: 140), CGPoint(x: 106, y: 116)] {
+            for (start, end) in [(origin, tip), (tip, origin)] {
+                var doc = EditorDocument(crop: image)
+                let arrow = ArrowGeometry(start: start, end: end, width: ink.width, imageWidth: doc.size.width)
+                doc.markup.commit(ShapeMark(arrow: arrow, style: ink), replacing: nil)
+                doc.markup.style = blue
+                let target = try render(doc, at: scale)
+                let dx = end.x - start.x
+                let dy = end.y - start.y
+                let length = hypot(dx, dy)
+                func sample(_ distance: CGFloat) -> Int {
+                    let x = start.x * scale + distance * dx / length
+                    let y = start.y * scale + distance * dy / length
+                    return rgb(target, Int(2 * x), Int(2 * y))
+                }
+                // The first dash at [3, 6) lies under the start handle.
+                // The first visible gap is [6, 8), then a dash at [8, 11).
+                #expect(sample(6.75) == ink.rgb)
+                #expect(sample(8.75) == blue.rgb)
+                #expect(sample(11.75) == ink.rgb)
+                #expect(sample(13.75) == blue.rgb)
+            }
+        }
+    }
+
+    @Test(arguments: [CGFloat(0.5), 1, 2])
+    func shortArrowKeepsBothHandlesWhenGuideInsetsMeet(scale: CGFloat) throws {
+        let start = CGPoint(x: 40, y: 40)
+        for length: CGFloat in [1, 6] {
+            var doc = EditorDocument(crop: MosaicReference.pattern(80, 80))
+            let end = CGPoint(x: start.x - length / scale, y: start.y)
+            let arrow = ArrowGeometry(start: start, end: end, width: ink.width, imageWidth: doc.size.width)
+            doc.markup.commit(ShapeMark(arrow: arrow, style: ink), replacing: nil)
+            doc.markup.style = blue
+            let target = try render(doc, at: scale)
+            let right = Int(start.x * scale * 2)
+            let left = Int(end.x * scale * 2)
+            let y = Int(start.y * scale * 2)
+            #expect(rgb(target, left, y) == 0xFFFFFF)
+            #expect(rgb(target, left - 10, y) == blue.rgb)
+            #expect(rgb(target, right + 9, y) == blue.rgb)
+            #expect(doc.markup.hit(at: start, scale: scale) == .resize(0, .arrow(.start)))
+            #expect(doc.markup.hit(at: end, scale: scale) == .resize(0, .arrow(.end)))
+        }
+    }
+
     @Test(arguments: [CGFloat(0.5), 1, 2])
     func visibleRimResizesButAnInvisibleTangentDoesNot(scale: CGFloat) throws {
         var doc = EditorDocument(crop: MosaicReference.pattern(240, 160))
