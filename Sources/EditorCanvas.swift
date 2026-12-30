@@ -8,6 +8,7 @@ final class EditorCanvas: NSView {
     var embedded = false
     var toolActive = true
     var textInput: AnnotationTextView?
+    var beforeTextCommit: (() -> Void)?
     var textBoard = NSPasteboard.general
     var textPreview: ShapeStyle?
     var adjustingStyle = false

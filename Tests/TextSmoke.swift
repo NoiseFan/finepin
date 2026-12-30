@@ -67,8 +67,9 @@ extension RegionToolbarSmoke {
         guard editor.document?.markup.marks.isEmpty == true else { throw Failure("undo did not remove text") }
         controls[1].performClick(nil)
         let png = try freshCopy(on: board, from: editor.window) { controls[5].performClick(nil) }
-        try verifyText(png)
+        try TextOutputReference.verify(png)
         print("PASS multiline text handoff, UTF16 replacement, focus, style, single-step history, fresh PNG")
+        try exerciseEarlyEdits(image: document.image, folder: folder, board: board)
         try exerciseTextCommands(controller, board: board)
         try exerciseComposition(controller)
         try exerciseMixedText(controller)
@@ -100,38 +101,7 @@ extension RegionToolbarSmoke {
         canvas.mouseUp(with: event(.leftMouseUp))
     }
 
-    static func verifyText(_ data: Data) throws {
-        guard let png = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(png, 0, nil), image.width == 256, image.height == 144 else {
-            throw Failure("invalid text PNG")
-        }
-        let bitmap = CGContext(data: nil, width: 256, height: 144, bitsPerComponent: 8, bytesPerRow: 1024,
-                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        bitmap.draw(image, in: CGRect(x: 0, y: 0, width: 256, height: 144))
-        let bytes = bitmap.data!.assumingMemoryBound(to: UInt8.self)
-        var first = 0
-        var second = 0
-        for y in 0..<144 {
-            for x in 0..<256 {
-                let i = (y * 256 + x) * 4
-                guard bytes[i + 3] == 255 else { throw Failure("unexpected transparency") }
-                if !(12..<92).contains(x) || !(12..<74).contains(y) {
-                    let original = colors[(x >= 128 ? 1 : 0) + (y >= 72 ? 2 : 0)]
-                    guard abs(CGFloat(bytes[i]) - original.redComponent * 255) <= 1,
-                          abs(CGFloat(bytes[i + 1]) - original.greenComponent * 255) <= 1,
-                          abs(CGFloat(bytes[i + 2]) - original.blueComponent * 255) <= 1 else {
-                        throw Failure("changed background outside text at (\(x), \(y))")
-                    }
-                }
-                if bytes[i] < 3, abs(Int(bytes[i + 1]) - 122) < 3, bytes[i + 2] > 252 {
-                    guard (12..<92).contains(x), (12..<74).contains(y) else { throw Failure("text UI leaked into PNG") }
-                    if y < 42 { first += 1 } else { second += 1 }
-                }
-            }
-        }
-        guard first > 80, second > 80 else { throw Failure("missing text line: \(first) / \(second)") }
-    }
+
 }
 
 extension RegionToolbarSmoke {
@@ -155,6 +125,36 @@ extension RegionToolbarSmoke {
         guard window.performKeyEquivalent(with: event) else { throw Failure("unhandled text command \(key)") }
     }
 
+    static func exerciseEarlyEdits(image: CGImage, folder: URL, board: NSPasteboard) throws {
+        for undo in [false, true] {
+            var markup = ShapeMarkup()
+            markup.tool = .text
+            let draft = PendingText(originalID: nil, origin: CGPoint(x: 8, y: 12), content: "A🙂B",
+                                    selection: NSRange(location: 1, length: 2), style: markup.style)
+            let source = try EditorSource(sessionID: UUID(), image: image, markup: markup, draft: draft)
+            let host = ScreenshotEditor(source: source, directory: folder, clipboard: board, screen: .main)
+            defer { host.discard() }
+            host.bringForward()
+            var field: AnnotationTextView?
+            try wait("pre-accept text focus") {
+                field = NSApp.keyWindow?.firstResponder as? AnnotationTextView
+                return field != nil && NSApp.isActive
+            }
+            guard let field, let canvas = field.superview as? EditorCanvas, canvas.document?.handoff == nil else {
+                throw Failure("fixture did not stop before handoff acceptance")
+            }
+            field.insertText("Z", replacementRange: field.selectedRange())
+            if undo { try press(6, "z", in: field) } else { field.cancelOperation(nil) }
+            try host.accept(sourceDismissed: true)
+            guard canvas.textInput == nil, canvas.document?.handoff?.focus == .annotationInput,
+                  canvas.document?.canRedo == undo else { throw Failure("early history was lost") }
+            if undo { try editorButtons(canvas)[1].performClick(nil) }
+            guard canvas.document?.markup.marks.first?.text?.content == "AZB",
+                  try canvas.document?.markup.history().undoCount == 1 else { throw Failure("early commit was lost") }
+        }
+        print("PASS agreed text responder and early commit / undo / redo survived acknowledgement")
+    }
+
     static func exerciseTextCommands(_ controller: RegionCaptureController, board: NSPasteboard) throws {
         let (view, canvas, field) = try beginTextFixture(controller)
         field.insertText("  ", replacementRange: field.selectedRange())
@@ -168,11 +168,22 @@ extension RegionToolbarSmoke {
         let multiline = "CFR\nA🙂B"
         guard input.string == multiline else { throw Failure("Return or literal text lost") }
         try press(0, "a", in: input)
-        try press(8, "c", in: input)
-        guard board.string(forType: .string) == multiline, board.data(forType: .png) == nil else {
-            throw Failure("Cmd+C copied an image or wrong string")
+        for (code, key) in [(UInt16(8), "c"), (UInt16(7), "x")] {
+            let sentinel = UUID().uuidString
+            board.clearContents()
+            guard board.setString(sentinel, forType: .string), board.string(forType: .string) == sentinel else {
+                throw Failure("failed to seed text sentinel")
+            }
+            let before = board.changeCount
+            try press(code, key, in: input)
+            guard board.changeCount > before, board.string(forType: .string) == multiline,
+                  board.data(forType: .png) == nil else { throw Failure("Cmd+\(key) did not write fresh text") }
+            if key == "c" {
+                guard input.string == multiline, input.selectedRange().length == multiline.utf16.count else {
+                    throw Failure("copy changed selection")
+                }
+            }
         }
-        try press(7, "x", in: input)
         guard input.string.isEmpty, input.window?.firstResponder === input else { throw Failure("Cmd+X lost focus or retained text") }
         try press(9, "v", in: input)
         try press(1, "s", in: input)
@@ -293,7 +304,7 @@ extension RegionToolbarSmoke {
         guard output.count == 1, let file = output.first else { throw Failure("missing text file") }
         defer { try? FileManager.default.removeItem(at: file) }
         let saved = try Data(contentsOf: file)
-        try verifyText(saved)
+        try TextOutputReference.verify(saved)
         let bad = RegionCaptureController(outputDirectory: file, regionClipboard: board)
         defer { bad.cleanupForTermination() }
         let (retryView, retryCanvas, retryInput) = try beginTextFixture(bad)

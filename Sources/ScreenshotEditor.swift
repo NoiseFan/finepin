@@ -16,6 +16,8 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     private var coordinator = EditorHandoffCoordinator()
     private var closed = false
     private var prepared = false
+    private weak var initialTarget: NSView?
+    private var observedInitialFocus = false
     private var savePanel: NSSavePanel?
     var onClose: (() -> Void)?
 
@@ -72,32 +74,53 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
             canvas.document?.markup = source.markup
             canvas.beginText(draft)
         }
-        prepared = true
-        if case .idle = coordinator.phase { window.initialFirstResponder = canvas.inputTarget }
+        if !prepared {
+            initialTarget = canvas.inputTarget
+            window.initialFirstResponder = initialTarget
+            canvas.beforeTextCommit = { [weak self] in self?.observeFocus() }
+            prepared = true
+        }
         if window.attachedSheet == nil { window.makeFirstResponder(canvas.inputTarget) }
+        observeFocus()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         // Activation of a menu-bar application can arrive after the window
         // opens. Route that initial key transition to the pending text view.
-        if case .idle = coordinator.phase, let input = canvas.textInput {
-            window.makeFirstResponder(input)
+        if case .idle = coordinator.phase, let initialTarget, initialTarget === canvas.inputTarget {
+            window.makeFirstResponder(initialTarget)
         }
+        observeFocus()
     }
 
     var focusState: String {
         "active=\(NSApp.isActive) key=\(window.isKeyWindow) visible=\(window.isVisible) input=\(window.firstResponder === canvas.inputTarget)"
     }
 
+    private func observeFocus() {
+        if prepared, let initialTarget, window.firstResponder === initialTarget,
+           window.isVisible, window.isKeyWindow, NSApp.isActive {
+            observedInitialFocus = true
+        }
+    }
+
     var focused: Bool {
-        !closed && NSApp.isActive && window.isVisible && window.isKeyWindow && window.firstResponder === canvas.inputTarget
+        observeFocus()
+        return observedInitialFocus && !closed && NSApp.isActive && window.isVisible
+            && window.isKeyWindow && window.firstResponder === canvas.inputTarget
     }
 
     func accept(sourceDismissed: Bool) throws {
         let handoff = try source.handoff(sourceDismissed: sourceDismissed, destinationFocused: focused)
         switch coordinator.transition(handoff) {
         case .ready(let accepted):
-            canvas.document = try EditorDocument(source: source, accepted: accepted)
+            var document = try EditorDocument(source: source, accepted: accepted)
+            // A focused draft may already have been edited, committed or
+            // undone in the run-loop turn before handoff acknowledgement.
+            if let staged = canvas.document { document.markup = staged.markup }
+            canvas.document = document
+            canvas.beforeTextCommit = nil
+            initialTarget = nil
             window.initialFirstResponder = canvas
             window.invalidateCursorRects(for: canvas)
             updateToolbar()

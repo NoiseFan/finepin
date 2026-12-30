@@ -64,6 +64,7 @@ extension EditorCanvas {
     func finishText() -> Bool {
         guard let input = textInput, let scale = document?.scale else { return true }
         guard !input.hasMarkedText() else { return false }
+        beforeTextCommit?()
         let draft = input.confirmed
         textInput = nil
         input.removeFromSuperview()

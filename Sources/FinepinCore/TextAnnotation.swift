@@ -38,8 +38,10 @@ struct TextLayout {
         lines = normalized.components(separatedBy: "\n").map { line in
             CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: attributes))
         }
-        baseline = ceil(CTFontGetAscent(font))
-        lineHeight = baseline + ceil(CTFontGetDescent(font)) + ceil(CTFontGetLeading(font))
+        // Match AppKit's per-metric rounding so committing a draft does
+        // not move its baseline or add vertical drift on subsequent lines.
+        baseline = CTFontGetAscent(font).rounded()
+        lineHeight = baseline + CTFontGetDescent(font).rounded() + CTFontGetLeading(font).rounded()
         let width = lines.map { CTLineGetTypographicBounds($0, nil, nil, nil) }.max() ?? 0
         size = CGSize(width: max(12 * captureScale, ceil(width) + 3 * captureScale),
                       height: CGFloat(lines.count) * lineHeight)

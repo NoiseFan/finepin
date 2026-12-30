@@ -13,7 +13,12 @@ final class RegionCaptureController: NSObject {
     private var selectedDisplay: CGDirectDisplayID?
     private var selectedRect: CGRect?
     private var savePanel: NSSavePanel?
-    private var pendingWindowCaptureImage: CGImage?
+    private struct WindowBitmap {
+        let image: CGImage
+        let outputScale: CGFloat
+    }
+    private var pendingWindowCapture: WindowBitmap?
+    private var pendingWindowCaptureImage: CGImage? { pendingWindowCapture?.image }
     private var pendingWindowCaptureURL: URL?
     private var windowEntries: [FinepinWindowTargets.Entry] = []
     private var windowSelectionController: FinepinWindowSelectionController?
@@ -333,7 +338,7 @@ final class RegionCaptureController: NSObject {
                     self.handleWindowCaptureFailure()
                     return
                 }
-                self.presentWindowPreview(image)
+                self.presentWindowPreview(image.image, outputScale: image.outputScale)
             }
         case .selectionFailed:
             clearWindowSelectionState()
@@ -345,13 +350,13 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    func presentWindowPreview(_ image: CGImage) {
+    func presentWindowPreview(_ image: CGImage, outputScale: CGFloat) {
         guard sessionActive, selectedRect == nil, editor == nil else { return }
-        pendingWindowCaptureImage = image
+        pendingWindowCapture = WindowBitmap(image: image, outputScale: outputScale)
         clearWindowSelectionState()
     }
 
-    private func captureWindowImage(ids: Set<UInt32>, token: UUID) async -> CGImage? {
+    private func captureWindowImage(ids: Set<UInt32>, token: UUID) async -> WindowBitmap? {
         guard !ids.isEmpty, isCurrentSession(token), !Task.isCancelled else { return nil }
         let content: SCShareableContent
         do {
@@ -451,7 +456,8 @@ final class RegionCaptureController: NSObject {
             guard let image = images[placement.id] else { return nil }
             context.draw(image, in: placement.pixelFrame)
         }
-        return context.makeImage()
+        guard let image = context.makeImage() else { return nil }
+        return WindowBitmap(image: image, outputScale: plan.outputScale)
     }
 
     private func presentWindowSavePanel(for image: CGImage) {
@@ -852,8 +858,8 @@ final class RegionCaptureController: NSObject {
         guard editor == nil, let view = panel.contentView as? SelectionOverlayView else { return }
         let source: EditorSource
         do {
-            if let image = pendingWindowCaptureImage {
-                source = try EditorSource(sessionID: sessionToken, image: image, scale: view.pixelScale)
+            if let bitmap = pendingWindowCapture {
+                source = try EditorSource(sessionID: sessionToken, image: bitmap.image, scale: bitmap.outputScale)
             } else {
                 guard let selection = selectedRect, let rect = pixelRect(for: selection, in: view.bounds) else {
                     throw AnnotationHandoff.ValidationError.invalidSelection
@@ -944,7 +950,7 @@ final class RegionCaptureController: NSObject {
     private func handleWindowCaptureFailure() {
         windowCaptureTask?.cancel()
         windowCaptureTask = nil
-        pendingWindowCaptureImage = nil
+        pendingWindowCapture = nil
         if let pendingWindowCaptureURL {
             try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
             self.pendingWindowCaptureURL = nil
@@ -973,7 +979,7 @@ final class RegionCaptureController: NSObject {
             try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
             self.pendingWindowCaptureURL = nil
         }
-        pendingWindowCaptureImage = nil
+        pendingWindowCapture = nil
         windowEntries.removeAll()
         windowSelectionController = nil
         selectedDisplay = nil
