@@ -100,22 +100,33 @@ enum ScrollStitchMatcher {
               !hasReverseOverlap(previous, current, body: body) else { return nil }
         let overlap = top..<(body.upperBound - shift)
         let band = overlap.count * 2 / 5
-        guard hasMotion(previous, current, in: overlap.prefix(band)),
-              hasMotion(previous, current, in: overlap.suffix(band)) else { return nil }
+        guard movingPair(previous, current, in: overlap.prefix(band)) != nil,
+              movingPair(previous, current, in: overlap.suffix(band)) != nil else { return nil }
         return Match(displacement: shift, overlap: overlap)
     }
 
     /// Equal edges may contain both fixed bars and repeated body rows. Search
     /// the whole viewport for reverse shifts. For each shift, compare every
     /// row that must overlap even with both edges trimmed. Extend that interval
-    /// into the equal edges as needed to include two distinct moving rows from
-    /// either end. This also covers a real bar hidden inside a longer equal edge.
+    /// into equal edges as needed to include two separated pairs of moving
+    /// rows. This covers a real bar hidden inside a longer equal edge.
     private static func hasReverseOverlap(_ old: ScrollStitchFrame, _ new: ScrollStitchFrame,
                                           body: Range<Int>) -> Bool {
         let start = body.lowerBound
-        let last = body.upperBound - 1
-        let leading = body.first { old.rows[$0] != new.rows[$0] && old.rows[$0] != old.rows[start] }
-        let trailing = body.last { old.rows[$0] != new.rows[$0] && new.rows[$0] != new.rows[last] }
+        // One pair of coincident footer colors cannot establish a direction.
+        // Start a second pair at least four rows past the first pair and no
+        // earlier than row seven, so every verified span contains >= 8 rows.
+        func secondPairStart(after index: Int) -> Int {
+            let minimumRows = 8
+            return max(minimumRows - 2, index + minimumRows / 2)
+        }
+        let leading = movingPair(new, old, in: body).flatMap { first in
+            movingPair(new, old, in: body.dropFirst(secondPairStart(after: first - start)))
+        }
+        let trailing = movingPair(old, new, in: body.reversed()).flatMap { first in
+            let distance = body.upperBound - 1 - first
+            return movingPair(old, new, in: body.dropLast(secondPairStart(after: distance)).reversed())
+        }
 
         func agrees(_ range: Range<Int>, probe: Int, shift: Int) -> Bool {
             // Test a varying row before scanning potentially long blank margins.
@@ -140,13 +151,15 @@ enum ScrollStitchMatcher {
         return false
     }
 
-    private static func hasMotion(_ old: ScrollStitchFrame, _ new: ScrollStitchFrame, in band: Range<Int>) -> Bool {
+    /// Index of the second distinct moving row, in traversal order.
+    private static func movingPair(_ old: ScrollStitchFrame, _ new: ScrollStitchFrame,
+                                   in band: some Sequence<Int>) -> Int? {
         var first: Int?
         for row in band where old.rows[row] != new.rows[row] {
-            if let first, first != new.rows[row] { return true }
+            if let first, first != new.rows[row] { return row }
             first = new.rows[row]
         }
-        return false
+        return nil
     }
 
     private static func alignments(_ current: ScrollStitchFrame, after old: ScrollStitchFrame,
