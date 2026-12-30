@@ -4,10 +4,23 @@ import Foundation
 /// A color is a palette slot, so a palette update keeps the selected hue.
 struct CaptureStylePreferences {
     enum Tool: String, CaseIterable {
-        case rectangle, arrow, mosaic
+        case rectangle, arrow, text, mosaic
 
-        var range: ClosedRange<Int> { self == .mosaic ? MosaicSource.sizes : 1...9999 }
-        var initialWidth: Int { self == .mosaic ? MosaicSource.initialSize : 4 }
+        var range: ClosedRange<Int> {
+            switch self {
+            case .text: 8...144
+            case .mosaic: MosaicSource.sizes
+            default: 1...9999
+            }
+        }
+        var initialWidth: Int {
+            switch self {
+            case .text: 24
+            case .mosaic: MosaicSource.initialSize
+            default: 4
+            }
+        }
+        var unit: String { self == .text ? "pt" : "px" }
         var widthKey: String { "capture.style.\(rawValue).width" }
         var colorKey: String { "capture.style.\(rawValue).color" }
     }
@@ -48,6 +61,7 @@ struct CaptureStylePreferences {
             switch tool {
             case .rectangle: markup.tool = .rectangle
             case .arrow: markup.tool = .arrow
+            case .text: markup.tool = .text
             case .mosaic: markup.tool = .mosaic
             }
             markup.style = ShapeStyle(rgb: ShapeStyle.palette[color(tool)], width: width(tool))

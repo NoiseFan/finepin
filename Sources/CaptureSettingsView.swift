@@ -123,10 +123,15 @@ private final class StyleSettingRow: NSView {
         self.tool = tool
         self.preferences = preferences
         let title = String(localized: .init("toolbar.tool.\(tool.rawValue)"))
-        let measurement = tool == .mosaic ? String(localized: "mosaic.size") : String(localized: "shape.width")
+        let measurement = switch tool {
+        case .text: String(localized: "toolbar.fontSize")
+        case .mosaic: String(localized: "mosaic.size")
+        default: String(localized: "shape.width")
+        }
         let error = NSTextField(labelWithString: "")
-        input = NumberInput(value: preferences.width(tool), range: tool.range, label: "\(title) · \(measurement)",
-                            unit: "px", errorLabel: error) { preferences.setWidth($0, for: tool) }
+        let name = tool == .text ? measurement : "\(title) · \(measurement)"
+        input = NumberInput(value: preferences.width(tool), range: tool.range, label: name,
+                            unit: tool.unit, errorLabel: error) { preferences.setWidth($0, for: tool) }
         super.init(frame: CGRect(x: 0, y: 0, width: width, height: Self.height))
         let icon = NSImageView(frame: CGRect(x: 14, y: 24, width: 18, height: 18))
         if let type = ShotToolbarTool(rawValue: tool.rawValue) { icon.image = ShotIcons.load(tool: type) }
@@ -155,7 +160,7 @@ private final class StyleSettingRow: NSView {
         input.frame = CGRect(x: width - 98, y: 21, width: 60, height: 24)
         input.setAccessibilityIdentifier("settings.\(tool.rawValue).width")
         addSubview(input)
-        let unit = NSTextField(labelWithString: "px")
+        let unit = NSTextField(labelWithString: tool.unit)
         unit.frame = CGRect(x: width - 34, y: 24, width: 22, height: 18)
         unit.textColor = .secondaryLabelColor
         addSubview(unit)

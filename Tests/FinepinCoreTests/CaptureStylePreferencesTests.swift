@@ -102,6 +102,39 @@ struct CaptureStylePreferencesTests {
         }
     }
 
+    @Test func textDefaultsAreIndependentAndMissingOrInvalidFieldsUseFallbacks() throws {
+        try isolated { defaults, preferences in
+            preferences.setColor(2, for: .arrow)
+            preferences.setWidth(12, for: .arrow)
+            var old = preferences.snapshot()
+            old.tool = .text
+            #expect(old.style == ShapeStyle(width: 24))
+            let tool = CaptureStylePreferences.Tool.text
+            defaults.set(30, forKey: tool.widthKey)
+            defaults.set(3, forKey: tool.colorKey)
+            var text = preferences.snapshot()
+            text.tool = .text
+            #expect(text.style == ShapeStyle(rgb: ShapeStyle.palette[3], width: 30))
+            text.style = ShapeStyle(rgb: ShapeStyle.palette[4], width: 36)
+            #expect(preferences.width(.text) == 30 && preferences.color(.text) == 3)
+            for var copy in [text.stylesOnly, text.redactionsOnly()] {
+                copy.tool = .text
+                #expect(copy.style == text.style)
+            }
+            for invalid: Any in [0, 7, 145, "16", 12.5, true] {
+                defaults.set(invalid, forKey: tool.widthKey)
+                #expect(preferences.width(tool) == 24 && preferences.color(tool) == 3)
+            }
+            preferences.setWidth(8, for: tool)
+            preferences.setWidth(7, for: tool)
+            #expect(preferences.width(tool) == 8)
+            preferences.setWidth(144, for: tool)
+            preferences.setWidth(145, for: tool)
+            #expect(preferences.width(tool) == 144)
+            #expect(preferences.width(.arrow) == 12 && preferences.color(.arrow) == 2)
+        }
+    }
+
     @Test func allPaletteSlotsRoundTripIndependently() throws {
         try isolated { _, preferences in
             for i in ShapeStyle.palette.indices {
