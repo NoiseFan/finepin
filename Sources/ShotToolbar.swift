@@ -3,12 +3,21 @@ import AppKit
 /// A presentational toolbar. The capture session owns the meaning of each action.
 @MainActor
 final class ShotToolbar: NSView {
-    enum Contents {
+    enum Contents: Equatable {
         case all(allowsScrolling: Bool)
         case regionActions, scrollActions
         case editorActions, pinEditor, pinOutputs
     }
 
+    private enum RegionColor {
+        static let normal = NSColor(srgbRed: 228 / 255, green: 232 / 255, blue: 238 / 255, alpha: 1)
+        static let selected = NSColor(srgbRed: 0, green: 122 / 255, blue: 1, alpha: 1)
+        static let disabled = NSColor(srgbRed: 139 / 255, green: 145 / 255, blue: 154 / 255, alpha: 1)
+        static let cancel = NSColor(srgbRed: 1, green: 92 / 255, blue: 103 / 255, alpha: 1)
+    }
+
+    private let isRegion: Bool
+    private var metrics: ShotToolbarLayout.Metrics { isRegion ? ShotToolbarLayout.region : ShotToolbarLayout.standard }
     private let performAction: (ShotToolbarAction) -> Void
     private var buttons: [ShotToolbarAction: NSButton] = [:]
     private var toolButtons: [ShotToolbarTool: NSButton] = [:]
@@ -18,12 +27,24 @@ final class ShotToolbar: NSView {
 
     init(contents: Contents, regionScroll: Bool = false, perform: @escaping (ShotToolbarAction) -> Void) {
         self.performAction = perform
+        isRegion = contents == .regionActions
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(srgbRed: 41 / 255, green: 45 / 255, blue: 52 / 255, alpha: 1).cgColor
-        layer?.cornerRadius = 12
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.13).cgColor
+        if isRegion {
+            layer?.backgroundColor = NSColor(srgbRed: 43 / 255, green: 47 / 255, blue: 53 / 255, alpha: 1).cgColor
+            layer?.borderColor = NSColor(srgbRed: 80 / 255, green: 84 / 255, blue: 90 / 255, alpha: 1).cgColor
+            layer?.cornerRadius = ShotToolbarLayout.toolbarHeight / 2
+            layer?.masksToBounds = false
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = 0.3
+            layer?.shadowRadius = 10
+            layer?.shadowOffset = CGSize(width: 0, height: -5)
+        } else {
+            layer?.backgroundColor = NSColor(srgbRed: 41 / 255, green: 45 / 255, blue: 52 / 255, alpha: 1).cgColor
+            layer?.borderColor = NSColor.white.withAlphaComponent(0.13).cgColor
+            layer?.cornerRadius = 12
+        }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(String(localized: "toolbar.accessibility"))
@@ -33,8 +54,8 @@ final class ShotToolbar: NSView {
         case .regionActions:
             addTool(.rectangle)
             addTool(.arrow)
-            addTool(.text)
             addTool(.mosaic)
+            addTool(.text)
             addDivider()
             addHistoryButtons()
             addDivider()
@@ -81,8 +102,12 @@ final class ShotToolbar: NSView {
 
     var preferredSize: CGSize {
         let count = toolButtons.count + buttons.count - (buttons[.scroll]?.isHidden == true ? 1 : 0)
-        let size = ShotToolbarLayout.size(buttonCount: count, dividerCount: dividers.count)
-        return CGSize(width: size.width, height: size.height)
+        return metrics.size(buttonCount: count, dividerCount: dividers.count)
+    }
+
+    func centerX(for tool: ShotToolbarTool) -> CGFloat? {
+        layoutSubtreeIfNeeded()
+        return toolButtons[tool]?.frame.midX
     }
 
     func setRegionScrollVisible(_ visible: Bool) {
@@ -95,7 +120,11 @@ final class ShotToolbar: NSView {
         self.state = state
         for (tool, button) in toolButtons {
             let selected = tool == state.selectedTool
-            button.contentTintColor = selected ? .controlAccentColor : .white.withAlphaComponent(0.9)
+            if isRegion {
+                button.contentTintColor = selected ? RegionColor.selected : RegionColor.normal
+            } else {
+                button.contentTintColor = selected ? .controlAccentColor : .white.withAlphaComponent(0.9)
+            }
             button.setAccessibilityValue(selected ? String(localized: "toolbar.selected") : nil)
         }
         buttons[.pin]?.isEnabled = state.canOutput
@@ -110,21 +139,28 @@ final class ShotToolbar: NSView {
             }
         }
         for output in ShotToolbarOutput.allCases { buttons[.output(output)]?.isEnabled = state.canOutput }
+        if isRegion {
+            for (action, button) in buttons {
+                let tint = action == .cancel ? RegionColor.cancel : RegionColor.normal
+                button.contentTintColor = button.isEnabled ? tint : RegionColor.disabled
+            }
+        }
     }
 
     override func layout() {
-        var x = ShotToolbarLayout.horizontalInset
+        super.layout()
+        let metrics = self.metrics
+        var x = metrics.inset
         for view in subviews where !view.isHidden {
             if view is NSButton {
                 view.frame = CGRect(x: x, y: 4, width: ShotToolbarLayout.buttonSide, height: ShotToolbarLayout.buttonSide)
                 x += ShotToolbarLayout.buttonSide
             } else {
-                view.frame = CGRect(x: x, y: ShotToolbarLayout.dividerInset,
-                                    width: ShotToolbarLayout.dividerWidth,
-                                    height: ShotToolbarLayout.toolbarHeight - 2 * ShotToolbarLayout.dividerInset)
-                x += ShotToolbarLayout.dividerWidth
+                view.frame = CGRect(x: x + metrics.dividerPadding, y: bounds.midY - metrics.dividerHeight / 2,
+                                    width: ShotToolbarLayout.dividerWidth, height: metrics.dividerHeight)
+                x = view.frame.maxX + metrics.dividerPadding
             }
-            x += ShotToolbarLayout.interButtonSpacing
+            x += metrics.gap
         }
     }
 
@@ -191,6 +227,10 @@ final class ShotToolbar: NSView {
         button.imagePosition = NSControl.ImagePosition.imageOnly
         button.isBordered = false
         button.contentTintColor = NSColor.white.withAlphaComponent(0.9)
+        if isRegion {
+            // The disabled tint is already final. Do not halve its opacity again.
+            (button.cell as? NSButtonCell)?.imageDimsWhenDisabled = false
+        }
         button.setAccessibilityElement(true)
         button.setAccessibilityRole(.button)
         button.setAccessibilityIdentifier(action.identifier)
@@ -211,7 +251,7 @@ final class ShotToolbar: NSView {
     private func addDivider() {
         let divider = NSView()
         divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(isRegion ? 0.16 : 0.2).cgColor
         dividers.append(divider)
         addSubview(divider)
     }

@@ -3,6 +3,14 @@ import Testing
 @testable import FinepinCore
 
 struct ShotToolbarTests {
+    @Test func regionWidthFollowsVisibleIconsAndSeparators() {
+        let metrics = ShotToolbarLayout.region
+        #expect(metrics.size(buttonCount: 12, dividerCount: 2) == CGSize(width: 474, height: 44))
+        #expect(metrics.size(buttonCount: 11, dividerCount: 2) == CGSize(width: 438, height: 44))
+        #expect(metrics.size(buttonCount: 17, dividerCount: 2) == CGSize(width: 654, height: 44))
+        #expect(ShotToolbarLayout.standard.size(buttonCount: 5, dividerCount: 0) == CGSize(width: 216, height: 44))
+    }
+
     @Test func toolbarLayoutFitsItsControls() {
         let size = ShotToolbarLayout.size(buttonCount: 20, dividerCount: 2)
         #expect(size.height == ShotToolbarLayout.toolbarHeight)

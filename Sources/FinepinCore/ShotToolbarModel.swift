@@ -48,13 +48,30 @@ public enum ShotToolbarLayout {
     public static let dividerInset = 10.0
     public static let toolbarHeight = 44.0
 
+    struct Metrics: Sendable {
+        let inset: CGFloat
+        let gap: CGFloat
+        let dividerPadding: CGFloat
+        let dividerHeight: CGFloat
+
+        func size(buttonCount: Int, dividerCount: Int) -> CGSize {
+            let buttons = CGFloat(max(0, buttonCount))
+            let dividers = CGFloat(max(0, dividerCount))
+            let gaps = max(0, buttons + dividers - 1)
+            let width = 2 * inset + buttons * buttonSide + gaps * gap
+                + dividers * (dividerWidth + 2 * dividerPadding)
+            return CGSize(width: width, height: toolbarHeight)
+        }
+    }
+
+    static let standard = Metrics(inset: horizontalInset, gap: interButtonSpacing, dividerPadding: 0,
+                                  dividerHeight: toolbarHeight - 2 * dividerInset)
+    // Each 36 pt hit target already contributes 6 pt on each side of its 24 pt icon.
+    static let region = Metrics(inset: 8, gap: 0, dividerPadding: 6, dividerHeight: 16)
+
     public static func size(buttonCount: Int, dividerCount: Int) -> (width: Double, height: Double) {
-        let buttons = Double(max(0, buttonCount))
-        let dividers = Double(max(0, dividerCount))
-        let items = buttons + dividers
-        let gaps = max(0, items - 1)
-        return (2 * horizontalInset + buttons * buttonSide + dividers * dividerWidth
-            + gaps * interButtonSpacing, toolbarHeight)
+        let size = standard.size(buttonCount: buttonCount, dividerCount: dividerCount)
+        return (size.width, size.height)
     }
 
     public static func frame(size: CGSize, beside selection: CGRect, in visibleBounds: CGRect) -> CGRect {

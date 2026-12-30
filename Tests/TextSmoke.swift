@@ -1,12 +1,17 @@
 import AppKit
 
 extension RegionToolbarSmoke {
+    private static func selectText(in view: SelectionOverlayView) throws {
+        let toolbar = view.subviews.compactMap { $0 as? ShotToolbar }.first
+        guard let button = toolbar?.subviews.first(where: { $0.accessibilityIdentifier() == "tool.text" }) as? NSButton
+        else { throw Failure("no text tool") }
+        button.performClick(nil)
+    }
+
     static func exerciseText(_ controller: RegionCaptureController, board: NSPasteboard,
                              folder: URL, interactive: Bool) throws {
         let quick = try selectedOverlay(controller)
-        let buttons = quick.subviews.compactMap { $0 as? ShotToolbar }.first!.subviews.compactMap { $0 as? NSButton }
-        guard buttons[2].accessibilityIdentifier() == "tool.text" else { throw Failure("no text tool") }
-        buttons[2].performClick(nil)
+        try selectText(in: quick)
         quick.layoutSubtreeIfNeeded()
         let canvas = quick.canvas!
         try clickTextCanvas(canvas, at: CGPoint(x: 12, y: 10))
@@ -107,8 +112,7 @@ extension RegionToolbarSmoke {
 extension RegionToolbarSmoke {
     static func beginTextFixture(_ controller: RegionCaptureController) throws -> (SelectionOverlayView, EditorCanvas, AnnotationTextView) {
         let view = try selectedOverlay(controller)
-        let buttons = view.subviews.compactMap { $0 as? ShotToolbar }.first!.subviews.compactMap { $0 as? NSButton }
-        buttons[2].performClick(nil)
+        try selectText(in: view)
         view.layoutSubtreeIfNeeded()
         guard let canvas = view.canvas else { throw Failure("no text canvas") }
         try clickTextCanvas(canvas, at: CGPoint(x: 12, y: 10))
@@ -224,7 +228,7 @@ extension RegionToolbarSmoke {
         let canvas = try chooseRectangle(quick)
         try draw(canvas, from: CGPoint(x: 10, y: 10), to: CGPoint(x: 190, y: 120))
         let buttons = quick.subviews.compactMap { $0 as? ShotToolbar }.first!.subviews.compactMap { $0 as? NSButton }
-        buttons[2].performClick(nil)
+        try selectText(in: quick)
         try clickTextCanvas(canvas, at: CGPoint(x: 30, y: 30))
         canvas.textInput!.insertText("A🙂B", replacementRange: canvas.textInput!.selectedRange())
         buttons[1].performClick(nil)
