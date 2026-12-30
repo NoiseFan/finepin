@@ -42,6 +42,44 @@ struct RectangleMarkupTests {
         #expect(collapsed.width == 1 && collapsed.height == 60)
     }
 
+    @Test func closestVisibleHandleWinsOnThinAndSmallRectangles() throws {
+        for scale: CGFloat in [0.5, 1, 2] {
+            for size in [CGSize(width: 100, height: 12), CGSize(width: 8, height: 8)] {
+                let box = CGRect(x: 20, y: 20, width: size.width / scale, height: size.height / scale)
+                var model = RectangleMarkup()
+                model.commit(RectangleMark(rect: box, style: model.style), replacing: nil)
+                for handle in RectangleHandle.allCases {
+                    let point = handle.point(in: box)
+                    let hit = model.hit(at: point, scale: scale)
+                    #expect(hit == .resize(0, handle))
+                    var gesture = try #require(RectangleGesture(at: point, scale: scale, markup: &model, canCreate: true))
+                    gesture.update(to: CGPoint(x: point.x + 3 / scale, y: point.y + 3 / scale),
+                                   shift: true, markup: model)
+                    let resized = try #require(gesture.preview?.rect)
+                    switch handle {
+                    case .left, .right:
+                        #expect(resized.minY == box.minY && resized.height == box.height)
+                        #expect(resized.width != box.width)
+                    case .top, .bottom:
+                        #expect(resized.minX == box.minX && resized.width == box.width)
+                        #expect(resized.height != box.height)
+                    default: break
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func hiddenHandlesAreSkippedAndEqualDistancesResolveConsistently() {
+        var model = RectangleMarkup()
+        let box = CGRect(x: -5, y: 10, width: 18, height: 20)
+        model.commit(RectangleMark(rect: box, style: model.style), replacing: nil)
+        let hit = model.hit(at: CGPoint(x: 0, y: 10), scale: 1, imageSize: CGSize(width: 60, height: 80))
+        #expect(hit == .resize(0, .top))
+        let tie = model.hit(at: CGPoint(x: 8.5, y: 10), scale: 1)
+        #expect(tie == .resize(0, .top))
+    }
+
     @Test func shiftUsesLongerAxisAndSwitchesWithoutPointerMotion() throws {
         var model = RectangleMarkup()
         var gesture = try #require(RectangleGesture(at: CGPoint(x: 8, y: 9), scale: 1, markup: &model, canCreate: true))

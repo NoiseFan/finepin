@@ -44,7 +44,7 @@ final class EditorCanvas: NSView {
         guard !drawing, let viewport else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard viewport.frame.contains(point) else { return }
-        switch document?.markup.hit(at: viewport.pixel(at: point), scale: viewport.scale) {
+        switch document?.markup.hit(at: viewport.pixel(at: point), scale: viewport.scale, imageSize: document?.size) {
         case .move: NSCursor.openHand.set()
         case .resize(_, .left), .resize(_, .right): NSCursor.resizeLeftRight.set()
         case .resize(_, .top), .resize(_, .bottom): NSCursor.resizeUpDown.set()
@@ -57,7 +57,7 @@ final class EditorCanvas: NSView {
         guard let hit = super.hitTest(point) else { return nil }
         if embedded && !toolActive, let viewport {
             let pixel = viewport.pixel(at: convert(point, from: superview))
-            if document?.markup.hit(at: pixel, scale: viewport.scale) == nil { return nil }
+            if document?.markup.hit(at: pixel, scale: viewport.scale, imageSize: document?.size) == nil { return nil }
         }
         return hit
     }
@@ -80,8 +80,9 @@ final class EditorCanvas: NSView {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         guard viewport.frame.contains(point) else { return }
+        let size = document!.size
         gesture = RectangleGesture(at: viewport.pixel(at: point), scale: viewport.scale,
-                                   markup: &document!.markup, canCreate: toolActive)
+                                   markup: &document!.markup, canCreate: toolActive, imageSize: size)
         onChange?()
     }
 

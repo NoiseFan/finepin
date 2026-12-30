@@ -141,11 +141,26 @@ struct RectangleMarkup {
         }
     }
 
-    func hit(at point: CGPoint, scale: CGFloat) -> RectangleGesture.Target? {
-        if let selected, let handle = RectangleHandle.allCases.first(where: { handle in
-            let anchor = handle.point(in: marks[selected].rect)
-            return hypot(anchor.x - point.x, anchor.y - point.y) * scale <= 6
-        }) { return .resize(selected, handle) }
+    func hit(at point: CGPoint, scale: CGFloat, imageSize: CGSize? = nil) -> RectangleGesture.Target? {
+        if let selected {
+            // Small rectangles have overlapping targets. Prefer the closest
+            // visible center and retain the first handle only for exact ties.
+            var nearest: RectangleHandle?
+            var best = CGFloat.infinity
+            for handle in RectangleHandle.allCases {
+                let anchor = handle.point(in: marks[selected].rect)
+                if let imageSize {
+                    let circle = CGRect(origin: anchor, size: .zero).insetBy(dx: -4 / scale, dy: -4 / scale)
+                    guard circle.intersects(CGRect(origin: .zero, size: imageSize)) else { continue }
+                }
+                let distance = hypot(anchor.x - point.x, anchor.y - point.y) * scale
+                if distance <= 6 && distance < best {
+                    nearest = handle
+                    best = distance
+                }
+            }
+            if let nearest { return .resize(selected, nearest) }
+        }
         for tolerance in [CGFloat.zero, 4 / scale] {
             if let index = marks.indices.reversed().first(where: { marks[$0].hits(point, tolerance: tolerance) }) {
                 return .move(index)

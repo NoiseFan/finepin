@@ -60,7 +60,11 @@ extension RegionToolbarSmoke {
         try editorButtons(editor)[0].performClick(nil)
         precondition(editor.document?.markup.marks == marks)
         try editorButtons(editor)[5].performClick(nil)
-        try assertClean(board.data(forType: .png), point: CGPoint(x: 166, y: 74), style: marks[1].style)
+        try assertClean(board.data(forType: .png), expected: [
+            RectangleMark(rect: CGRect(x: 40, y: 32, width: 111, height: 76), style: RectangleStyle()),
+            RectangleMark(rect: CGRect(x: 166, y: 74, width: 61, height: 58),
+                          style: RectangleStyle(rgb: 0x34C759, width: 6))
+        ])
         print("PASS rectangle gesture, style, Esc, resize undo, transfer redo, width, delete, clean editor copy")
 
         for save in [false, true] {
@@ -80,7 +84,7 @@ extension RegionToolbarSmoke {
             } else {
                 data = board.data(forType: .png)
             }
-            try assertClean(data, point: CGPoint(x: 80, y: 32), style: RectangleStyle(), moved: true)
+            try assertClean(data, expected: [RectangleMark(rect: moved, style: RectangleStyle())])
         }
         print("PASS fresh capture reset, clean output on selected region save and copy")
     }
@@ -123,7 +127,7 @@ extension RegionToolbarSmoke {
         try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
     }
 
-    static func assertClean(_ data: Data?, point: CGPoint, style: RectangleStyle, moved: Bool = false) throws {
+    static func assertClean(_ data: Data?, expected marks: [RectangleMark]) throws {
         guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               image.width == 256, image.height == 144 else { throw Failure("unexpected output") }
@@ -131,26 +135,28 @@ extension RegionToolbarSmoke {
                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         bitmap.draw(image, in: CGRect(x: 0, y: 0, width: 256, height: 144))
-        let pixel = (Int(point.y) * 256 + Int(point.x)) * 4
+        // Independent, pixel-center masks for the axis-aligned fixture strokes.
+        // This covers the old geometry, handles, dashes and every background pixel.
         let bytes = bitmap.data!.assumingMemoryBound(to: UInt8.self)
-        precondition(bytes[pixel] == UInt8(style.rgb >> 16) && bytes[pixel + 1] == UInt8((style.rgb >> 8) & 255)
-                     && bytes[pixel + 2] == UInt8(style.rgb & 255) && bytes[pixel + 3] == 255)
-        if moved {
-            // A four-pixel stroke centered on [40,32]–[120,92]. Check every
-            // pixel against an independent mask, including the old location,
-            // handle centers and the contrasting green selection dashes.
-            for y in 0..<144 {
-                for x in 0..<256 {
-                    let outer = (38..<122).contains(x) && (30..<94).contains(y)
-                    let inner = (42..<118).contains(x) && (34..<90).contains(y)
-                    let original = colors[(x >= 128 ? 1 : 0) + (y >= 72 ? 2 : 0)]
-                    let expected = outer && !inner ? NSColor(srgbRed: 1, green: 59 / 255, blue: 48 / 255, alpha: 1) : original
-                    let offset = (y * 256 + x) * 4
-                    guard abs(CGFloat(bytes[offset]) - expected.redComponent * 255) <= 1,
-                          abs(CGFloat(bytes[offset + 1]) - expected.greenComponent * 255) <= 1,
-                          abs(CGFloat(bytes[offset + 2]) - expected.blueComponent * 255) <= 1,
-                          bytes[offset + 3] == 255 else { throw Failure("dirty output at (\(x), \(y))") }
+        for y in 0..<144 {
+            for x in 0..<256 {
+                let point = CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5)
+                var expected = colors[(x >= 128 ? 1 : 0) + (y >= 72 ? 2 : 0)]
+                for mark in marks {
+                    let half = CGFloat(mark.style.width) / 2
+                    let outer = mark.rect.insetBy(dx: -half, dy: -half)
+                    let inner = mark.rect.insetBy(dx: half, dy: half)
+                    if outer.contains(point), !inner.contains(point) {
+                        let rgb = mark.style.rgb
+                        expected = NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+                    }
                 }
+                let offset = (y * 256 + x) * 4
+                guard abs(CGFloat(bytes[offset]) - expected.redComponent * 255) <= 1,
+                      abs(CGFloat(bytes[offset + 1]) - expected.greenComponent * 255) <= 1,
+                      abs(CGFloat(bytes[offset + 2]) - expected.blueComponent * 255) <= 1,
+                      bytes[offset + 3] == 255 else { throw Failure("dirty output at (\(x), \(y))") }
             }
         }
     }
@@ -158,12 +164,40 @@ extension RegionToolbarSmoke {
     static func manualRectangle(_ controller: RegionCaptureController) throws {
         let quick = try selectedOverlay(controller)
         fputs("Select Rectangle, draw, move and resize. Undo the resize, then open the editor.\n", stderr)
-        try wait("interactive rectangle", timeout: 180) { quick.window?.isVisible != true }
+        func waitForMark(after count: Int) throws -> RectangleMark {
+            try wait("rectangle operation \(count)", timeout: 90) {
+                guard let markup = quick.canvas?.document?.markup else { return false }
+                return (try? markup.history().undoCount) == count
+            }
+            guard let markup = quick.canvas?.document?.markup, markup.marks.count == 1 else {
+                throw Failure("expected exactly one rectangle")
+            }
+            return markup.marks[0]
+        }
+        let created = try waitForMark(after: 1)
+        let moved = try waitForMark(after: 2)
+        let resized = try waitForMark(after: 3)
+        guard created.style == RectangleStyle(), created.rect.origin != moved.rect.origin,
+              created.rect.size == moved.rect.size, resized.rect.size != moved.rect.size,
+              moved.style == created.style, resized.style == created.style else {
+            throw Failure("expected one red rectangle, move, then resize")
+        }
+        try wait("interactive handoff", timeout: 90) { quick.window?.isVisible != true }
         let editor = try focusedCanvas()
-        precondition(editor.document?.canRedo == true && editor.document?.canUndo == true)
+        guard let before = editor.document, before.canRedo, before.canUndo,
+              before.markup.selected == 0, before.markup.marks == [moved] else {
+            throw Failure("expected the moved rectangle and pending resize after handoff")
+        }
         fputs("Redo the resize, then delete the selected rectangle and close the editor.\n", stderr)
         try wait("redo resize", timeout: 90) { editor.document?.canRedo == false }
+        guard let after = editor.document, after.markup.selected == 0,
+              after.markup.marks == [resized], after.canUndo else {
+            throw Failure("missing redo: expected exactly one selected rectangle matching the resized geometry and style")
+        }
+        try assertClean(after.renderedImage()?.screenshotPNG(), expected: [resized])
+        print("PASS observed resized mark after redo, geometry=\(resized.rect) style=\(resized.style.hex) width=\(resized.style.width)")
         try wait("delete mark", timeout: 90) { editor.document?.markup.marks.isEmpty == true }
+        try checkPNG(editor.document!.renderedImage()!.screenshotPNG()!)
         try wait("close rectangle window", timeout: 90) { editor.window?.isVisible != true }
         print("PASS interactive rectangle handoff, redo and delete")
     }

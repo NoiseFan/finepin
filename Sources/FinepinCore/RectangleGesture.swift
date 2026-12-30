@@ -61,8 +61,9 @@ struct RectangleGesture {
     private(set) var last: CGPoint
     private(set) var preview: RectangleMark?
 
-    init?(at start: CGPoint, scale: CGFloat, markup: inout RectangleMarkup, canCreate: Bool) {
-        let hit = markup.hit(at: start, scale: scale)
+    init?(at start: CGPoint, scale: CGFloat, markup: inout RectangleMarkup, canCreate: Bool,
+          imageSize: CGSize? = nil) {
+        let hit = markup.hit(at: start, scale: scale, imageSize: imageSize)
         markup.selected = hit?.index
         guard canCreate || hit != nil else { return nil }
         self.start = start
