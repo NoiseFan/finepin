@@ -23,7 +23,7 @@ struct ScrollPolicyMotion: Sendable {
         speed = min(480, max(80, heightInPoints * 0.6))
         // Reserve overlap for the moving body when fixed bars consume
         // part of the selection. This cap is independent of tick speed.
-        limit = Int(exactly: (heightInPoints * 0.20).rounded(.down)) ?? 0
+        limit = Int(exactly: (heightInPoints * 0.15).rounded(.down)) ?? 0
     }
 
     var hasPosted: Bool { distance > 0 }

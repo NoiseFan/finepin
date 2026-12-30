@@ -18,7 +18,7 @@ struct ScrollPolicyTests {
                            position: Position? = nil) throws -> Duration {
         var total = 0
         var tick = start
-        while total < 6 {
+        while total < 4 {
             let due = policy.nextWheel(at: tick, targetIsCurrent: true, position: position)
             let wheel = try #require(due)
             try #require(wheel.points > 0)
@@ -26,7 +26,7 @@ struct ScrollPolicyTests {
             total += wheel.points
             tick += .milliseconds(17)
         }
-        try #require(total == 6)
+        try #require(total == 4)
         return tick - .milliseconds(17)
     }
 
@@ -35,7 +35,7 @@ struct ScrollPolicyTests {
                          at time: Duration, position: Position? = nil) throws -> Bool {
         let candidate = policy.beginMatch(observedAt: time, now: time, position: position)
         let match = try #require(candidate)
-        return policy.resolve(result, for: match, at: time)
+        return policy.resolve(result, for: match, at: time, manualPosition: position)
     }
 
     private func batch(_ policy: inout ScrollPolicy, _ result: ScrollPolicy.Stitch,
@@ -92,7 +92,7 @@ struct ScrollPolicyTests {
     @Test(arguments: [(32.0, 80.0), (401.0, 240.6), (1_500.0, 480.0)])
     func speedCapAndBatchBudgetUsePoints(height: Double, speed: Double) throws {
         var policy = start(height: height)
-        let limit = Int(height * 0.20)
+        let limit = Int(height * 0.15)
         var total = 0
         var count = 0
         var now = Duration.zero
@@ -113,11 +113,12 @@ struct ScrollPolicyTests {
         #expect(policy.nextWheel(at: now, targetIsCurrent: true, position: nil) == nil)
     }
 
-    @Test func fixedBarsLeaveAtLeastHalfOfTheMovingBodyForOverlap() throws {
-        // 1x selection, 24 px fixed header and footer. A 35% batch would
-        // be 50 pt and exceed the 48 px displacement accepted by the body.
+    @Test(arguments: [24, 48])
+    func fixedBarsLeaveAtLeastHalfOfTheMovingBodyForOverlap(barHeight: Int) throws {
+        // At 1x, two 48 px bars leave a 48 px body and 24 px displacement
+        // budget. Even a 20% batch would exceed that budget at 28 pt.
         var policy = start(height: 144)
-        let bodyHeight = 144 - 24 - 24
+        let bodyHeight = 144 - 2 * barHeight
         var total = 0
         for frame in 0..<60 {
             let tick = Duration.milliseconds(frame * 17)
@@ -125,7 +126,7 @@ struct ScrollPolicyTests {
             total += wheel.points
             policy.didPost(wheel, at: tick)
         }
-        #expect(total == 28)
+        #expect(total == 21)
         #expect(total <= bodyHeight / 2)
         #expect(policy.automaticObservationAfter != nil)
         try observe(&policy, .appended, at: .seconds(1))
@@ -192,17 +193,48 @@ struct ScrollPolicyTests {
         #expect(policy.beginOutput(.copy) == true)
     }
 
-    @Test func movementDuringFinalMatchInvalidatesPriorBottomConfirmation() throws {
+    @Test(arguments: [Position(value: 50, maximum: 100), Position(value: 100, maximum: 200),
+                      Position(value: 100, maximum: nil), nil])
+    func laterTickInvalidatesObsoleteBottomConfirmation(latest: Position?) throws {
+        var policy = start()
+        let end = Position(value: 100, maximum: 100)
+        #expect(policy.nextWheel(at: .zero, targetIsCurrent: true, position: end) == nil)
+        try observe(&policy, .unchanged, at: .seconds(1), position: end)
+        let ticket = policy.beginMatch(observedAt: .seconds(2), now: .seconds(2), position: end)
+        let match = try #require(ticket)
+        #expect(policy.nextWheel(at: .milliseconds(2_100), targetIsCurrent: true, position: latest) == nil)
+        policy.resolve(.unchanged, for: match, at: .milliseconds(2_200))
+        #expect(policy.phase == .capturing)
+        #expect(policy.nextWheel(at: .milliseconds(2_300), targetIsCurrent: true, position: latest) != nil)
+    }
+
+    @Test(arguments: [Position(value: 50, maximum: 100), Position(value: 100, maximum: 200),
+                      Position(value: 100, maximum: nil), nil])
+    func manualBottomMustStillBeCurrentWhenMatchCompletes(latest: Position?) throws {
+        var policy = start(.manual)
+        let end = Position(value: 100, maximum: 100)
+        #expect(policy.forwardManualWheel(insideSelection: true, vertical: true, at: .zero) == true)
+        try observe(&policy, .unchanged, at: .seconds(1), position: end)
+        let ticket = policy.beginMatch(observedAt: .seconds(2), now: .seconds(2), position: end)
+        let match = try #require(ticket)
+        policy.resolve(.unchanged, for: match, at: .milliseconds(2_200), manualPosition: latest)
+        try #require(policy.phase == .capturing)
+        try observe(&policy, .unchanged, at: .seconds(3), position: end)
+        #expect(policy.phase == .capturing)
+        try observe(&policy, .unchanged, at: .seconds(4), position: end)
+        #expect(policy.phase == .stopped(.bottom))
+    }
+
+    @Test func transientlyUnreadableMaximumBreaksConsecutiveAutomaticConfirmations() throws {
         var policy = start()
         #expect(policy.nextWheel(at: .zero, targetIsCurrent: true, position: bottom) == nil)
         try observe(&policy, .unchanged, at: .seconds(1), position: bottom)
-        let ticket = policy.beginMatch(observedAt: .seconds(2), now: .seconds(2), position: bottom)
-        let match = try #require(ticket)
-        let moved = Position(value: 0.5, maximum: 1)
-        #expect(policy.nextWheel(at: .milliseconds(2_100), targetIsCurrent: true, position: moved) == nil)
-        policy.resolve(.unchanged, for: match, at: .milliseconds(2_200))
+        let partial = Position(value: 1, maximum: nil)
+        #expect(policy.nextWheel(at: .milliseconds(1_100), targetIsCurrent: true, position: partial) == nil)
+        try observe(&policy, .unchanged, at: .seconds(2), position: bottom)
         #expect(policy.phase == .capturing)
-        #expect(policy.nextWheel(at: .milliseconds(2_300), targetIsCurrent: true, position: moved) != nil)
+        try observe(&policy, .unchanged, at: .seconds(3), position: bottom)
+        #expect(policy.phase == .stopped(.bottom))
     }
 
     @Test func bottomWaitsForRecoveryThenStableTailAndTakesPriorityOverStall() throws {
@@ -294,7 +326,7 @@ extension ScrollPolicyTests {
     }
 
     @Test func sixtyHertzTimerWithJitterDoesNotLoseEveryOtherTick() throws {
-        var policy = start(height: 2_400)
+        var policy = start(height: 3_200)
         var distance = 0
         for frame in 0..<60 {
             let tick = Duration.nanoseconds(16_666_667 * frame) + .milliseconds(frame % 2 * 2)

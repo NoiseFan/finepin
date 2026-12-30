@@ -64,7 +64,8 @@ struct ScrollPolicy: Sendable {
     private var observationFloor = Duration.zero
     private var lastManualInput: Duration?
     private var bottomCandidate: Position?
-    private var lastPosition: Double?
+    private var latestAutomaticPosition: Position?
+    private var lastReadableValue: Double?
     private var positionChanged = false
     private var stallStart: Duration?
     private var failures = 0
@@ -167,7 +168,8 @@ struct ScrollPolicy: Sendable {
     private mutating func invalidateObservations(at now: Duration) {
         pending = nil
         observationFloor = now
-        lastPosition = nil
+        latestAutomaticPosition = nil
+        lastReadableValue = nil
         positionChanged = false
         stallStart = nil
         bottomCandidate = nil
@@ -239,8 +241,12 @@ struct ScrollPolicy: Sendable {
     }
 
     /// Commit the candidate image and replace the reference only on true.
+    /// In manual mode re-read the same wheel target just before resolving.
+    /// A missing reading cannot confirm bottom. Automatic mode uses the
+    /// latest tick or observation, including an unreadable position.
     @discardableResult
-    mutating func resolve(_ result: Stitch, for match: Match, at now: Duration) -> Bool {
+    mutating func resolve(_ result: Stitch, for match: Match, at now: Duration,
+                          manualPosition: Position? = nil) -> Bool {
         guard pending === match else { return false }
         pending = nil
         let posted = motion.hasPosted
@@ -268,8 +274,8 @@ struct ScrollPolicy: Sendable {
         if mode == .manual {
             guard let input = lastManualInput, match.observedAt > input else { return result == .appended }
         }
-        if let position = match.position, position.atBottom,
-           mode == .manual || lastPosition == position.value {
+        let latest = mode == .manual ? manualPosition : latestAutomaticPosition
+        if let position = match.position, position.atBottom, latest == position {
             if bottomCandidate == position && result == .unchanged {
                 endCapture(.stopped(.bottom))
             } else {
@@ -303,15 +309,18 @@ struct ScrollPolicy: Sendable {
     }
 
     private mutating func trackPosition(_ position: Position?) {
+        // Bottom needs uninterrupted full readings. Stall detection can
+        // still compare the last two readable values across a missing one.
+        latestAutomaticPosition = position
+        if position != bottomCandidate { bottomCandidate = nil }
         guard let value = position?.value, value.isFinite else { return }
-        if let lastPosition, lastPosition != value {
+        if let lastReadableValue, lastReadableValue != value {
             // Movement may be seen on a tick before the matching frame.
             // Do not start a new unchanged interval with that same batch.
             positionChanged = true
             stallStart = nil
-            bottomCandidate = nil
         }
-        lastPosition = value
+        lastReadableValue = value
     }
 
     private mutating func checkStall(observedAt: Duration, now: Duration) {
