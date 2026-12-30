@@ -148,12 +148,25 @@ struct EditorDocument {
         }
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
+        func shade(_ area: CGRect) {
+            guard !highlights.isEmpty, area.intersects(bounds) else { return }
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.setShouldAntialias(false)
+            context.clip(to: area)
+            context.exclude(highlights, from: bounds)
+            context.setFillColor(gray: 0, alpha: 0.6)
+            context.fill(bounds)
+        }
         func drawMark(_ mark: ShapeMark) {
             context.setStrokeColor(mark.style.color)
             context.setLineWidth(CGFloat(mark.style.width))
             switch mark.geometry {
             case .mosaic(let rect):
                 if !mosaic.draw(rect: rect, block: mark.style.width, offset: offset, in: context) { success = false }
+                // Mosaic replaces the entire rect from the original grid,
+                // including alpha. Shade only those freshly replaced pixels.
+                shade(rect)
             case .text(let text):
                 if editingID != text.id { text.layout(style: mark.style).draw(at: text.origin, in: context) }
             case .rectangle(let rect): context.stroke(rect)
@@ -165,28 +178,16 @@ struct EditorDocument {
         }
         if committed != nil {
             if let preview = gesture?.preview { drawMark(preview) }
-        } else if highlights.isEmpty {
-            // Preserve chronological mosaic overpainting on ordinary captures.
-            for mark in stack { drawMark(mark) }
         } else {
-            for mark in stack where mark.isMosaic { drawMark(mark) }
-            context.saveGState()
-            context.setShouldAntialias(false)
-            // Intersect each rectangle's complement separately. A single
-            // even-odd path with multiple holes would darken overlaps.
-            for rect in highlights {
-                context.addRect(bounds)
-                context.addRect(rect)
-                context.clip(using: .evenOdd)
-            }
-            context.setFillColor(gray: 0, alpha: 0.6)
-            context.fill(bounds)
-            context.restoreGState()
-            for mark in stack where !mark.isMosaic { drawMark(mark) }
+            // Keep all strokes in chronological order. Moving drawings above
+            // a later mosaic would reveal redacted text and shapes.
+            shade(bounds)
+            for mark in stack { drawMark(mark) }
         }
         if let scale = selectionScale, scale.isFinite, scale > 0, let index = markup.selected {
             let selected = gesture?.preview ?? markup.marks[index]
             if selected.hiddenByCrop(size) { return success }
+            context.exclude(markup.mosaicsAboveSelection, from: bounds)
             if let text = selected.text {
                 if editingID != nil { return success }
                 let style = stylePreview ?? selected.style
@@ -255,6 +256,18 @@ struct EditorDocument {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         guard draw(in: context) else { return nil }
         return context.makeImage()
+    }
+}
+
+extension CGContext {
+    /// Intersect complements one at a time. A single even-odd path with
+    /// multiple holes would put their intersections back into the clip.
+    func exclude(_ rectangles: [CGRect], from bounds: CGRect) {
+        for rect in rectangles where rect.intersects(bounds) {
+            addRect(bounds)
+            addRect(rect)
+            clip(using: .evenOdd)
+        }
     }
 }
 

@@ -101,6 +101,14 @@ extension EditorCanvas {
         context.saveGState()
         defer { context.restoreGState() }
         context.clip(to: viewport.frame)
+        if let document {
+            let masks = document.markup.mosaicsAboveSelection.map { rect in
+                CGRect(x: viewport.frame.minX + rect.minX * viewport.scale,
+                       y: viewport.frame.maxY - rect.maxY * viewport.scale,
+                       width: rect.width * viewport.scale, height: rect.height * viewport.scale)
+            }
+            context.exclude(masks, from: viewport.frame)
+        }
         context.setStrokeColor(style.color)
         context.setAlpha(0.5)
         context.setLineWidth(2)
