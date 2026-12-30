@@ -10,14 +10,20 @@ struct SelectionSizeShowcase {
         let control = SelectionSizeControl()
         let image = CGSize(width: 1000, height: 640)
         var crop = CGRect(x: 140, y: 124, width: 600, height: 432)
-        control.show(crop.size, newSelection: true)
+        let bounds = CGRect(x: 0, y: 0, width: 500, height: 320)
+        var selection = SelectionSize.points(for: crop, in: bounds, image: image)
+        control.show(selection.size, newSelection: true)
         let fields = control.subviews.compactMap { $0 as? NSTextField }.filter(\.isEditable)
         let lock = control.subviews.compactMap { $0 as? NSButton }.first!
-        precondition(fields.count == 2 && lock.isEnabled)
+        precondition(fields.count == 2 && lock.isEnabled && lock.image != nil)
+        precondition(control.frame.size == CGSize(width: 128, height: 25))
+        precondition(fields.allSatisfy { $0.toolTip?.contains("pt") == true && $0.accessibilityLabel() == $0.toolTip })
         control.onCommit = { [weak control] axis, value in
             guard let control else { return }
-            crop = control.state.resizing(crop, axis: axis, value: value, image: image)!
-            control.show(crop.size, newSelection: false)
+            guard let next = control.state.resizing(selection, axis: axis, value: value, in: bounds) else { return }
+            selection = next
+            crop = SelectionSize.pixels(for: next, in: bounds, image: image)!
+            control.show(selection.size, newSelection: false)
         }
         func submit(_ value: String, to field: NSTextField) {
             field.stringValue = value
@@ -26,13 +32,13 @@ struct SelectionSizeShowcase {
         let scene = LakeScene(night: false).draw()
         for field in fields {
             submit("S", to: field)
-            precondition(fields.map(\.stringValue) == ["600", "432"])
+            precondition(fields.map(\.stringValue) == ["300", "216"])
         }
-        submit("360", to: fields[1])
+        submit("180", to: fields[1])
         precondition(crop.size == CGSize(width: 600, height: 360))
         try write("Unlocked", control, scene, crop)
         control.toggleLock()
-        submit("720", to: fields[0])
+        submit("360", to: fields[0])
         precondition(crop.size == CGSize(width: 720, height: 432))
         try write("Locked", control, scene, crop)
 
@@ -55,24 +61,23 @@ struct SelectionSizeShowcase {
 
         control.setFrozenPoints(nil)
         precondition(fields.allSatisfy { !$0.isHidden && $0.isEditable && $0.isEnabled })
-        precondition(fields.map(\.stringValue) == ["720", "432"] && !lock.isHidden && lock.isEnabled)
-        submit("360", to: fields[1])
+        precondition(fields.map(\.stringValue) == ["360", "216"] && !lock.isHidden && lock.isEnabled)
+        submit("180", to: fields[1])
         precondition(crop.size == CGSize(width: 600, height: 360))
-        let bounds = CGRect(x: 0, y: 0, width: 500, height: 320)
         func drag(from start: CGPoint, to end: CGPoint) {
             let selection = SelectionSize.points(for: crop, in: bounds, image: image)
             let drag = control.state.adjustment(at: start, selection: selection, pixels: crop, toolActive: false)!
             let next = control.state.adjusted(drag, to: end, in: bounds, image: image)!
             crop = SelectionSize.pixels(for: next, in: bounds, image: image)!
-            control.show(crop.size, newSelection: false)
+            control.show(next.size, newSelection: false)
         }
         precondition(control.state.handles.count == 8)
         drag(from: CGPoint(x: 370, y: 222), to: CGPoint(x: 430, y: 222))
         precondition(crop == CGRect(x: 140, y: 124, width: 720, height: 432))
         drag(from: CGPoint(x: 250, y: 150), to: CGPoint(x: 260, y: 145))
         precondition(crop == CGRect(x: 160, y: 134, width: 720, height: 432))
-        precondition(control.state.lockedSize == CGSize(width: 600, height: 360))
-        control.show(crop.size, newSelection: true)
+        precondition(control.state.lockedSize == CGSize(width: 300, height: 180))
+        control.show(SelectionSize.points(for: crop, in: bounds, image: image).size, newSelection: true)
         precondition(control.state.lockedSize == nil)
         print("Selection size offscreen checks passed")
     }
