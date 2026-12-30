@@ -11,7 +11,10 @@ extension RegionToolbarSmoke {
             let canvas = try chooseRectangle(view)
             try draw(canvas, from: CGPoint(x: 100, y: 34), to: CGPoint(x: 152, y: 118))
             let buttons = view.subviews.compactMap { $0 as? ShotToolbar }.first!.subviews.compactMap { $0 as? NSButton }
-            buttons[1].performClick(nil)
+            guard let arrow = buttons.first(where: { $0.accessibilityIdentifier() == "tool.arrow" }) else {
+                throw Failure("missing arrow tool")
+            }
+            arrow.performClick(nil)
             view.layoutSubtreeIfNeeded()
             precondition(canvas.selectedTool == .arrow && canvas.document!.markup.style == ShapeStyle())
             let stylePanel = view.subviews.compactMap { $0 as? ShapeStyleControls }.first!
@@ -23,7 +26,7 @@ extension RegionToolbarSmoke {
             precondition(dial.accessibilityPerformIncrement() && dial.accessibilityPerformIncrement())
             buttons[0].performClick(nil)
             precondition(canvas.document!.markup.style == ShapeStyle())
-            buttons[1].performClick(nil)
+            arrow.performClick(nil)
             precondition(canvas.document!.markup.style == arrowStyle)
             try draw(canvas, from: CGPoint(x: 186, y: 72), to: CGPoint(x: 220, y: 72))
             try draw(canvas, from: CGPoint(x: 202, y: 72), to: CGPoint(x: 210, y: 84))

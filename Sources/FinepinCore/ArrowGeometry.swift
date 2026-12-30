@@ -1,13 +1,71 @@
 import CoreGraphics
 
-/// The line and both wings share the same shape for hit testing and drawing.
-/// The arrow always points to the second endpoint, even after a flip.
-struct ArrowGeometry: Codable, Equatable {
+/// Endpoints live in source pixels. A straight line and an arrow share the
+/// same shaft, rounded stroke, endpoint edits and exact distance test.
+struct LineGeometry: Codable, Equatable {
     enum Endpoint { case start, end }
 
     let start: CGPoint
     let end: CGPoint
+
+    var valid: Bool {
+        start != end && [start.x, start.y, end.x, end.y].allSatisfy(\.isFinite)
+    }
+
+    func offset(by delta: CGSize) -> Self {
+        Self(start: CGPoint(x: start.x + delta.width, y: start.y + delta.height),
+             end: CGPoint(x: end.x + delta.width, y: end.y + delta.height))
+    }
+
+    func moving(_ endpoint: Endpoint, by delta: CGSize) -> Self {
+        let point = endpoint == .start ? start : end
+        let moved = CGPoint(x: point.x + delta.width, y: point.y + delta.height)
+        return Self(start: endpoint == .start ? moved : start, end: endpoint == .end ? moved : end)
+    }
+
+    private func path(wings: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        path.move(to: start)
+        path.addLine(to: end)
+        for wing in wings {
+            path.move(to: end)
+            path.addLine(to: wing)
+        }
+        return path
+    }
+
+    func stroke(in context: CGContext, wings: [CGPoint] = []) {
+        context.saveGState()
+        context.setLineCap(.round)
+        context.addPath(path(wings: wings))
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    func hidden(in crop: CGRect, width: CGFloat, wings: [CGPoint] = []) -> Bool {
+        if crop.contains(start) || crop.contains(end) { return false }
+        let outline = path(wings: wings).copy(strokingWithWidth: width, lineCap: .round,
+                                              lineJoin: .miter, miterLimit: 10)
+        return !outline.intersects(CGPath(rect: crop, transform: nil))
+    }
+
+    func hits(_ point: CGPoint, radius: CGFloat) -> Bool {
+        let dx = start.x - end.x
+        let dy = start.y - end.y
+        let lengthSquared = dx * dx + dy * dy
+        guard lengthSquared > 0 else { return false }
+        let t = ((point.x - end.x) * dx + (point.y - end.y) * dy) / lengthSquared
+        let clipped = min(1, max(0, t))
+        return hypot(point.x - end.x - clipped * dx, point.y - end.y - clipped * dy) <= radius
+    }
+}
+
+/// Keep the original stored keys so existing arrow histories round-trip.
+struct ArrowGeometry: Codable, Equatable {
+    let start: CGPoint
+    let end: CGPoint
     let headLength: CGFloat
+    var line: LineGeometry { LineGeometry(start: start, end: end) }
 
     init(start: CGPoint, end: CGPoint, width: Int, imageWidth: CGFloat) {
         self.start = start
@@ -15,15 +73,13 @@ struct ArrowGeometry: Codable, Equatable {
         headLength = max(CGFloat(width) * 4, imageWidth * 0.012)
     }
 
-    private init(start: CGPoint, end: CGPoint, headLength: CGFloat) {
-        self.start = start
-        self.end = end
+    private init(line: LineGeometry, headLength: CGFloat) {
+        start = line.start
+        end = line.end
         self.headLength = headLength
     }
 
-    var valid: Bool {
-        start != end && headLength > 0 && [start.x, start.y, end.x, end.y, headLength].allSatisfy(\.isFinite)
-    }
+    var valid: Bool { line.valid && headLength.isFinite && headLength > 0 }
 
     var wings: [CGPoint] {
         let dx = end.x - start.x
@@ -36,46 +92,16 @@ struct ArrowGeometry: Codable, Equatable {
     }
 
     func offset(by delta: CGSize) -> Self {
-        Self(start: CGPoint(x: start.x + delta.width, y: start.y + delta.height),
-             end: CGPoint(x: end.x + delta.width, y: end.y + delta.height), headLength: headLength)
+        Self(line: line.offset(by: delta), headLength: headLength)
     }
 
-    func moving(_ endpoint: Endpoint, by delta: CGSize) -> Self {
-        let point = endpoint == .start ? start : end
-        let moved = CGPoint(x: point.x + delta.width, y: point.y + delta.height)
-        return Self(start: endpoint == .start ? moved : start, end: endpoint == .end ? moved : end,
-                    headLength: headLength)
+    func moving(_ endpoint: LineGeometry.Endpoint, by delta: CGSize) -> Self {
+        Self(line: line.moving(endpoint, by: delta), headLength: headLength)
     }
 
-    var path: CGPath {
-        let path = CGMutablePath()
-        path.move(to: start)
-        path.addLine(to: end)
-        for wing in wings {
-            path.move(to: end)
-            path.addLine(to: wing)
-        }
-        return path
-    }
-
-    func stroke(in context: CGContext) {
-        context.saveGState()
-        context.setLineCap(.round)
-        context.addPath(path)
-        context.strokePath()
-        context.restoreGState()
-    }
+    func stroke(in context: CGContext) { line.stroke(in: context, wings: wings) }
 
     func hits(_ point: CGPoint, radius: CGFloat) -> Bool {
-        func close(to other: CGPoint) -> Bool {
-            let dx = other.x - end.x
-            let dy = other.y - end.y
-            let lengthSquared = dx * dx + dy * dy
-            guard lengthSquared > 0 else { return false }
-            let t = ((point.x - end.x) * dx + (point.y - end.y) * dy) / lengthSquared
-            let clipped = min(1, max(0, t))
-            return hypot(point.x - end.x - clipped * dx, point.y - end.y - clipped * dy) <= radius
-        }
-        return close(to: start) || wings.contains(where: close)
+        line.hits(point, radius: radius) || wings.contains { LineGeometry(start: $0, end: end).hits(point, radius: radius) }
     }
 }

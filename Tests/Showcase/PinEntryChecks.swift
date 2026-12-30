@@ -82,7 +82,7 @@ extension ShotToolbarLayoutSmoke {
                                  context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!
             }
             precondition(pin.frame == CGRect(x: 508, y: 268, width: 32, height: 32))
-            precondition(bar.frame == CGRect(x: 62, y: 264, width: 438, height: 44))
+            precondition(bar.frame == CGRect(x: 26, y: 264, width: 474, height: 44))
             try check("fullscreen")
             pin.highlight(true)
             try check("pressed")
@@ -263,7 +263,8 @@ extension ShotToolbarLayoutSmoke {
     /// strips above and below each icon to catch a displaced second image.
     private static func checkPinToolbar(_ bar: ShotToolbar, in root: NSView, rendered: CGContext) {
         let buttons = bar.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
-        let reference = ShotToolbar(contents: .regionActions, regionScroll: buttons.count == 12) { _ in }
+        let scrolling = buttons.contains { $0.accessibilityIdentifier() == "scroll" }
+        let reference = ShotToolbar(contents: .regionActions, regionScroll: scrolling) { _ in }
         reference.update(state: bar.state)
         reference.frame.size = reference.preferredSize
         reference.layout()

@@ -15,6 +15,7 @@ public struct AnnotationHandoff: Codable, Equatable, Sendable {
     }
 
     public enum Tool: String, Codable, Sendable {
+        case line
         case arrow
         case text
         case rectangle

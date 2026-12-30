@@ -90,7 +90,7 @@ struct EditorDocument {
     init(source: EditorSource, accepted handoff: AnnotationHandoff) throws {
         guard source.surface == handoff.source, handoff.destination == .editor,
               source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
-              source.selection == handoff.selection, [.rectangle, .arrow, .text, .mosaic].contains(handoff.style.tool),
+              source.selection == handoff.selection, [.rectangle, .line, .arrow, .text, .mosaic].contains(handoff.style.tool),
               handoff.draft == (try source.draft?.payload()) else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
@@ -144,6 +144,7 @@ struct EditorDocument {
             case .text(let text):
                 if editingID != text.id { text.layout(style: mark.style).draw(at: text.origin, in: context) }
             case .rectangle(let rect): context.stroke(rect)
+            case .line(let line): line.stroke(in: context)
             case .arrow(let arrow): arrow.stroke(in: context)
             }
         }
@@ -197,10 +198,10 @@ struct EditorDocument {
         }
 
         // The guide sits above the handles and extends 1 pt into each white core.
-        guard case .arrow(let arrow) = selected.geometry else { return }
+        guard let line = selected.shaft else { return }
         let inset = 3 * unit
-        let dx = arrow.end.x - arrow.start.x
-        let dy = arrow.end.y - arrow.start.y
+        let dx = line.end.x - line.start.x
+        let dy = line.end.y - line.start.y
         let length = hypot(dx, dy)
         let span = length - 2 * inset
         guard span > 0, span.isFinite else { return }
@@ -215,8 +216,8 @@ struct EditorDocument {
         context.setLineWidth(unit)
         context.setLineDash(phase: dash / 2, lengths: [dash, period - dash])
         context.strokeLineSegments(between: [
-            CGPoint(x: arrow.start.x + x, y: arrow.start.y + y),
-            CGPoint(x: arrow.end.x - x, y: arrow.end.y - y)
+            CGPoint(x: line.start.x + x, y: line.start.y + y),
+            CGPoint(x: line.end.x - x, y: line.end.y - y)
         ])
     }
 

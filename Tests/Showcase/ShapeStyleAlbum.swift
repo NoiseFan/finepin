@@ -64,9 +64,9 @@ final class ShapeStyleAlbum {
 
     private func placement() throws {
         for scroll in [true, false] {
-            for tool in [ShotToolbarTool.rectangle, .arrow, .mosaic, .text] {
+            for tool in [ShotToolbarTool.rectangle, .line, .arrow, .mosaic, .text] {
                 let width = tool == .mosaic ? 16 : (tool == .text ? 24 : 4)
-                for x: CGFloat in [0, scroll ? 146 : 182] {
+                for x: CGFloat in [0, scroll ? 110 : 146] {
                     for y: CGFloat in [16, 172] {
                         place(tool, width: width, x: x, y: y, scroll: scroll)
                         let anchor = x + bar.centerX(for: tool)!
@@ -90,7 +90,7 @@ final class ShapeStyleAlbum {
                 }
             }
         }
-        print("PASS 32 positions, both sides, visible and hidden scrolling, actual pointer ink and dial hits")
+        print("PASS 40 positions, both sides, visible and hidden scrolling, actual pointer ink and dial hits")
     }
 
     private func palette() throws {
@@ -159,7 +159,7 @@ final class ShapeStyleAlbum {
         dial.mouseUp(with: event(.leftMouseUp, 40))
         precondition(hint == nil && style.width == 14 && tracking == [true, false])
         try save(render(), "released")
-        for (tool, minimum, maximum) in [(ShotToolbarTool.rectangle, 1, 9999), (.arrow, 1, 9999), (.text, 8, 144), (.mosaic, 4, 64)] {
+        for (tool, minimum, maximum) in [(ShotToolbarTool.rectangle, 1, 9999), (.line, 1, 9999), (.arrow, 1, 9999), (.text, 8, 144), (.mosaic, 4, 64)] {
             place(tool, width: minimum)
             dial.mouseDown(with: event(.leftMouseDown))
             dial.mouseDragged(with: event(.leftMouseDragged, -500))
@@ -173,7 +173,7 @@ final class ShapeStyleAlbum {
             try dialExample("maximum-\(tool.rawValue)")
             dial.mouseExited(with: event(.mouseMoved))
         }
-        for (x, y) in [(0, 70), (146, 16), (0, 125)] {
+        for (x, y) in [(0, 70), (110, 16), (0, 125)] {
             place(.rectangle, x: CGFloat(x), y: CGFloat(y))
             dial.mouseEntered(with: event(.mouseMoved))
             try dialExample("edge-\(x)-\(y)")
@@ -207,7 +207,7 @@ final class ShapeStyleAlbum {
         bar.isHidden = true
         let editor = ShapeStyleControls(compact: false) { _ in }
         host.addSubview(editor)
-        for tool in [AnnotationHandoff.Tool.rectangle, .arrow, .mosaic, .text] {
+        for tool in [AnnotationHandoff.Tool.rectangle, .line, .arrow, .mosaic, .text] {
             editor.update(ShapeStyle(width: tool == .text ? 24 : 16), tool: tool)
             editor.frame = CGRect(origin: CGPoint(x: 100, y: 100), size: editor.intrinsicContentSize)
             precondition(editor.frame.size == CGSize(width: tool == .mosaic ? 260 : 334, height: 34))
