@@ -45,7 +45,7 @@ extension RegionToolbarSmoke {
                 guard created.count == 1, let file = created.first else { throw Failure("missing arrow file") }
                 data = try Data(contentsOf: file)
             default:
-                buttons[2].performClick(nil)
+                buttons[3].performClick(nil)
                 try verifyArrow(canvas.document!.markup.marks, start: CGPoint(x: 194, y: 84), end: CGPoint(x: 228, y: 84))
                 // Dropping the start on the end must not clear this redo branch.
                 try draw(canvas, from: CGPoint(x: 194, y: 84), to: CGPoint(x: 228, y: 84))

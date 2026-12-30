@@ -164,6 +164,22 @@
       ]
     },
     {
+      "id": "capture.region.text",
+      "title": "多行文字、组词和编辑器交接",
+      "status": "planned",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session", "clipboard", "input-method"],
+      "steps": [
+        "从真实菜单框选图案，选择文字并输入两行含表情的文字，选择一段字符后打开编辑器",
+        "直接键入替换，验证输入法组词确认和取消、改变字号及颜色、重编、整条撤销重做",
+        "分别在两个入口复制与保存，检查原图像素、行位置、字色和边框"
+      ],
+      "assertions": [
+        "交接后保留文本、字号、字色和字符选区，第一键作用于文字输入框",
+        "已确认内容在取消组词后保留，输入焦点下文字命令不触发图像保存或复制",
+        "图像只包含已提交标注和底图，不含光标、输入框及选择反馈"
+      ]
+    },
+    {
       "id": "capture.window.preselect",
       "title": "预选并确认窗口",
       "status": "planned",

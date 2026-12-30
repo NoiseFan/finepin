@@ -4,8 +4,11 @@ import AppKit
 final class ShapeStyleControls: NSView {
     private let compact: Bool
     private let change: (ShapeStyle) -> Void
+    private let sizeTitle = NSTextField(labelWithString: String(localized: "toolbar.fontSize"))
     private let widthLabel = NSTextField(labelWithString: "")
-    private let slider = NSSlider(value: log(4.0), minValue: 0, maxValue: log(9999.0), target: nil, action: nil)
+    var tracking: ((Bool) -> Void)?
+    private var textMode = false
+    private let slider = ShapeSizeSlider(value: log(4.0), minValue: 0, maxValue: log(9999.0), target: nil, action: nil)
     private let dial = WidthDial()
     private var swatches: [Swatch] = []
     private let names = ["red", "orange", "yellow", "green", "blue", "purple", "black", "white"]
@@ -39,14 +42,21 @@ final class ShapeStyleControls: NSView {
         }
         if compact {
             dial.frame = NSRect(x: 0, y: 0, width: 64, height: 56)
+            dial.tracking = { [weak self] in self?.tracking?($0) }
             dial.change = { [weak self] in self?.setWidth($0) }
             addSubview(dial)
         } else {
+            sizeTitle.frame = NSRect(x: 185, y: 9, width: 54, height: 18)
+            sizeTitle.font = .systemFont(ofSize: 11)
+            sizeTitle.textColor = .white
+            sizeTitle.alignment = .center
+            addSubview(sizeTitle)
             widthLabel.frame = NSRect(x: 185, y: 9, width: 53, height: 18)
             widthLabel.alignment = .right
             widthLabel.textColor = .white
             widthLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             slider.frame = NSRect(x: 244, y: 6, width: 80, height: 22)
+            slider.tracking = { [weak self] in self?.tracking?($0) }
             slider.target = self
             slider.action = #selector(slide(_:))
             slider.setAccessibilityLabel(String(localized: "shape.width"))
@@ -64,6 +74,17 @@ final class ShapeStyleControls: NSView {
 
     func update(_ style: ShapeStyle, tool: AnnotationHandoff.Tool = .rectangle) {
         self.style = style
+        textMode = tool == .text
+        dial.textMode = textMode
+        sizeTitle.isHidden = !textMode
+        slider.frame = textMode ? NSRect(x: 234, y: 6, width: 55, height: 22) : NSRect(x: 244, y: 6, width: 80, height: 22)
+        widthLabel.frame = textMode ? NSRect(x: 281, y: 9, width: 46, height: 18) : NSRect(x: 185, y: 9, width: 53, height: 18)
+        dial.toolTip = textMode ? String(localized: "toolbar.fontSize.drag") : String(localized: "shape.width.drag")
+        let title = textMode ? String(localized: "toolbar.fontSize") : String(localized: "shape.width")
+        slider.setAccessibilityLabel(title)
+        dial.setAccessibilityLabel(title)
+        slider.minValue = textMode ? 8 : 0
+        slider.maxValue = textMode ? 144 : log(9999.0)
         slider.setAccessibilityIdentifier("\(tool.rawValue).width")
         dial.setAccessibilityIdentifier("\(tool.rawValue).width")
         for (i, swatch) in swatches.enumerated() {
@@ -72,8 +93,8 @@ final class ShapeStyleControls: NSView {
             swatch.setAccessibilityValue(swatch.chosen ? String(localized: "toolbar.selected") : nil)
         }
         dial.width = style.width
-        widthLabel.stringValue = "\(style.width) px"
-        slider.doubleValue = log(Double(style.width))
+        widthLabel.stringValue = "\(style.width) " + (textMode ? "pt" : "px")
+        slider.doubleValue = textMode ? Double(style.width) : log(Double(style.width))
         slider.setAccessibilityValueDescription(widthLabel.stringValue)
     }
 
@@ -82,7 +103,8 @@ final class ShapeStyleControls: NSView {
     }
 
     @objc private func slide(_ slider: NSSlider) {
-        setWidth(min(9999, max(1, Int(exp(slider.doubleValue).rounded()))))
+        if textMode { setWidth(Int(slider.doubleValue.rounded())) }
+        else { setWidth(min(9999, max(1, Int(exp(slider.doubleValue).rounded())))) }
     }
     private func setWidth(_ width: Int) { change(ShapeStyle(rgb: style.rgb, width: width)) }
 }
@@ -105,8 +127,20 @@ private final class Swatch: NSButton {
     }
 }
 
+private final class ShapeSizeSlider: NSSlider {
+    var tracking: ((Bool) -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        tracking?(true)
+        super.mouseDown(with: event)
+        tracking?(false)
+    }
+}
+
 private final class WidthDial: NSView {
-    var width = 4 { didSet { needsDisplay = true; setAccessibilityValue("\(width) px") } }
+    var tracking: ((Bool) -> Void)?
+    var textMode = false
+    private var units: String { textMode ? "pt" : "px" }
+    var width = 4 { didSet { needsDisplay = true; setAccessibilityValue("\(width) \(units)") } }
     var change: ((Int) -> Void)?
     private var start: (point: CGPoint, width: Int)?
     private var hovered = false { didSet { needsDisplay = true } }
@@ -125,18 +159,19 @@ private final class WidthDial: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    override func accessibilityPerformIncrement() -> Bool { change?(min(width + 1, 9999)); return true }
-    override func accessibilityPerformDecrement() -> Bool { change?(max(width - 1, 1)); return true }
+    override func accessibilityPerformIncrement() -> Bool { change?(min(width + 1, textMode ? 144 : 9999)); return true }
+    override func accessibilityPerformDecrement() -> Bool { change?(max(width - 1, textMode ? 8 : 1)); return true }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) { start = (event.locationInWindow, width) }
+    override func mouseDown(with event: NSEvent) { tracking?(true); start = (event.locationInWindow, width) }
     override func mouseDragged(with event: NSEvent) {
         guard let start else { return }
         let point = event.locationInWindow
-        change?(ShapeStyle.draggedWidth(from: start.width, dx: point.x - start.point.x, dy: start.point.y - point.y))
+        let next = ShapeStyle.draggedWidth(from: start.width, dx: point.x - start.point.x, dy: start.point.y - point.y)
+        change?(textMode ? min(144, max(8, next)) : next)
     }
-    override func mouseUp(with event: NSEvent) { start = nil }
+    override func mouseUp(with event: NSEvent) { start = nil; tracking?(false) }
 
     override func draw(_ dirtyRect: NSRect) {
         let ring = NSRect(x: 16, y: 10, width: 28, height: 28)
@@ -152,7 +187,7 @@ private final class WidthDial: NSView {
             for (arrow, x, y) in [("‹", 8, 17), ("›", 47, 17), ("⌃", 26, 0), ("⌄", 26, 34)] {
                 (arrow as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attributes)
             }
-            let value = "\(width) px" as NSString
+            let value = "\(width) \(units)" as NSString
             value.draw(at: CGPoint(x: 64 - value.size(withAttributes: attributes).width, y: 43), withAttributes: attributes)
         }
     }

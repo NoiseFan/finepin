@@ -68,8 +68,8 @@ struct ShapeGesture {
     private(set) var preview: ShapeMark?
 
     init?(at start: CGPoint, scale: CGFloat, markup: inout ShapeMarkup, canCreate: Bool,
-          imageSize: CGSize? = nil) {
-        let hit = markup.hit(at: start, scale: scale, imageSize: imageSize)
+          imageSize: CGSize? = nil, overText: Bool = false) {
+        let hit = overText ? nil : markup.hit(at: start, scale: scale, imageSize: imageSize)
         markup.selected = hit?.index
         guard canCreate || hit != nil else { return nil }
         self.start = start

@@ -6,17 +6,27 @@ final class EditorCanvas: NSView {
     var onChange: (() -> Void)?
     var document: EditorDocument? { didSet { needsDisplay = true } }
     var embedded = false
-    private(set) var toolActive = true
+    var toolActive = true
+    var textInput: AnnotationTextView?
+    var textBoard = NSPasteboard.general
+    var textPreview: ShapeStyle?
+    var adjustingStyle = false
+    private var pendingTextTap: Int?
+
     var selectedTool: ShotToolbarTool? {
         guard toolActive, let document else { return nil }
-        return document.markup.tool == .arrow ? .arrow : .rectangle
+        switch document.markup.tool {
+        case .text: return .text
+        case .arrow: return .arrow
+        default: return .rectangle
+        }
     }
 
     func select(_ tool: ShotToolbarTool) {
-        guard tool == .rectangle || tool == .arrow else { return }
+        guard [.rectangle, .arrow, .text].contains(tool), finishText() else { return }
         cancelStroke()
         toolActive = tool != selectedTool
-        document?.markup.tool = tool == .arrow ? .arrow : .rectangle
+        document?.markup.tool = tool == .text ? .text : (tool == .arrow ? .arrow : .rectangle)
         document?.markup.selected = nil
         window?.invalidateCursorRects(for: self)
         onChange?()
@@ -34,8 +44,15 @@ final class EditorCanvas: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func layout() {
+        super.layout()
+        layoutText()
+    }
+
+    private var drawingCursor: NSCursor { selectedTool == .text ? .iBeam : (toolActive ? .crosshair : .arrow) }
+
     override func resetCursorRects() {
-        if let viewport { addCursorRect(viewport.frame, cursor: toolActive ? .crosshair : .arrow) }
+        if let viewport { addCursorRect(viewport.frame, cursor: drawingCursor) }
     }
 
     private var tracking: NSTrackingArea?
@@ -54,11 +71,12 @@ final class EditorCanvas: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard viewport.frame.contains(point) else { return }
         switch document?.markup.hit(at: viewport.pixel(at: point), scale: viewport.scale, imageSize: document?.size) {
-        case .move: NSCursor.openHand.set()
+        case .move(let i):
+            if document?.markup.marks[i].text != nil { NSCursor.iBeam.set() } else { NSCursor.openHand.set() }
         case .resize(_, .rectangle(.left)), .resize(_, .rectangle(.right)): NSCursor.resizeLeftRight.set()
         case .resize(_, .rectangle(.top)), .resize(_, .rectangle(.bottom)): NSCursor.resizeUpDown.set()
         case .resize: NSCursor.crosshair.set()
-        default: (toolActive ? NSCursor.crosshair : NSCursor.arrow).set()
+        default: drawingCursor.set()
         }
     }
 
@@ -80,18 +98,41 @@ final class EditorCanvas: NSView {
         context.saveGState()
         context.translateBy(x: viewport.frame.minX, y: viewport.frame.minY)
         context.scaleBy(x: viewport.scale, y: viewport.scale)
-        document?.draw(in: context, gesture: gesture, selectionScale: viewport.scale, includeImage: !embedded)
+        document?.draw(in: context, gesture: gesture, selectionScale: viewport.scale, includeImage: !embedded,
+                       editingID: textInput?.originalID, stylePreview: textPreview)
         context.restoreGState()
+        if let textInput {
+            let border = NSBezierPath(rect: textInput.frame.insetBy(dx: 0.5, dy: 0.5))
+            border.setLineDash([4, 3], count: 2, phase: 0)
+            NSColor(cgColor: textInput.style.color)?.setStroke()
+            border.stroke()
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
         guard let viewport, window?.attachedSheet == nil, document != nil else { return }
+        guard finishText() else { return }
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         guard viewport.frame.contains(point) else { return }
+        let pixel = viewport.pixel(at: point)
         let size = document!.size
-        gesture = ShapeGesture(at: viewport.pixel(at: point), scale: viewport.scale,
-                                   markup: &document!.markup, canCreate: toolActive, imageSize: size)
+        let hit = document!.markup.hit(at: pixel, scale: viewport.scale, imageSize: size)
+        if let index = hit?.index, document!.markup.marks[index].text != nil {
+            if event.clickCount >= 2 || selectedTool == .text || !toolActive {
+                chooseText(index, editAt: event.clickCount >= 2 ? event.locationInWindow : nil)
+                return
+            }
+            pendingTextTap = index
+        } else if selectedTool == .text, hit == nil {
+            document?.markup.selected = nil
+            beginText(PendingText(originalID: nil, origin: pixel, content: "",
+                                  selection: NSRange(location: 0, length: 0), style: document!.markup.style))
+            return
+        }
+        let canCreate = toolActive && selectedTool != .text
+        gesture = ShapeGesture(at: pixel, scale: viewport.scale, markup: &document!.markup,
+                               canCreate: canCreate, imageSize: size, overText: pendingTextTap != nil)
         onChange?()
     }
 
@@ -111,12 +152,18 @@ final class EditorCanvas: NSView {
     override func mouseUp(with event: NSEvent) {
         guard drawing, document != nil else { return }
         mouseDragged(with: event)
-        gesture?.commit(to: &document!.markup)
-        cancelStroke()
+        if let index = pendingTextTap, gesture?.preview == nil {
+            cancelStroke()
+            chooseText(index, editAt: nil)
+        } else {
+            gesture?.commit(to: &document!.markup)
+            cancelStroke()
+        }
     }
 
     func cancelStroke() {
         gesture = nil
+        pendingTextTap = nil
         needsDisplay = true
         onChange?()
     }
@@ -129,12 +176,17 @@ final class EditorCanvas: NSView {
 
     func setStyle(_ style: ShapeStyle) {
         guard !drawing, window?.attachedSheet == nil else { return }
-        document?.markup.style = style
-        window?.makeFirstResponder(self)
-        onChange?()
+        if selectedTool == .text {
+            setTextStyle(style)
+        } else {
+            document?.markup.style = style
+            window?.makeFirstResponder(self)
+            onChange?()
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let textInput { return textInput.performKeyEquivalent(with: event) }
         guard window?.attachedSheet == nil, window?.firstResponder === self else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         switch (event.keyCode, flags) {

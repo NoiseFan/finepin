@@ -19,24 +19,24 @@ struct ShotToolbarTests {
     }
 
     @Test func regionToolbarSitsBelowTheSelectionAndAlignsWithItsRightEdge() {
-        let frame = ShotToolbarLayout.frame(size: CGSize(width: 386, height: 44),
-                                            beside: CGRect(x: 210, y: 180, width: 200, height: 90),
+        let frame = ShotToolbarLayout.frame(size: CGSize(width: 426, height: 44),
+                                            beside: CGRect(x: 260, y: 180, width: 200, height: 90),
                                             in: CGRect(x: 12, y: 30, width: 500, height: 400))
-        #expect(frame == CGRect(x: 24, y: 128, width: 386, height: 44))
+        #expect(frame == CGRect(x: 34, y: 128, width: 426, height: 44))
     }
 
     @Test func regionToolbarMovesAboveANearBottomSelectionAndClearsTheSideInset() {
-        let frame = ShotToolbarLayout.frame(size: CGSize(width: 386, height: 44),
+        let frame = ShotToolbarLayout.frame(size: CGSize(width: 426, height: 44),
                                             beside: CGRect(x: 0, y: 26, width: 31, height: 74),
                                             in: CGRect(x: 12, y: 30, width: 500, height: 400))
-        #expect(frame == CGRect(x: 12, y: 108, width: 386, height: 44))
+        #expect(frame == CGRect(x: 12, y: 108, width: 426, height: 44))
     }
 
     @Test func regionToolbarStaysOnScreenForFullHeightSelection() {
         let visibleBounds = CGRect(x: 12, y: 30, width: 500, height: 400)
-        let frame = ShotToolbarLayout.frame(size: CGSize(width: 386, height: 44),
+        let frame = ShotToolbarLayout.frame(size: CGSize(width: 426, height: 44),
                                             beside: CGRect(x: 0, y: 0, width: 524, height: 454),
                                             in: visibleBounds)
-        #expect(frame == CGRect(x: 126, y: 386, width: 386, height: 44))
+        #expect(frame == CGRect(x: 86, y: 386, width: 426, height: 44))
     }
 }

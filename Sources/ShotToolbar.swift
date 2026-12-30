@@ -33,6 +33,7 @@ final class ShotToolbar: NSView {
         case .regionActions:
             addTool(.rectangle)
             addTool(.arrow)
+            addTool(.text)
             addDivider()
             addHistoryButtons()
             addDivider()
@@ -42,6 +43,7 @@ final class ShotToolbar: NSView {
         case .editorActions:
             addTool(.rectangle)
             addTool(.arrow)
+            addTool(.text)
             addDivider()
             addHistoryButtons()
             addDivider()

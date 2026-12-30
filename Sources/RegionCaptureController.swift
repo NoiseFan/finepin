@@ -176,6 +176,8 @@ final class RegionCaptureController: NSObject {
                                                 guard self.savePanel == nil, !self.captureSession.canRetry else { return }
                                                 self.cancelSession()
                                             })
+            view.pixelScale = screen.scale
+            view.board = regionClipboard
             panel.contentView = view
             view.windowSelectionMode = windowSelectionController != nil
             panel.makeKeyAndOrderFront(nil)
@@ -851,13 +853,14 @@ final class RegionCaptureController: NSObject {
         let source: EditorSource
         do {
             if let image = pendingWindowCaptureImage {
-                source = try EditorSource(sessionID: sessionToken, image: image)
+                source = try EditorSource(sessionID: sessionToken, image: image, scale: view.pixelScale)
             } else {
                 guard let selection = selectedRect, let rect = pixelRect(for: selection, in: view.bounds) else {
                     throw AnnotationHandoff.ValidationError.invalidSelection
                 }
                 source = try EditorSource(sessionID: sessionToken, image: view.image, selection: rect,
-                                          markup: view.canvas?.document?.markup ?? ShapeMarkup())
+                                          markup: view.canvas?.document?.markup ?? ShapeMarkup(),
+                                          scale: view.pixelScale, draft: view.canvas?.pendingText)
             }
         } catch {
             showEditorFailure(on: panel)
@@ -888,11 +891,12 @@ final class RegionCaptureController: NSObject {
             do {
                 try candidate.accept(sourceDismissed: self.panels.allSatisfy { !$0.isVisible })
             } catch {
+                NSLog("Finepin: editor handoff failed, restoring selection: \(error) \(candidate.focusState)")
                 candidate.discard()
                 self.editor = nil
                 self.panels.forEach { $0.orderFrontRegardless() }
                 panel.makeKey()
-                panel.makeFirstResponder(view)
+                panel.makeFirstResponder(view.canvas?.inputTarget ?? view)
                 self.showEditorFailure(on: panel)
                 return
             }

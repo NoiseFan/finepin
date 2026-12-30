@@ -15,6 +15,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private var coordinator = EditorHandoffCoordinator()
     private var closed = false
+    private var prepared = false
     private var savePanel: NSSavePanel?
     var onClose: (() -> Void)?
 
@@ -32,9 +33,11 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         window.delegate = self
         window.identifier = NSUserInterfaceItemIdentifier("screenshot.editor")
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 380, height: 240)
+        window.contentMinSize = NSSize(width: 420, height: 240)
         window.title = String(localized: "editor.title") + " · \(source.crop.width) × \(source.crop.height) px"
         window.initialFirstResponder = canvas
+        canvas.textBoard = clipboard
+        styles.tracking = { [weak self] in self?.canvas.styleTracking($0) }
         canvas.setAccessibilityElement(true)
         canvas.setAccessibilityRole(.image)
         canvas.setAccessibilityLabel(String(localized: "editor.canvas"))
@@ -63,11 +66,31 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
-        if window.attachedSheet == nil { window.makeFirstResponder(canvas) }
+        if !prepared, let draft = source.draft {
+            window.contentView?.layoutSubtreeIfNeeded()
+            canvas.document = EditorDocument(crop: source.crop, scale: source.scale)
+            canvas.document?.markup = source.markup
+            canvas.beginText(draft)
+        }
+        prepared = true
+        if case .idle = coordinator.phase { window.initialFirstResponder = canvas.inputTarget }
+        if window.attachedSheet == nil { window.makeFirstResponder(canvas.inputTarget) }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        // Activation of a menu-bar application can arrive after the window
+        // opens. Route that initial key transition to the pending text view.
+        if case .idle = coordinator.phase, let input = canvas.textInput {
+            window.makeFirstResponder(input)
+        }
+    }
+
+    var focusState: String {
+        "active=\(NSApp.isActive) key=\(window.isKeyWindow) visible=\(window.isVisible) input=\(window.firstResponder === canvas.inputTarget)"
     }
 
     var focused: Bool {
-        !closed && NSApp.isActive && window.isVisible && window.isKeyWindow && window.firstResponder === canvas
+        !closed && NSApp.isActive && window.isVisible && window.isKeyWindow && window.firstResponder === canvas.inputTarget
     }
 
     func accept(sourceDismissed: Bool) throws {
@@ -75,6 +98,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         switch coordinator.transition(handoff) {
         case .ready(let accepted):
             canvas.document = try EditorDocument(source: source, accepted: accepted)
+            window.initialFirstResponder = canvas
             window.invalidateCursorRects(for: canvas)
             updateToolbar()
         case .failed(let error): throw error
@@ -83,11 +107,12 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
 
     private func updateToolbar() {
         guard let document = canvas.document else { return }
-        styles.update(document.markup.style, tool: document.markup.tool)
+        let composing = canvas.textInput?.hasMarkedText() == true
+        styles.update(canvas.currentStyle, tool: document.markup.tool)
         styles.isHidden = !canvas.toolActive
         toolbar.update(state: ShotToolbarState(selectedTool: canvas.selectedTool,
-                                               canUndo: document.canUndo,
-                                               canRedo: document.canRedo,
+                                               canUndo: !composing && (canvas.dirtyText || document.canUndo),
+                                               canRedo: !composing && !canvas.dirtyText && document.canRedo,
                                                canOutput: !canvas.drawing))
     }
 
@@ -97,7 +122,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
             window.close()
             return
         }
-        guard canvas.document != nil else { return }
+        guard canvas.document != nil, !(action == .redo && canvas.dirtyText), canvas.finishText() else { return }
         window.makeFirstResponder(canvas)
         switch action {
         case .tool(let tool): canvas.select(tool)

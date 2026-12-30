@@ -54,3 +54,5 @@
 "shape.color.white" = "White";
 "shape.width" = "Stroke width";
 "shape.width.drag" = "Drag right or down to increase width, left or up to decrease it.";
+"toolbar.fontSize" = "Font size";
+"toolbar.fontSize.drag" = "Drag right or down to increase font size, left or up to decrease it.";

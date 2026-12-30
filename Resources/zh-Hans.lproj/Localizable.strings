@@ -54,3 +54,5 @@
 "shape.color.white" = "白色";
 "shape.width" = "线宽";
 "shape.width.drag" = "向右或向下拖动可调大，向左或向上拖动可调小。";
+"toolbar.fontSize" = "字号";
+"toolbar.fontSize.drag" = "向右或向下拖动增大字号，向左或向上拖动减小字号。";
