@@ -23,8 +23,7 @@ final class RegionCaptureController: NSObject {
     private var snapshotTask: Task<Void, Never>?
     private var windowCaptureTask: Task<Void, Never>?
     private var captureSession = RegionCaptureSession()
-    private var pendingEditorURL: URL?
-    private var editorCleanupTasks: [URL: Task<Void, Never>] = [:]
+    private var editor: ScreenshotEditor?
 
     private let outputDirectory: URL
     private let regionClipboard: NSPasteboard
@@ -35,6 +34,10 @@ final class RegionCaptureController: NSObject {
     }
 
     @objc func captureRegion() {
+        if let editor {
+            editor.bringForward()
+            return
+        }
         guard !sessionActive else { return }
         guard hasScreenRecordingAccess() else { return }
         sessionToken = UUID()
@@ -111,7 +114,7 @@ final class RegionCaptureController: NSObject {
     }
 
     func presentSelection(for captured: [FrozenDisplay]) {
-        guard panels.isEmpty, !captured.isEmpty else { return }
+        guard editor == nil, panels.isEmpty, !captured.isEmpty else { return }
         let token = sessionToken
         snapshots = Dictionary(uniqueKeysWithValues: captured.map { ($0.id, $0.image) })
         displaySnapshots = Dictionary(uniqueKeysWithValues: captured.map {
@@ -186,7 +189,7 @@ final class RegionCaptureController: NSObject {
     }
 
     private func isCurrentSession(_ token: UUID) -> Bool {
-        sessionActive && token == sessionToken
+        editor == nil && sessionActive && token == sessionToken
     }
 
     private func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
@@ -327,16 +330,7 @@ final class RegionCaptureController: NSObject {
                     self.handleWindowCaptureFailure()
                     return
                 }
-                self.pendingWindowCaptureImage = image
-                for panel in self.panels {
-                    guard let view = panel.contentView as? SelectionOverlayView else { continue }
-                    view.windowSelectionMode = false
-                    view.previewImage = image
-                    view.selectedWindowRects = []
-                    view.hoveredWindowRect = nil
-                    view.windowSelectionMessage = String(localized: "capture.window.ready")
-                    view.showsWaitingHint = false
-                }
+                self.presentWindowPreview(image)
             }
         case .selectionFailed:
             clearWindowSelectionState()
@@ -346,6 +340,12 @@ final class RegionCaptureController: NSObject {
             alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
             alert.runModal()
         }
+    }
+
+    func presentWindowPreview(_ image: CGImage) {
+        guard sessionActive, selectedRect == nil, editor == nil else { return }
+        pendingWindowCaptureImage = image
+        clearWindowSelectionState()
     }
 
     private func captureWindowImage(ids: Set<UInt32>, token: UUID) async -> CGImage? {
@@ -712,7 +712,7 @@ final class RegionCaptureController: NSObject {
         }
         guard retrying ? captureSession.retrySaving() : captureSession.beginSaving() else { return }
         guard let rect = pixelRect(for: selection, in: view.bounds),
-              let crop = view.image.cropping(to: rect), let png = pngData(image: crop) else {
+              let crop = view.image.cropping(to: rect), let png = crop.screenshotPNG() else {
             presentOutputFailure(output, on: panel)
             return
         }
@@ -827,7 +827,7 @@ final class RegionCaptureController: NSObject {
     }
 
     private func copyWindowCapture(_ image: CGImage) {
-        guard let data = pngData(image: image) else {
+        guard let data = image.screenshotPNG() else {
             handleWindowCaptureFailure()
             return
         }
@@ -840,49 +840,76 @@ final class RegionCaptureController: NSObject {
         endSession()
     }
 
-    private func openEditor(on panel: SelectionOverlayPanel?) {
-        guard windowCaptureTask == nil, savePanel == nil else { return }
-        // The current main branch has no Finepin editor host. This command hands
-        // the PNG to the system's registered image editor and is not an
-        // EditorHandoffCoordinator transition.
-        let image: CGImage?
-        if let pendingWindowCaptureImage {
-            image = pendingWindowCaptureImage
-        } else if let panel,
-                  let view = panel.contentView as? SelectionOverlayView,
-                  let selection = selectedRect,
-                  selectedDisplay == view.displayID,
-                  let pixelRect = pixelRect(for: selection, in: view.bounds) {
-            image = view.image.cropping(to: pixelRect)
-        } else {
-            image = nil
-        }
-        guard let image, let url = writeTemporaryPNG(image: image) else {
-            handleWindowCaptureFailure()
+    private func openEditor(on panel: SelectionOverlayPanel) {
+        guard editor == nil, let view = panel.contentView as? SelectionOverlayView else { return }
+        let source: EditorSource
+        do {
+            if let image = pendingWindowCaptureImage {
+                source = try EditorSource(sessionID: sessionToken, image: image)
+            } else {
+                guard let selection = selectedRect, let rect = pixelRect(for: selection, in: view.bounds) else {
+                    throw AnnotationHandoff.ValidationError.invalidSelection
+                }
+                source = try EditorSource(sessionID: sessionToken, image: view.image, selection: rect)
+            }
+        } catch {
+            showEditorFailure(on: panel)
             return
         }
-        pendingEditorURL = url
-        guard NSWorkspace.shared.open(url) else {
-            removePendingEditorURL()
-            handleWindowCaptureFailure()
-            return
+
+        let candidate = ScreenshotEditor(source: source, directory: outputDirectory,
+                                         clipboard: regionClipboard, screen: panel.screen)
+        editor = candidate
+        candidate.onClose = { [weak self, weak candidate] in
+            guard let self, let candidate, self.editor === candidate else { return }
+            self.editor = nil
+            self.cancelSession()
         }
-        scheduleEditorCleanup(for: url)
-        pendingEditorURL = nil
-        endSession()
+        panels.forEach { $0.orderOut(nil) }
+        candidate.bringForward()
+
+        // Activation can complete on a later run-loop turn for a menu-bar app.
+        // Keep the original selection alive until the canvas actually has focus.
+        Task { @MainActor [weak self, weak candidate] in
+            guard let self, let candidate else { return }
+            for _ in 0..<75 {
+                guard self.editor === candidate else { return }
+                if candidate.focused { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard self.editor === candidate, self.sessionToken == source.sessionID else { return }
+            do {
+                try candidate.accept(sourceDismissed: self.panels.allSatisfy { !$0.isVisible })
+            } catch {
+                candidate.discard()
+                self.editor = nil
+                self.panels.forEach { $0.orderFrontRegardless() }
+                panel.makeKey()
+                panel.makeFirstResponder(view)
+                self.showEditorFailure(on: panel)
+                return
+            }
+            if self.pendingWindowCaptureImage == nil, let selection = self.captureSession.selection {
+                self.lastSelectionStore.commitSuccessfulOutput(selection)
+            }
+            let originalApplication = self.clearSessionState()
+            candidate.onClose = { [weak self, weak candidate] in
+                guard let self, let candidate, self.editor === candidate else { return }
+                self.editor = nil
+                originalApplication?.activate()
+            }
+        }
     }
 
-    private func pngData(image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data, UTType.png.identifier as CFString, 1, nil
-        ) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    private func showEditorFailure(on panel: SelectionOverlayPanel) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "editor.open.failure")
+        alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
+        alert.beginSheetModal(for: panel)
     }
 
     private func writeTemporaryPNG(image: CGImage) -> URL? {
-        guard let data = pngData(image: image) else { return nil }
+        guard let data = image.screenshotPNG() else { return nil }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("Finepin-Window-\(UUID().uuidString)")
             .appendingPathExtension("png")
@@ -906,7 +933,6 @@ final class RegionCaptureController: NSObject {
     private func handleWindowCaptureFailure() {
         windowCaptureTask?.cancel()
         windowCaptureTask = nil
-        removePendingEditorURL()
         pendingWindowCaptureImage = nil
         if let pendingWindowCaptureURL {
             try? FileManager.default.removeItem(at: pendingWindowCaptureURL)
@@ -914,35 +940,6 @@ final class RegionCaptureController: NSObject {
         }
         clearWindowSelectionState()
         presentWindowCaptureFailure()
-    }
-
-    private func removePendingEditorURL() {
-        guard let pendingEditorURL else { return }
-        try? FileManager.default.removeItem(at: pendingEditorURL)
-        self.pendingEditorURL = nil
-    }
-
-    private func scheduleEditorCleanup(for url: URL) {
-        editorCleanupTasks[url]?.cancel()
-        editorCleanupTasks[url] = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(nanoseconds: 30_000_000_000)
-            } catch {
-                return
-            }
-            try? FileManager.default.removeItem(at: url)
-            self?.editorCleanupTasks[url] = nil
-        }
-    }
-
-    private func removeAllEditorTemporaryFiles() {
-        let scheduledURLs = Array(editorCleanupTasks.keys)
-        editorCleanupTasks.values.forEach { $0.cancel() }
-        editorCleanupTasks.removeAll()
-        for url in scheduledURLs {
-            try? FileManager.default.removeItem(at: url)
-        }
-        removePendingEditorURL()
     }
 
     private func endSession() {
@@ -955,7 +952,6 @@ final class RegionCaptureController: NSObject {
         snapshotTask = nil
         windowCaptureTask?.cancel()
         windowCaptureTask = nil
-        removePendingEditorURL()
         savePanel?.orderOut(nil)
         savePanel = nil
         panels.forEach { $0.orderOut(nil) }
@@ -980,7 +976,8 @@ final class RegionCaptureController: NSObject {
     }
 
     func cleanupForTermination() {
-        removeAllEditorTemporaryFiles()
+        editor?.discard()
+        editor = nil
         _ = clearSessionState()
     }
 }

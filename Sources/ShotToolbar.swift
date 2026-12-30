@@ -6,6 +6,7 @@ final class ShotToolbar: NSView {
     enum Contents {
         case all(allowsScrolling: Bool)
         case regionActions
+        case editorActions
     }
 
     private let performAction: (ShotToolbarAction) -> Void
@@ -30,6 +31,12 @@ final class ShotToolbar: NSView {
         case let .all(allowsScrolling):
             build(allowsScrolling: allowsScrolling)
         case .regionActions:
+            addCancelButton()
+            addEditorButton()
+            addOutputButtons()
+        case .editorActions:
+            addHistoryButtons()
+            addDivider()
             addCancelButton()
             addOutputButtons()
         }
@@ -82,13 +89,21 @@ final class ShotToolbar: NSView {
             addTool(tool)
         }
         addDivider()
-        addButton(.undo, key: "toolbar.undo", icon: ShotIcons.load(named: "Undo"), symbol: "arrow.uturn.backward")
-        addButton(.redo, key: "toolbar.redo", icon: ShotIcons.load(named: "Redo"), symbol: "arrow.uturn.forward")
+        addHistoryButtons()
         addDivider()
         addCancelButton()
         if allowsScrolling { addButton(.scroll, key: "toolbar.scroll", icon: ShotIcons.load(named: "ScrollingCapture"), symbol: "macwindow.badge.plus") }
-        addButton(.output(.editor), key: "toolbar.editor", icon: ShotIcons.load(output: .editor), symbol: "macwindow")
+        addEditorButton()
         addOutputButtons()
+    }
+
+    private func addHistoryButtons() {
+        addButton(.undo, key: "toolbar.undo", icon: ShotIcons.load(named: "Undo"), symbol: "arrow.uturn.backward")
+        addButton(.redo, key: "toolbar.redo", icon: ShotIcons.load(named: "Redo"), symbol: "arrow.uturn.forward")
+    }
+
+    private func addEditorButton() {
+        addButton(.output(.editor), key: "toolbar.editor", icon: ShotIcons.load(output: .editor), symbol: "macwindow")
     }
 
     private func addCancelButton() {
