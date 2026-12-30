@@ -101,7 +101,7 @@ final class NumberInput: NSTextField, NSTextFieldDelegate {
     private let unit: String
     private let errorLabel: NSTextField
     private let commit: (Int) -> Void
-    private var timer: Task<Void, Never>?
+    private let timer = NumberCommitTimer()
 
     init(value: Int, range: ClosedRange<Int>, label: String, unit: String,
          errorLabel: NSTextField, commit: @escaping (Int) -> Void) {
@@ -148,19 +148,14 @@ final class NumberInput: NSTextField, NSTextFieldDelegate {
     }
 
     fileprivate func stopTimer() {
-        timer?.cancel()
-        timer = nil
+        timer.cancel()
     }
 
     fileprivate func changed(in editor: NSTextView) {
-        let edited = draft.edit(editor.string)
-        refresh()
-        guard edited else { return }
-        stopTimer()
-        timer = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-            self?.confirm(final: false)
+        if draft.edit(editor.string) {
+            timer.schedule { [weak self] in self?.confirm(final: false) }
         }
+        refresh()
     }
 
     private func confirm(final: Bool = true) {
