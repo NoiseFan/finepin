@@ -79,10 +79,21 @@ extension RegionToolbarSmoke {
         print("PASS static pin geometry, titleless floating window, source pixels, no selection feedback, stale click ignored")
 
         if interactive {
-            try wait("interactive movement at 100 percent", timeout: 120) {
-                first.placement.step == 10 && first.frame.origin != target.origin
+            if ProcessInfo.processInfo.environment["FINEPIN_CHECK_PIN_DELTA"] == "1" {
+                fputs("Drag (65,92) to (144,123), reverse, then repeat the first drag.\n", stderr)
+                for dx in [79, 0, 79] {
+                    let expected = target.offsetBy(dx: CGFloat(dx), dy: dx == 0 ? 0 : -31)
+                    try wait("expected drag frame \(expected)", timeout: 60) { first.frame == expected }
+                    guard first.placement.step == 10, first.placement.frame == expected else {
+                        throw Failure("drag event did not preserve scale or frame")
+                    }
+                    print("PASS actual pointer drag at 100 percent frame=\(expected)")
+                }
+            } else {
+                try wait("interactive movement at 100 percent", timeout: 120) {
+                    first.placement.step == 10 && first.frame.origin != target.origin
+                }
             }
-            print("PASS actual drag changed origin at 100 percent before zoom")
             try wait("interactive unpin", timeout: 120) { !first.isVisible }
         } else {
             try exercisePinControls(first)
@@ -144,6 +155,22 @@ extension RegionToolbarSmoke {
         }
         try capturePreview(surface, key: "FINEPIN_PIN_WINDOW_PREVIEW")
         let initial = pin.frame
+        func pointEvent(_ kind: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: 0,
+                               windowNumber: pin.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let down = CGPoint(x: 65, y: 52)
+        let drag = CGPoint(x: 144, y: 21)
+        surface.mouseDown(with: pointEvent(.leftMouseDown, down))
+        surface.mouseDragged(with: pointEvent(.leftMouseDragged, drag))
+        surface.mouseUp(with: pointEvent(.leftMouseUp, down))
+        guard pin.frame == initial.offsetBy(dx: 79, dy: -31) else {
+            throw Failure("pointer delta +79,-31 moved \(initial) to \(pin.frame)")
+        }
+        surface.mouseDown(with: pointEvent(.leftMouseDown, drag))
+        surface.mouseDragged(with: pointEvent(.leftMouseDragged, down))
+        surface.mouseUp(with: pointEvent(.leftMouseUp, drag))
+        guard pin.frame == initial else { throw Failure("reverse pointer drag did not return to origin") }
         let anchor = CGPoint(x: initial.midX, y: initial.midY)
         let destination = CGPoint(x: anchor.x + 60, y: anchor.y + 32)
         pin.startDrag(at: anchor)
@@ -193,10 +220,28 @@ extension RegionToolbarSmoke {
             throw Failure("overlap test needs two different fixtures")
         }
         print("PASS two overlapping pins retained distinct synthetic frozen inputs and window IDs")
+        let offset = CGPoint(x: second.frame.minX + 64, y: second.frame.minY + 36)
+        second.scroll(5, precise: false, begin: true, anchor: offset)
+        guard first.frame == original, second.frame == CGRect(x: original.minX - 32, y: original.minY - 18,
+                                                              width: 384, height: 216) else {
+            throw Failure("off-center wheel anchor moved or reached the other pin")
+        }
+        second.scroll(-5, precise: false, begin: true, anchor: offset)
+        guard second.frame == original else { throw Failure("reverse wheel anchor") }
         let center = CGPoint(x: second.frame.midX, y: second.frame.midY)
         second.startDrag(at: center)
         second.drag(to: CGPoint(x: center.x + 100, y: center.y + 10))
         second.finishDrag()
+        let moved = second.frame
+        let initialAnchor = CGPoint(x: moved.minX + 64, y: moved.minY + 36)
+        second.magnify(by: 0.01, phase: .began, pointer: initialAnchor)
+        second.magnify(by: 0.5, phase: .changed, pointer: original.origin)
+        second.magnify(by: 0, phase: .ended, pointer: original.origin)
+        guard first.frame == original, second.frame == CGRect(x: moved.minX - 32, y: moved.minY - 18,
+                                                              width: 384, height: 216) else {
+            throw Failure("pinch moved to another pin or replaced the starting anchor")
+        }
+        print("PASS off-center wheel and pinch handler anchors, other pin stayed in place")
         second.keyDown(with: pinKey(17, in: second))
         let editing = try focusedCanvas()
         first.editPin()
