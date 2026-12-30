@@ -306,7 +306,18 @@ final class SelectionOverlayView: NSView {
             needsLayout = true
         }
     }
-    var magnifierVisible = true { didSet { needsDisplay = true } }
+    private enum MagnifierMode { case visible, emptyShift, hidden }
+    private var magnifierMode = MagnifierMode.visible {
+        didSet {
+            if !magnifierVisible {
+                magnifierSample = nil
+                magnifierPlacement = nil
+                magnifierPointer = nil
+            }
+            needsDisplay = true
+        }
+    }
+    var magnifierVisible: Bool { magnifierMode == .visible }
     var selection: CGRect? {
         didSet {
             needsDisplay = true
@@ -519,24 +530,35 @@ final class SelectionOverlayView: NSView {
         drawSelectionBorder(in: selection)
     }
 
-    var isWaitingForCapture: Bool {
-        magnifierVisible && selection == nil && !showsRegionToolbar && !isSelectionSizeDisabled
+    private var acceptsMagnifierInput: Bool {
+        magnifierMode != .hidden && selection == nil && !showsRegionToolbar && !isSelectionSizeDisabled
             && previewImage == nil && selectedWindowRects.isEmpty && windowSelectionMessage == nil
             && !waitingForPin && scrollCapture == nil
     }
 
+    var isWaitingForCapture: Bool { magnifierVisible && acceptsMagnifierInput }
+
     var magnifierColorHex: String? { isWaitingForCapture ? magnifierSample?.colorHex : nil }
 
     func updateWaitingState(hasSelection: Bool, selectingMultiple: Bool) {
-        let waiting = !hasSelection && !selectingMultiple && windowSelectionMessage == nil
-        showsWaitingHint = waiting
-        setMagnifierVisible(waiting)
+        if hasSelection || windowSelectionMessage != nil {
+            magnifierMode = .hidden
+        } else {
+            magnifierMode = selectingMultiple ? .emptyShift : .visible
+        }
+        showsWaitingHint = magnifierVisible
     }
 
     static func refreshMagnifier(in targets: [(SelectionOverlayView, CGPoint)]) -> SelectionOverlayView? {
         var active: SelectionOverlayView?
         for (view, point) in targets {
-            if view.updateMagnifier(at: point) { active = view }
+            // Shift hides the lens before the plus key arrives. Route that
+            // zoom to the pointer display without revealing or sampling it.
+            if view.magnifierMode == .emptyShift {
+                if view.acceptsMagnifierInput && NSMouseInRect(point, view.bounds, view.isFlipped) { active = view }
+            } else if view.updateMagnifier(at: point) {
+                active = view
+            }
         }
         return active
     }
@@ -802,7 +824,7 @@ final class SelectionOverlayView: NSView {
         case 15 where modifiers.isEmpty:
             onRestore(event)
         case 24 where modifiers.isEmpty || modifiers == .shift:
-            if isWaitingForCapture { onZoomIn() }
+            if isWaitingForCapture || (modifiers == .shift && acceptsMagnifierInput) { onZoomIn() }
         case 27 where modifiers.isEmpty:
             if isWaitingForCapture { onZoomOut() }
         case 8 where modifiers.isEmpty:
@@ -859,12 +881,7 @@ final class SelectionOverlayView: NSView {
     }
 
     func setMagnifierVisible(_ visible: Bool) {
-        magnifierVisible = visible
-        if !visible {
-            magnifierSample = nil
-            magnifierPlacement = nil
-            magnifierPointer = nil
-        }
+        magnifierMode = visible ? .visible : .hidden
     }
 
     @MainActor

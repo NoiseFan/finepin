@@ -47,8 +47,17 @@ struct CaptureWaitingSmoke {
     }
 
     static func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-                         context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+        NSEvent.keyEvent(with: code == 56 ? .flagsChanged : .keyDown, location: .zero, modifierFlags: flags,
+                         timestamp: 0, windowNumber: 0, context: nil,
+                         characters: code == 24 ? (flags.contains(.shift) ? "+" : "=") : "",
+                         charactersIgnoringModifiers: code == 24 ? "=" : "", isARepeat: false, keyCode: code)!
+    }
+
+    static func check(_ condition: Bool, _ message: String) {
+        if !condition {
+            FileHandle.standardError.write(Data("FAIL \(message)\n".utf8))
+            exit(1)
+        }
     }
 
     static func main() throws {
@@ -63,7 +72,12 @@ struct CaptureWaitingSmoke {
         precondition(!moved.backgroundRect.intersects(hint.backgroundRect))
         precondition(SelectionOverlayView.shortcutHintLayout(bounds: CGRect(x: 0, y: 0, width: 25, height: 29)) == nil)
         let board = WaitingBoard()
-        var picker = FinepinWindowSelectionController(targets: FinepinWindowTargets(frontToBack: []))
+        var picker = FinepinWindowSelectionController(targets: FinepinWindowTargets(frontToBack: [
+            .init(id: 11, bounds: CGRect(x: 40, y: 40, width: 120, height: 100)),
+            .init(id: 22, bounds: CGRect(x: 250, y: 40, width: 120, height: 100))
+        ]))
+        var confirmed = [Set<UInt32>]()
+        var zoomIns = 0
         var pointer = CGPoint(x: 484, y: 145)
         var overlays = [SelectionOverlayView]()
         var actions = [String]()
@@ -72,17 +86,29 @@ struct CaptureWaitingSmoke {
                 (view, CGPoint(x: pointer.x - CGFloat(index) * frame.width, y: pointer.y))
             })
         }
+        func updateWaiting() {
+            for target in overlays {
+                target.updateWaitingState(hasSelection: !picker.selectedWindowIDs.isEmpty,
+                                          selectingMultiple: picker.isSelectingMultiple)
+            }
+        }
         func make(_ image: CGImage, id: UInt32) -> SelectionOverlayView {
             let view = SelectionOverlayView(image: image, displayID: id, onPointerDown: { _, _ in preconditionFailure() },
                 onPointerMove: { _ in preconditionFailure() }, onPointerUp: { _, _ in preconditionFailure() },
                 onShiftChanged: { held in
-                    precondition(picker.setShiftHeld(held) == .ignored)
-                    for target in overlays {
-                        target.updateWaitingState(hasSelection: !picker.selectedWindowIDs.isEmpty,
-                                                  selectingMultiple: picker.isSelectingMultiple)
+                    switch picker.setShiftHeld(held) {
+                    case .ignored:
+                        updateWaiting()
+                        if !held { _ = refresh() }
+                    case .confirmed(let ids):
+                        confirmed.append(ids)
+                        for target in overlays { target.setMagnifierVisible(false) }
+                    default: check(false, "Unexpected Shift result")
                     }
-                    if !held { _ = refresh() }
-                }, onZoomIn: { refresh()?.changeMagnifierZoom(increasing: true) },
+                }, onZoomIn: {
+                    zoomIns += 1
+                    refresh()?.changeMagnifierZoom(increasing: true)
+                },
                 onZoomOut: { refresh()?.changeMagnifierZoom(increasing: false) },
                 onCopyColor: { precondition(refresh()?.copyMagnifierColor(to: board) == true) },
                 onOutput: { actions.append($0.rawValue) }, onFullScreen: { _ in actions.append("F") },
@@ -184,11 +210,43 @@ struct CaptureWaitingSmoke {
         checkSample(CGPoint(x: 321, y: 201))
         let zoomed = render(second)
         precondition(memcmp(normal.data!, zoomed.data!, normal.height * normal.bytesPerRow) != 0)
+        second.flagsChanged(with: key(56, .shift))
         second.keyDown(with: key(24, .shift))
+        check(!second.magnifierVisible && second.magnifierColorHex == nil, "Shift must keep the lens hidden")
+        second.flagsChanged(with: key(56))
         let back = render(second)
-        precondition(memcmp(normal.data!, back.data!, normal.height * normal.bytesPerRow) == 0)
-        second.updateWaitingState(hasSelection: true, selectingMultiple: true)
-        precondition(!second.isWaitingForCapture && second.magnifierColorHex == nil)
+        check(zoomIns == 1 && memcmp(normal.data!, back.data!, normal.height * normal.bytesPerRow) == 0,
+              "Minus then Shift and plus must restore the initial image")
+
+        // Deliver the keys to A but move the pointer to B while Shift is held.
+        second.keyDown(with: key(24))
+        let expected = render(second)
+        second.keyDown(with: key(27))
+        let target = pointer
+        pointer = CGPoint(x: 484, y: 145)
+        _ = refresh()
+        lake.flagsChanged(with: key(56, .shift))
+        pointer = target
+        lake.keyDown(with: key(24, .shift))
+        lake.flagsChanged(with: key(56))
+        let actual = render(second)
+        check(zoomIns == 3 && confirmed.isEmpty && lake.magnifierColorHex == nil && second.magnifierColorHex == "#41C741",
+              "Empty Shift and plus must preserve color without confirming windows")
+        check(memcmp(actual.data!, expected.data!, actual.height * actual.bytesPerRow) == 0,
+              "Shift and plus must match one equals step on the pointer display")
+
+        lake.flagsChanged(with: key(56, .shift))
+        for x: CGFloat in [65, 265] {
+            let p = CGPoint(x: x, y: 60)
+            picker.beginPointer(at: p, display: frame, displayID: 1, shiftHeld: true)
+            _ = picker.endPointer(at: p, display: frame, displayID: 1, shiftHeld: true)
+            updateWaiting()
+        }
+        lake.keyDown(with: key(24, .shift))
+        check(zoomIns == 3 && picker.selectedWindowIDs == [11, 22] && confirmed.isEmpty, "Group changed before release")
+        lake.flagsChanged(with: key(56))
+        check(confirmed == [[11, 22]] && !second.magnifierVisible, "Release must confirm the group exactly once")
+        print("PASS Shift-down, plus, Shift-up zoom, cross-display routing, unchanged color and single group confirmation")
         second.updateWaitingState(hasSelection: false, selectingMultiple: false)
         second.previewImage = second.image
         precondition(!second.isWaitingForCapture && second.magnifierColorHex == nil)
