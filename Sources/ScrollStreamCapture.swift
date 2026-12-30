@@ -10,7 +10,7 @@ extension ScrollStream {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             try Task.checkCancellation()
             guard let display = content.displays.first(where: { $0.displayID == source.displayID }),
-                  CGSize(width: display.width, height: display.height) == source.imageSize,
+                  source.matchesDisplay(width: display.width, height: display.height),
                   let filter = PinScreenCapture.excludingOwnWindows(display, content: content) else {
                 throw ScrollStreamCapture.Error.unavailable
             }
