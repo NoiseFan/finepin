@@ -8,20 +8,22 @@ struct ShapeStyle: Codable, Equatable {
     var rgb = palette[0]
     var width = 4
     var valid: Bool { (0...0xFFFFFF).contains(rgb) && (1...9999).contains(width) }
+    var validHighlight: Bool { (0...0xFFFFFF).contains(rgb) && (0...9999).contains(width) }
     var hex: String { String(format: "#%06X", rgb) }
     var color: CGColor {
         CGColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
                 blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 
-    static func draggedWidth(from initial: Int, dx: CGFloat, dy: CGFloat) -> Int {
-        min(9999, max(1, initial + Int((dx + dy) / 4)))
+    static func draggedWidth(from initial: Int, dx: CGFloat, dy: CGFloat, minimum: Int = 1) -> Int {
+        min(9999, max(minimum, initial + Int((dx + dy) / 4)))
     }
 }
 
 struct ShapeMark: Codable, Equatable {
     enum Geometry: Equatable {
         case rectangle(CGRect)
+        case regionHighlight(CGRect)
         case mosaic(CGRect)
         case line(LineGeometry)
         case arrow(ArrowGeometry)
@@ -34,6 +36,21 @@ struct ShapeMark: Codable, Equatable {
     init(rect: CGRect, style: ShapeStyle) {
         self.geometry = .rectangle(rect)
         self.style = style
+    }
+
+    init(highlight rect: CGRect, style: ShapeStyle) {
+        geometry = .regionHighlight(rect)
+        self.style = style
+    }
+
+    var highlight: CGRect? {
+        if case .regionHighlight(let rect) = geometry { return rect }
+        return nil
+    }
+
+    var isMosaic: Bool {
+        if case .mosaic = geometry { return true }
+        return false
     }
 
     init(mosaic rect: CGRect, block: Int) {
@@ -71,15 +88,17 @@ struct ShapeMark: Codable, Equatable {
 
     // Keep the existing rectangle history encoding readable without fabricating
     // a bounding rectangle for a directed segment.
-    private enum CodingKeys: CodingKey { case rect, line, arrow, text, mosaic, style }
+    private enum CodingKeys: CodingKey { case rect, line, arrow, text, mosaic, regionHighlight, style }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         style = try container.decode(ShapeStyle.self, forKey: .style)
-        guard [.rect, .line, .arrow, .text, .mosaic].filter(container.contains).count == 1 else {
+        guard [.rect, .line, .arrow, .text, .mosaic, .regionHighlight].filter(container.contains).count == 1 else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
-        if container.contains(.mosaic) {
+        if container.contains(.regionHighlight) {
+            geometry = try .regionHighlight(container.decode(CGRect.self, forKey: .regionHighlight))
+        } else if container.contains(.mosaic) {
             geometry = try .mosaic(container.decode(CGRect.self, forKey: .mosaic))
         } else if container.contains(.text) {
             geometry = try .text(container.decode(TextAnnotation.self, forKey: .text))
@@ -97,6 +116,7 @@ struct ShapeMark: Codable, Equatable {
         try container.encode(style, forKey: .style)
         switch geometry {
         case .mosaic(let rect): try container.encode(rect, forKey: .mosaic)
+        case .regionHighlight(let rect): try container.encode(rect, forKey: .regionHighlight)
         case .rectangle(let rect): try container.encode(rect, forKey: .rect)
         case .text(let text): try container.encode(text, forKey: .text)
         case .line(let line): try container.encode(line, forKey: .line)
@@ -106,7 +126,7 @@ struct ShapeMark: Codable, Equatable {
 
     var rect: CGRect? {
         switch geometry {
-        case .rectangle(let rect), .mosaic(let rect): rect
+        case .rectangle(let rect), .mosaic(let rect), .regionHighlight(let rect): rect
         default: nil
         }
     }
@@ -117,7 +137,7 @@ struct ShapeMark: Codable, Equatable {
     var handles: [(CGPoint, ShapeGesture.Handle)] {
         switch geometry {
         case .text: []
-        case .rectangle(let rect), .mosaic(let rect):
+        case .rectangle(let rect), .mosaic(let rect), .regionHighlight(let rect):
             RectangleHandle.allCases.map { ($0.point(in: rect), .rectangle($0)) }
         case .line(let line): [(line.start, .endpoint(.start)), (line.end, .endpoint(.end))]
         case .arrow(let arrow): [(arrow.start, .endpoint(.start)), (arrow.end, .endpoint(.end))]
@@ -133,13 +153,14 @@ struct ShapeMark: Codable, Equatable {
         case .mosaic(let rect):
             Self(mosaic: rect.offsetBy(dx: delta.width.rounded(), dy: delta.height.rounded()), block: style.width)
         case .rectangle(let rect): Self(rect: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
+        case .regionHighlight(let rect): Self(highlight: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
         case .line(let line): Self(line: line.offset(by: delta), style: style)
         case .arrow(let arrow): Self(arrow: arrow.offset(by: delta), style: style)
         }
     }
 
     var valid: Bool {
-        guard style.valid else { return false }
+        guard highlight == nil ? style.valid : style.validHighlight else { return false }
         switch geometry {
         case .text(let text): return text.valid && (8...144).contains(style.width)
         case .line(let line): return line.valid
@@ -147,7 +168,7 @@ struct ShapeMark: Codable, Equatable {
         case .mosaic(let rect):
             guard MosaicSource.sizes.contains(style.width), rect == rect.integral else { return false }
             fallthrough
-        case .rectangle(let rect):
+        case .rectangle(let rect), .regionHighlight(let rect):
             return rect.width > 0 && rect.height > 0 && rect == rect.standardized
                 && [rect.minX, rect.maxX, rect.minY, rect.maxY].allSatisfy(\.isFinite)
         }
@@ -159,6 +180,8 @@ struct ShapeMark: Codable, Equatable {
         let width = CGFloat(style.width)
         switch geometry {
         case .mosaic(let rect):
+            return rect.intersection(crop).isEmpty
+        case .regionHighlight(let rect):
             return rect.intersection(crop).isEmpty
         case .text(let text):
             return text.bounds(style: style).intersection(crop).isEmpty
@@ -183,6 +206,10 @@ struct ShapeMark: Codable, Equatable {
         if case .mosaic = geometry {
             if !toolActive, rect.contains(point) { return true }
             radius = tolerance * 1.5
+        } else if case .regionHighlight = geometry {
+            if !toolActive, rect.contains(point) { return true }
+            radius = max(radius, tolerance * 1.5)
+            if radius == 0 { return false }
         }
         let dx = min(abs(point.x - rect.minX), abs(point.x - rect.maxX))
         let dy = min(abs(point.y - rect.minY), abs(point.y - rect.maxY))
@@ -208,6 +235,8 @@ struct ShapeMarkup {
         let arrowStyle: ShapeStyle?
         let textStyle: ShapeStyle?
         let mosaicBlock: Int?
+        let highlightStyle: ShapeStyle?
+        let editingHighlight: Bool?
         let tool: AnnotationHandoff.Tool?
         let selected: Int?
     }
@@ -215,13 +244,21 @@ struct ShapeMarkup {
     private var changes: [Change] = []
     private var cursor = 0
     private(set) var marks: [ShapeMark] = []
-    var selected: Int?
+    var selected: Int? {
+        didSet { if selected != oldValue { editingHighlight = false } }
+    }
+    // History replay can select a mark for its handles without making it an
+    // implicit style target. Only an explicit hit or a new stroke does that.
+    private var editingHighlight = false
+    private var highlightStyle = ShapeStyle(width: 0)
     private var rectangleStyle = ShapeStyle()
     private var lineStyle = ShapeStyle()
     private var arrowStyle = ShapeStyle()
     private var textStyle = ShapeStyle(width: 24)
     private var mosaicBlock = MosaicSource.initialSize
-    var tool: AnnotationHandoff.Tool = .rectangle
+    var tool: AnnotationHandoff.Tool = .rectangle {
+        didSet { if tool != oldValue { editingHighlight = false } }
+    }
     var style: ShapeStyle {
         get {
             switch tool {
@@ -229,6 +266,7 @@ struct ShapeMarkup {
             case .arrow: arrowStyle
             case .text: textStyle
             case .mosaic: ShapeStyle(rgb: ShapeStyle.legacyRed, width: mosaicBlock)
+            case .regionHighlight: highlightStyle
             default: rectangleStyle
             }
         }
@@ -238,12 +276,13 @@ struct ShapeMarkup {
             case .arrow: arrowStyle = newValue
             case .text: textStyle = newValue
             case .mosaic: mosaicBlock = min(64, max(4, newValue.width))
+            case .regionHighlight: highlightStyle = newValue
             default: rectangleStyle = newValue
             }
         }
     }
     var hasMosaic: Bool {
-        marks.contains { if case .mosaic = $0.geometry { true } else { false } }
+        marks.contains(where: \.isMosaic)
     }
     var canUndo: Bool { cursor > 0 }
     var canRedo: Bool { cursor < changes.count }
@@ -264,6 +303,7 @@ struct ShapeMarkup {
         }
         let decoder = JSONDecoder()
         var selection: Int?
+        var restoreTarget = false
         if let oldRects = try? decoder.decode([CGRect].self, from: data) {
             // Original editor payloads contained only creation operations.
             style.width = 3
@@ -278,9 +318,12 @@ struct ShapeMarkup {
             if let arrow = payload.arrowStyle { arrowStyle = arrow }
             if let text = payload.textStyle { textStyle = text }
             mosaicBlock = payload.mosaicBlock ?? MosaicSource.initialSize
+            if let highlight = payload.highlightStyle { highlightStyle = highlight }
+            restoreTarget = payload.editingHighlight == true
             tool = payload.tool ?? .rectangle
             guard rectangleStyle.valid, lineStyle.valid, arrowStyle.valid, textStyle.valid, (8...144).contains(textStyle.width),
-                  MosaicSource.sizes.contains(mosaicBlock), [.rectangle, .line, .arrow, .text, .mosaic].contains(tool),
+                  MosaicSource.sizes.contains(mosaicBlock), highlightStyle.validHighlight,
+                  [.rectangle, .line, .arrow, .text, .mosaic, .regionHighlight].contains(tool),
                   style.rgb == rgb else { throw invalid }
             selection = payload.selected
         }
@@ -296,11 +339,16 @@ struct ShapeMarkup {
         while cursor > history.undoCount { undo() }
         if let selection, !marks.indices.contains(selection) { throw invalid }
         selected = selection
+        if restoreTarget {
+            beginHighlightEdit()
+            guard editingHighlight else { throw invalid }
+        }
     }
 
     func history() throws -> AnnotationHandoff.History {
         let payload = Payload(changes: changes, style: rectangleStyle, lineStyle: lineStyle, arrowStyle: arrowStyle,
-                              textStyle: textStyle, mosaicBlock: mosaicBlock, tool: tool, selected: selected)
+                              textStyle: textStyle, mosaicBlock: mosaicBlock, highlightStyle: highlightStyle,
+                              editingHighlight: editingHighlight, tool: tool, selected: selected)
         return try .init(revision: UInt64(changes.count), undoCount: cursor, redoCount: changes.count - cursor,
                          encodedAnnotations: JSONEncoder().encode(payload))
     }
@@ -312,6 +360,24 @@ struct ShapeMarkup {
         changes.removeSubrange(cursor...)
         changes.append(Change(index: index ?? marks.count, before: previous, after: mark))
         redo()
+        if mark?.highlight != nil { beginHighlightEdit() }
+    }
+
+    mutating func beginHighlightEdit() {
+        editingHighlight = tool == .regionHighlight && selected.flatMap { marks[$0].highlight } != nil
+    }
+
+    var selectedHighlight: ShapeMark? {
+        guard editingHighlight, let selected else { return nil }
+        return marks[selected]
+    }
+
+    mutating func setHighlightStyle(_ value: ShapeStyle) {
+        guard tool == .regionHighlight, value.validHighlight else { return }
+        highlightStyle = value
+        if let rect = selectedHighlight?.highlight {
+            commit(ShapeMark(highlight: rect, style: value), replacing: selected)
+        }
     }
 
     /// Carry tool choices across a new crop or image without transferring
@@ -323,6 +389,7 @@ struct ShapeMarkup {
         result.arrowStyle = arrowStyle
         result.textStyle = textStyle
         result.mosaicBlock = mosaicBlock
+        result.highlightStyle = highlightStyle
         return result
     }
 
@@ -381,7 +448,9 @@ struct ShapeMarkup {
     private mutating func apply(_ mark: ShapeMark?, at index: Int, insert: Bool) {
         if let mark {
             if insert { marks.insert(mark, at: index) } else { marks[index] = mark }
+            if insert || mark.highlight == nil { editingHighlight = false }
             selected = index
+            if editingHighlight, mark.highlight != nil { highlightStyle = mark.style }
         } else {
             marks.remove(at: index)
             selected = nil
@@ -427,10 +496,21 @@ struct ShapeMarkup {
 
     func hit(at point: CGPoint, scale: CGFloat, imageSize: CGSize? = nil, toolActive: Bool = true) -> ShapeGesture.Target? {
         if let handle = handle(at: point, scale: scale, imageSize: imageSize) { return handle }
+        let layered = marks.contains { $0.highlight != nil && !$0.hiddenByCrop(imageSize) }
         for tolerance in [CGFloat.zero, 4 / scale] {
+            var topMosaic: Int?
             for index in marks.indices.reversed() where !marks[index].hiddenByCrop(imageSize) {
-                if marks[index].hits(point, tolerance: tolerance, toolActive: toolActive) { return .move(index) }
+                let mark = marks[index]
+                guard mark.hits(point, tolerance: tolerance, toolActive: toolActive) else { continue }
+                // A visible highlight puts every mosaic below the drawing
+                // layer. Actual coverage still precedes tolerance-only hits.
+                if layered && mark.isMosaic {
+                    if topMosaic == nil { topMosaic = index }
+                } else {
+                    return .move(index)
+                }
             }
+            if let topMosaic { return .move(topMosaic) }
         }
         return nil
     }

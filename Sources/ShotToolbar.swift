@@ -56,6 +56,7 @@ final class ShotToolbar: NSView {
             addTool(.line)
             addTool(.arrow)
             addTool(.mosaic)
+            addTool(.regionHighlight)
             addTool(.text)
             addDivider()
             addHistoryButtons()
@@ -79,6 +80,7 @@ final class ShotToolbar: NSView {
             addTool(.arrow)
             addTool(.text)
             addTool(.mosaic)
+            addTool(.regionHighlight)
             addDivider()
             if case .pinEditor = contents {
                 addButton(.pin, key: "pin.again", icon: ShotIcons.load(named: "Pin"), symbol: "pin.fill")

@@ -79,6 +79,7 @@ struct ShapeGesture {
           imageSize: CGSize? = nil, overText: Bool = false, toolActive: Bool = true) {
         let hit = overText ? nil : markup.hit(at: start, scale: scale, imageSize: imageSize, toolActive: toolActive)
         markup.selected = hit?.index
+        if toolActive { markup.beginHighlightEdit() }
         guard canCreate || hit != nil else { return nil }
         self.start = start
         last = start
@@ -122,7 +123,9 @@ struct ShapeGesture {
             let dx = shift ? (delta.width < 0 ? -side : side) : delta.width
             let dy = shift ? (delta.height < 0 ? -side : side) : delta.height
             let rect = CGRect(x: start.x, y: start.y, width: dx, height: dy).standardized
-            preview = rect.isEmpty ? nil : ShapeMark(rect: rect, style: markup.style)
+            guard !rect.isEmpty else { preview = nil; return }
+            preview = markup.tool == .regionHighlight
+                ? ShapeMark(highlight: rect, style: markup.style) : ShapeMark(rect: rect, style: markup.style)
         case .move(let index):
             preview = markup.marks[index].offset(by: delta)
         case .resize(let index, let handle):
@@ -133,6 +136,8 @@ struct ShapeGesture {
                 preview = ShapeMark(mosaic: resized.integral, block: mark.style.width)
             case (.rectangle(let rect), .rectangle(let point)):
                 preview = ShapeMark(rect: point.resized(rect, delta: delta, constrained: shift), style: mark.style)
+            case (.regionHighlight(let rect), .rectangle(let point)):
+                preview = ShapeMark(highlight: point.resized(rect, delta: delta, constrained: shift), style: mark.style)
             case (.line(let line), .endpoint(let endpoint)):
                 let moved = line.moving(endpoint, by: delta)
                 preview = moved.valid ? ShapeMark(line: moved, style: mark.style) : nil

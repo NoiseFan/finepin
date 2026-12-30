@@ -10,7 +10,7 @@ if [[ $# -gt 1 || ( $# == 1 && "${1:-}" != --typecheck ) ]]; then
     exit 2
 fi
 if grep -nE 'precondition|fatalError|assert(ionFailure)?\(|[][:alnum:]_)}]!([^=]|$)|func main\(.*\)[^{]*throws' \
-    Tests/WindowActionsHost.swift Tests/ManualCaptureSmoke.swift Tests/Showcase/WindowFixture.swift; then
+    Tests/WindowActionsHost.swift Tests/ManualCaptureSmoke.swift Tests/Showcase/{WindowFixture,RegionHighlightChecks}.swift; then
     echo 'Failed fixture expectations must throw and unwind before exiting.' >&2
     exit 1
 fi
@@ -20,7 +20,7 @@ trap 'rm -rf "$temp"' EXIT
 app="$temp/WindowActionsHost.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources" "$temp/album"
 cp -R Resources/{en.lproj,zh-Hans.lproj,icon} "$app/Resources/"
-sources=(Tests/Showcase/WindowFixture.swift)
+sources=(Tests/Showcase/{WindowFixture,RegionHighlightChecks}.swift)
 for source in Sources/*.swift; do
     case "$source" in
         Sources/main.swift|Sources/ScreenshotEditor.swift) continue ;;
