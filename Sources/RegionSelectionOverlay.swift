@@ -408,17 +408,10 @@ final class SelectionOverlayView: NSView {
         }
         if let canvas {
             canvas.frame = selection
-            let size = styles.intrinsicContentSize
             let toolbar = regionToolbar.frame
-            let below = toolbar.minY - size.height - 6
-            let above = toolbar.maxY + 6
-            let preferAbove = toolbar.minY >= selection.maxY
-            let useAbove = below < visibleBounds.minY || (preferAbove && above + size.height <= visibleBounds.maxY)
             let anchor = toolbar.minX + (regionToolbar.centerX(for: canvas.selectedTool ?? .rectangle) ?? 0)
-            let dialCenterX: CGFloat = 30 // Center of the compact WidthDial ring.
-            let x = max(visibleBounds.minX, min(anchor - dialCenterX, visibleBounds.maxX - size.width))
-            let y = max(visibleBounds.minY, min(useAbove ? above : below, visibleBounds.maxY - size.height))
-            styles.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+            styles.placeCompact(beside: toolbar, anchorX: anchor, in: visibleBounds,
+                                preferAbove: toolbar.minY >= selection.maxY)
         }
         var obstacles = [regionToolbar, pinButton, styles].filter { $0.superview != nil && !$0.isHidden }.map(\.frame)
         if pinMode == .live, !pinNotice.isHidden { obstacles.append(pinNotice.frame) }
