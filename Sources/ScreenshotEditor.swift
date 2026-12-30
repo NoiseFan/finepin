@@ -11,6 +11,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     private lazy var toolbar = ShotToolbar(contents: .editorActions) { [weak self] action in
         self?.perform(action)
     }
+    private lazy var styles = RectangleStyleControls(compact: false) { [weak self] in self?.canvas.setStyle($0) }
     private let window: NSWindow
     private var coordinator = EditorHandoffCoordinator()
     private var closed = false
@@ -39,11 +40,8 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         canvas.setAccessibilityLabel(String(localized: "editor.canvas"))
         canvas.onAction = { [weak self] in self?.perform($0) }
         canvas.onChange = { [weak self] in self?.updateToolbar() }
-        let hint = NSTextField(labelWithString: String(localized: "editor.hint"))
-        hint.font = .systemFont(ofSize: 12)
-        hint.textColor = .secondaryLabelColor
         let content = window.contentView!
-        for view in [canvas, toolbar, hint] {
+        for view in [canvas, toolbar, styles] {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -51,9 +49,9 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
             canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             canvas.topAnchor.constraint(equalTo: content.topAnchor),
-            canvas.bottomAnchor.constraint(equalTo: hint.topAnchor, constant: -10),
-            hint.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            hint.bottomAnchor.constraint(equalTo: toolbar.topAnchor, constant: -8),
+            canvas.bottomAnchor.constraint(equalTo: styles.topAnchor, constant: -10),
+            styles.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            styles.bottomAnchor.constraint(equalTo: toolbar.topAnchor, constant: -8),
             toolbar.widthAnchor.constraint(equalToConstant: toolbar.preferredSize.width),
             toolbar.heightAnchor.constraint(equalToConstant: toolbar.preferredSize.height),
             toolbar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
@@ -85,8 +83,11 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
 
     private func updateToolbar() {
         guard let document = canvas.document else { return }
-        toolbar.update(state: ShotToolbarState(canUndo: document.canUndo && !canvas.drawing,
-                                               canRedo: document.canRedo && !canvas.drawing,
+        styles.update(document.markup.style)
+        styles.isHidden = !canvas.toolActive
+        toolbar.update(state: ShotToolbarState(selectedTool: canvas.toolActive ? .rectangle : nil,
+                                               canUndo: document.canUndo,
+                                               canRedo: document.canRedo,
                                                canOutput: !canvas.drawing))
     }
 
@@ -96,12 +97,19 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
             window.close()
             return
         }
-        guard !canvas.drawing, canvas.document != nil else { return }
+        guard canvas.document != nil else { return }
         window.makeFirstResponder(canvas)
         switch action {
-        case .undo: canvas.document?.undo()
-        case .redo: canvas.document?.redo()
-        case .output(let output): deliver(output)
+        case .tool(.rectangle): canvas.toolActive.toggle()
+        case .undo:
+            canvas.cancelStroke()
+            canvas.document?.undo()
+        case .redo:
+            canvas.cancelStroke()
+            canvas.document?.redo()
+        case .output(let output):
+            guard !canvas.drawing else { return }
+            deliver(output)
         default: return
         }
         updateToolbar()

@@ -1,0 +1,100 @@
+import CoreGraphics
+
+enum RectangleHandle: CaseIterable {
+    case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
+
+    private var x: CGFloat {
+        switch self {
+        case .topLeft, .left, .bottomLeft: -1
+        case .topRight, .right, .bottomRight: 1
+        default: 0
+        }
+    }
+    private var y: CGFloat {
+        switch self {
+        case .topLeft, .top, .topRight: -1
+        case .bottomLeft, .bottom, .bottomRight: 1
+        default: 0
+        }
+    }
+
+    func point(in rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.midX + rect.width * x / 2, y: rect.midY + rect.height * y / 2)
+    }
+
+    func resized(_ rect: CGRect, delta: CGSize, constrained: Bool) -> CGRect {
+        let moving = point(in: rect)
+        let fixed = CGPoint(x: moving.x - x * rect.width, y: moving.y - y * rect.height)
+        let dx = moving.x + delta.width - fixed.x
+        let dy = moving.y + delta.height - fixed.y
+        var width = x == 0 ? rect.width : max(1, abs(dx))
+        var height = y == 0 ? rect.height : max(1, abs(dy))
+        if constrained && x != 0 && y != 0 {
+            let factor = max(width / rect.width, height / rect.height)
+            width = rect.width * factor
+            height = rect.height * factor
+        }
+        return CGRect(x: x == 0 ? rect.minX : fixed.x - ((dx == 0 ? x : dx) < 0 ? width : 0),
+                      y: y == 0 ? rect.minY : fixed.y - ((dy == 0 ? y : dy) < 0 ? height : 0),
+                      width: width, height: height)
+    }
+}
+
+/// Coordinates are always top-left crop pixels. Hit radii and minimum pointer
+/// travel are measured in points, independent of editor or display zoom.
+struct RectangleGesture {
+    enum Target: Equatable {
+        case create
+        case move(Int)
+        case resize(Int, RectangleHandle)
+        var index: Int? {
+            switch self {
+            case .create: nil
+            case .move(let i), .resize(let i, _): i
+            }
+        }
+    }
+
+    let target: Target
+    let start: CGPoint
+    let scale: CGFloat
+    private(set) var last: CGPoint
+    private(set) var preview: RectangleMark?
+
+    init?(at start: CGPoint, scale: CGFloat, markup: inout RectangleMarkup, canCreate: Bool,
+          imageSize: CGSize? = nil) {
+        let hit = markup.hit(at: start, scale: scale, imageSize: imageSize)
+        markup.selected = hit?.index
+        guard canCreate || hit != nil else { return nil }
+        self.start = start
+        last = start
+        self.scale = scale
+        target = hit ?? .create
+    }
+
+    mutating func update(to point: CGPoint, shift: Bool, markup: RectangleMarkup) {
+        last = point
+        let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
+        guard hypot(delta.width, delta.height) * scale >= 2 else { preview = nil; return }
+        switch target {
+        case .create:
+            let side = max(abs(delta.width), abs(delta.height))
+            let dx = shift ? (delta.width < 0 ? -side : side) : delta.width
+            let dy = shift ? (delta.height < 0 ? -side : side) : delta.height
+            let rect = CGRect(x: start.x, y: start.y, width: dx, height: dy).standardized
+            preview = rect.isEmpty ? nil : RectangleMark(rect: rect, style: markup.style)
+        case .move(let index):
+            var mark = markup.marks[index]
+            mark.rect = mark.rect.offsetBy(dx: delta.width, dy: delta.height)
+            preview = mark
+        case .resize(let index, let handle):
+            var mark = markup.marks[index]
+            mark.rect = handle.resized(mark.rect, delta: delta, constrained: shift)
+            preview = mark
+        }
+    }
+
+    func commit(to markup: inout RectangleMarkup) {
+        if let preview { markup.commit(preview, replacing: target.index) }
+    }
+}

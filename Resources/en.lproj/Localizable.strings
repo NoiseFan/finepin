@@ -20,7 +20,6 @@
 "capture.window.ready" = "Window image ready · Enter copy · ⌘S save · ⌘O open in Finepin";
 "editor.title" = "Finepin Editor";
 "editor.canvas" = "Screenshot canvas";
-"editor.hint" = "Drag to draw a rectangle";
 "editor.output.failure" = "Your edits are still here. Try again or continue editing.";
 "editor.continue" = "Continue Editing";
 "editor.open.failure" = "Couldn’t open the editor. Your capture is still available.";
@@ -45,3 +44,13 @@
 "toolbar.tool.regionHighlight" = "Region highlight";
 "toolbar.tool.text" = "Text";
 "toolbar.tool.number" = "Number";
+"rectangle.color.red" = "Red";
+"rectangle.color.orange" = "Orange";
+"rectangle.color.yellow" = "Yellow";
+"rectangle.color.green" = "Green";
+"rectangle.color.blue" = "Blue";
+"rectangle.color.purple" = "Purple";
+"rectangle.color.black" = "Black";
+"rectangle.color.white" = "White";
+"rectangle.width" = "Stroke width";
+"rectangle.width.drag" = "Drag right or down to increase width, left or up to decrease it.";

@@ -135,6 +135,20 @@
       ]
     },
     {
+      "id": "capture.region.rectangle",
+      "title": "矩形编辑、历史交接与干净输出",
+      "status": "planned",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session", "clipboard"],
+      "steps": [
+        "从真实菜单框选已知图案，绘制矩形，改变颜色和线宽，移动并缩放后撤销",
+        "进入编辑器，重做缩放，删除、撤销、重绘，在两个入口分别保存和复制"
+      ],
+      "assertions": [
+        "几何、历史分支及本次样式随底图交接，旧笔颜色和宽度保持不变",
+        "选中虚线和八个操控点在屏幕中可见，PNG 仅包含冻结底图和已提交的标注"
+      ]
+    },
+    {
       "id": "capture.window.preselect",
       "title": "预选并确认窗口",
       "status": "planned",
