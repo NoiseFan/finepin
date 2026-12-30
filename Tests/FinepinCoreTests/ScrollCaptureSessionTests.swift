@@ -13,8 +13,20 @@ struct ScrollCaptureSessionTests {
     final class Matcher: ScrollCaptureSessionMatching {
         let stitcher = ScrollStitcher()
         var matches = 0
+        var afterMatch: (() async throws -> Void)?
+        var compared: CheckedContinuation<Void, Never>?
+        var delayComparison = false
         var delayMatch = false
         var held: CheckedContinuation<Void, Never>?
+
+        func compare(_ lhs: CGImage, _ rhs: CGImage) async -> Bool {
+            let equal = await ScrollCaptureSession.identical(lhs, rhs)
+            if delayComparison {
+                delayComparison = false
+                await withCheckedContinuation { compared = $0 }
+            }
+            return equal
+        }
 
         func match(_ image: CGImage, against previous: ScrollStitchSnapshot?) async -> ScrollStitchResult {
             let result = await stitcher.match(image, against: previous)
@@ -23,6 +35,9 @@ struct ScrollCaptureSessionTests {
                 await withCheckedContinuation { held = $0 }
             }
             matches += 1
+            if let afterMatch {
+                do { try await afterMatch() } catch { Issue.record(error) }
+            }
             return result
         }
     }
@@ -97,7 +112,8 @@ struct ScrollCaptureSessionTests {
                 return nil
             })
             session = ScrollCaptureSession(source: source, mode: mode, stream: stream, wheel: try #require(adapter),
-                                           clock: liveClock ? .live : clock, matcher: matcher, previewBound: 96)
+                                           clock: liveClock ? .live : clock, matcher: matcher, previewBound: 96,
+                                           samePixels: matcher.compare)
             session.onEvent = { [weak self] _, event in
                 switch event {
                 case .changed(let state, let notice):
@@ -112,6 +128,8 @@ struct ScrollCaptureSessionTests {
         func stop() async throws { stops += 1 }
 
         func release() {
+            matcher.compared?.resume()
+            matcher.compared = nil
             matcher.held?.resume()
             matcher.held = nil
             reading?.resume()
@@ -600,5 +618,172 @@ extension ScrollCaptureSessionTests {
         #expect(rig.session.state.mode == .automatic && rig.notices.isEmpty)
         #expect(rig.session.preview === preview)
         try await verifyOutput(rig, .copy, expected: page())
+    }
+}
+
+extension ScrollCaptureSessionTests {
+    @Test(arguments: [0, 9])
+    func lateBatchPixelsPrecedeTheNextPostWithoutAX(interim: Int) async throws {
+        let rig = try Rig()
+        try await rig.begin(page(bar: 48))
+        try await rig.batch()
+        rig.matcher.delayMatch = true
+        rig.send(page(offset: interim, bar: 48))
+        try await rig.wait { rig.matcher.held != nil }
+        let checks = rig.checks
+        rig.send(page(offset: 21, bar: 48), after: 600)
+        try await rig.wait { rig.checks > checks }
+        rig.release()
+        try await rig.wait {
+            if rig.session.state.pixelSize?.height == 165 { return true }
+            rig.advance()
+            return rig.distance > 21
+        }
+        try #require(rig.distance == 21)
+        try await rig.batch()
+        rig.send(page(offset: 42, bar: 48))
+        try await rig.wait { rig.session.state.pixelSize?.height == 186 }
+        try await verifyOutput(rig, .copy, expected: page(bar: 48, height: 186))
+    }
+
+    @Test func lateBatchPixelsCancelAnImminentStallWithoutAX() async throws {
+        let rig = try Rig()
+        try await rig.begin(page(bar: 48))
+        for index in 1...3 {
+            try await rig.batch()
+            rig.send(page(bar: 48), after: 800)
+            try await rig.wait { rig.matcher.matches == index + 1 }
+        }
+        try await rig.batch()
+        rig.matcher.delayMatch = true
+        rig.send(page(bar: 48), after: 800)
+        try await rig.wait { rig.matcher.held != nil }
+        let checks = rig.checks
+        rig.send(page(offset: 21, bar: 48))
+        try await rig.wait { rig.checks > checks }
+        rig.release()
+        try await rig.wait { rig.session.state.pixelSize?.height == 165 || !rig.notices.isEmpty }
+        try #require(rig.notices.isEmpty)
+        #expect(rig.session.state.mode == .automatic && rig.distance == 84)
+        try await verifyOutput(rig, .save, expected: page(bar: 48, height: 165))
+    }
+
+    @Test(arguments: [false, true])
+    func lateBatchAppendUsesTheNewReferenceEvenWithoutAnIdle(bottom: Bool) async throws {
+        let rig = try Rig()
+        try await rig.begin(page())
+        try await rig.batch()
+        if bottom {
+            rig.position = .init(value: 100, maximum: 100)
+            rig.advance()
+            let reads = rig.reads
+            try await rig.wait { rig.reads > reads }
+        }
+        rig.matcher.delayMatch = true
+        rig.send(page(offset: 10))
+        try await rig.wait { rig.matcher.held != nil }
+        let checks = rig.checks
+        rig.send(page(offset: 15), after: 5)
+        try await rig.wait { rig.checks > checks }
+        rig.release()
+        try await rig.wait {
+            if rig.session.state.pixelSize?.height == 159 { return true }
+            rig.advance()
+            return rig.distance > 21 || rig.session.state.phase != .capturing
+        }
+        try #require(rig.session.state.pixelSize?.height == 159)
+        #expect(rig.states.compactMap { $0.pixelSize?.height } == [144, 154, 159])
+        #expect(rig.distance == 21)
+        if bottom {
+            rig.advance(2_001)
+            #expect(rig.session.state.phase == .stopped(.interrupted))
+        }
+        try await verifyOutput(rig, .save, expected: page(height: 159))
+    }
+
+    @Test(arguments: [false, true])
+    func identicalObjectsCannotKeepACompletedMatchPending(bottom: Bool) async throws {
+        let rig = try Rig()
+        if bottom { rig.position = .init(value: 1, maximum: 1) }
+        try await rig.begin(page())
+        if bottom {
+            try await rig.wait { rig.reads > 0 }
+            rig.advance()
+            try await rig.wait { rig.reads >= 2 }
+            rig.send(page(offset: 10))
+            try await rig.wait { rig.session.state.pixelSize?.height == 154 }
+        } else {
+            try await rig.batch()
+        }
+        let count = rig.matcher.matches
+        let offset = bottom ? 10 : 0
+        var previous = page(offset: offset)
+        rig.matcher.afterMatch = { [weak rig] in
+            guard let rig, rig.matcher.matches < count + 8 else { return }
+            let next = page(offset: offset)
+            #expect(previous !== next)
+            previous = next
+            let checks = rig.checks
+            rig.send(next, after: 1)
+            try await rig.wait { rig.checks > checks }
+        }
+        rig.send(previous)
+        try await rig.wait {
+            if bottom { return rig.session.state.phase == .stopped(.bottom) }
+            rig.advance()
+            return rig.distance > 21
+        }
+        #expect(rig.matcher.matches - count <= 2)
+        #expect(rig.notices.isEmpty)
+        try await verifyOutput(rig, .copy, expected: page(height: 144 + offset))
+    }
+
+    @Test func lateBatchChangeDuringSlowDuplicateComparisonKeepsLastPixels() async throws {
+        let rig = try Rig()
+        try await rig.begin(page(bar: 48))
+        try await rig.batch()
+        rig.matcher.delayMatch = true
+        rig.matcher.delayComparison = true
+        rig.send(page(bar: 48))
+        try await rig.wait { rig.matcher.held != nil }
+        var checks = rig.checks
+        rig.send(page(bar: 48), after: 10)
+        try await rig.wait { rig.checks > checks }
+        rig.release()
+        try await rig.wait { rig.matcher.compared != nil }
+        // A second full buffer matches too. Deliver the actual movement
+        // while the duplicate check on that second buffer is suspended.
+        checks = rig.checks
+        rig.send(page(bar: 48), after: 20)
+        try await rig.wait { rig.checks > checks }
+        rig.matcher.delayComparison = true
+        rig.release()
+        try await rig.wait { rig.matcher.compared != nil }
+        for offset in [10, 21] {
+            checks = rig.checks
+            rig.send(page(offset: offset, bar: 48), after: 50)
+            try await rig.wait { rig.checks > checks }
+            rig.advance()
+            #expect(rig.distance == 21)
+        }
+        rig.release()
+        try await rig.wait { rig.session.state.pixelSize?.height == 165 }
+        try await verifyOutput(rig, .copy, expected: page(bar: 48, height: 165))
+    }
+
+    @Test func identicalObjectsAtSixtyHzSettleWhileMatcherIsSlowerThanTheProducer() async throws {
+        let rig = try Rig()
+        try await rig.begin(page(bar: 48))
+        let preview = rig.session.preview
+        rig.matcher.afterMatch = { try await Task.sleep(for: .milliseconds(45)) }
+        for _ in 0..<140 {
+            rig.advance(50)
+            rig.send(page(bar: 48), after: 1)
+            try await Task.sleep(for: .milliseconds(16))
+            if !rig.notices.isEmpty { break }
+        }
+        #expect(rig.notices == [.stalled] && rig.session.state.mode == .manual)
+        #expect(rig.session.preview === preview)
+        try await verifyOutput(rig, .copy, expected: page(bar: 48))
     }
 }

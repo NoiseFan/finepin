@@ -33,6 +33,7 @@ final class ScrollCaptureSession {
     private let wheel: ScrollWheel
     private let clock: ScrollCaptureSessionClock
     private let matcher: any ScrollCaptureSessionMatching
+    private let samePixels: @Sendable (CGImage, CGImage) async -> Bool
     private let previewBound: Int
     private let positions: ScrollCaptureSessionPositions
     private var policy: ScrollPolicy
@@ -60,7 +61,8 @@ final class ScrollCaptureSession {
 
     init(source: PinSource, mode: ScrollMode, stream: ScrollStream, wheel: ScrollWheel,
          clock: ScrollCaptureSessionClock = .live, matcher: any ScrollCaptureSessionMatching = ScrollStitcher(),
-         previewBound: Int = 1_024) {
+         previewBound: Int = 1_024,
+         samePixels: @escaping @Sendable (CGImage, CGImage) async -> Bool = ScrollCaptureSession.identical) {
         self.source = source
         self.stream = stream
         self.wheel = wheel
@@ -68,6 +70,7 @@ final class ScrollCaptureSession {
         positions = ScrollCaptureSessionPositions(clock: clock)
         self.matcher = matcher
         self.previewBound = previewBound
+        self.samePixels = samePixels
         policy = ScrollPolicy(heightInPoints: source.sourceRect.height, mode: mode)
     }
 
@@ -226,7 +229,7 @@ final class ScrollCaptureSession {
 
     private func match(_ item: ScrollStreamObservation, ticket: ScrollPolicy.Match?, position: ScrollPolicy.Position?) {
         let confirmedReference = item.kind == .idle && item.image === reference
-        matching = Task { [weak self, matcher, snapshot, previewBound, positions, wheel, clock] in
+        matching = Task { [weak self, matcher, snapshot, previewBound, positions, wheel, clock, samePixels] in
             let result = confirmedReference ? .unchanged : await matcher.match(item.image, against: snapshot)
             guard !Task.isCancelled else { return }
             var thumbnail: CGImage?
@@ -241,7 +244,40 @@ final class ScrollCaptureSession {
                 confirmation = positions.latest(at: clock.now())
             }
             guard !Task.isCancelled else { return }
+            // Consume only the sample we actually compared. While duplicate
+            // buffers keep arriving, compare the latest directly rather than
+            // restarting the matcher, AX confirmation and preview pipeline.
+            if case .unchanged = result {
+                while !Task.isCancelled, let candidate = self?.queued {
+                    guard await samePixels(item.image, candidate.image), !Task.isCancelled else { break }
+                    if self?.queued?.displayTime == candidate.displayTime {
+                        self?.queued = nil
+                        break
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
             self?.commit(result, thumbnail: thumbnail, ticket: ticket, item: item, confirmation: confirmation)
+        }
+    }
+
+    nonisolated static func identical(_ lhs: CGImage, _ rhs: CGImage) async -> Bool {
+        if lhs === rhs { return true }
+        guard lhs.width == rhs.width, lhs.height == rhs.height, !Task.isCancelled else { return false }
+        let width = lhs.width
+        let height = lhs.height
+        // Compare in the same color space and byte layout as the stitcher,
+        // without building row indexes just to establish equality.
+        func decode(_ image: CGImage) -> CGContext? {
+            guard let context = ScrollStitchFrame.bitmap(width: width, height: height) else { return nil }
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return context
+        }
+        guard let first = decode(lhs), !Task.isCancelled, let second = decode(rhs) else { return false }
+        return withExtendedLifetime((first, second)) {
+            guard let a = first.data, let b = second.data else { return false }
+            return memcmp(a, b, width * height * 4) == 0
         }
     }
 
@@ -251,21 +287,28 @@ final class ScrollCaptureSession {
         guard let now = validate() else { return }
         if case .accepted = result, thumbnail == nil { interrupt(); return }
         if let ticket {
-            // The old image did not advance the reference. Check newer pixels
-            // against it under the same pending ticket before declaring the
-            // page stable. Keep the wheel paused throughout this comparison.
-            if case .unchanged = result, let newer = queued, newer.image !== item.image,
-               newer.time > item.time, confirmation?.proposesBottom == true {
+            // Pixel comparison may have overlapped a newer AX poll.
+            let latest = positions.latest(at: now)
+            let position = confirmation == latest ? confirmation : nil
+            if let newer = queued, boundTarget != nil || position?.proposesBottom == true,
+               let next = policy.advance(ticket, past: result.disposition, to: newer.time,
+                                         now: now, position: position) {
                 queued = nil
-                match(newer, ticket: ticket, position: confirmation)
+                if case .accepted(let candidate) = result {
+                    snapshot = candidate
+                    preview = thumbnail
+                }
+                reference = item.image
+                match(newer, ticket: next, position: position)
+                publish()
                 return
             }
             // Fold in any AX change observed during the last await. The
             // pending ticket keeps nextWheel from granting a new post.
             if boundTarget != nil {
-                _ = policy.nextWheel(at: now, targetIsCurrent: true, position: confirmation)
+                _ = policy.nextWheel(at: now, targetIsCurrent: true, position: latest)
             }
-            let accepted = policy.resolve(result.disposition, for: ticket, at: now, manualPosition: confirmation)
+            let accepted = policy.resolve(result.disposition, for: ticket, at: now, manualPosition: position)
             if accepted || result.disposition == .unchanged { reference = item.image }
             if accepted, case .accepted(let candidate) = result {
                 snapshot = candidate

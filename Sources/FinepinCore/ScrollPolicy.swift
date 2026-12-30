@@ -240,6 +240,25 @@ struct ScrollPolicy: Sendable {
         return match
     }
 
+    /// A frame captured while matching belongs to this same delivery. Keep
+    /// the pending gate closed across the handoff, even if resolving an
+    /// append would normally start a new wait at the current clock time.
+    mutating func advance(_ match: Match, past result: Stitch, to observedAt: Duration,
+                          now: Duration, position: Position?) -> Match? {
+        guard pending === match, observedAt > observationFloor, observedAt <= now,
+              !needsRollback, result == .appended || result == .unchanged else { return nil }
+        if result == .appended {
+            guard resolve(result, for: match, at: now, manualPosition: position) else { return nil }
+        }
+        // An unchanged intermediate observation cannot end the batch or
+        // confirm a stall. Its successor still accounts for the posted input.
+        if mode == .automatic { trackPosition(position) }
+        observationFloor = observedAt
+        let next = Match(observedAt: observedAt, position: position)
+        pending = next
+        return next
+    }
+
     /// Commit the candidate image and replace the reference only on true.
     /// In manual mode re-read the same wheel target just before resolving.
     /// A missing reading cannot confirm bottom. Automatic mode uses the
