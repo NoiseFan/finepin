@@ -30,7 +30,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         self.directory = directory
         self.clipboard = clipboard
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 960, height: 720)
-        let width = min(max(CGFloat(source.crop.width) + 40, 560), area.width * 0.9)
+        let width = min(max(CGFloat(source.crop.width) + 40, 560), max(420, area.width * 0.9))
         let height = min(max(CGFloat(source.crop.height) + 144, 420), area.height * 0.85)
         let frame = CGRect(x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height)
         window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -39,7 +39,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         window.delegate = self
         window.identifier = NSUserInterfaceItemIdentifier("screenshot.editor")
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: max(420, toolbar.preferredSize.width + 16), height: 240)
+        window.contentMinSize = NSSize(width: 420, height: 240)
         window.title = String(localized: "editor.title") + " · \(source.crop.width) × \(source.crop.height) px"
         window.initialFirstResponder = canvas
         canvas.textBoard = clipboard
@@ -56,6 +56,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
+        toolbar.fitEditorWidth(in: content)
         NSLayoutConstraint.activate([
             viewport.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             viewport.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -63,8 +64,6 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
             viewport.bottomAnchor.constraint(equalTo: styles.topAnchor, constant: -10),
             styles.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             styles.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
-            toolbar.widthAnchor.constraint(equalToConstant: toolbar.preferredSize.width),
-            toolbar.heightAnchor.constraint(equalToConstant: toolbar.preferredSize.height),
             toolbar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
         ])

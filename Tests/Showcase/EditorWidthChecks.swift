@@ -1,0 +1,139 @@
+import AppKit
+
+@MainActor
+final class SelectionOverlayView: NSView {
+    func drawSelectionHandles(in rect: CGRect) {}
+}
+
+@main @MainActor
+struct EditorWidthChecks {
+    static let board = NSPasteboard.withUniqueName()
+    static var available = CGRect.zero
+    static var unexpectedOutput = false
+    struct Failure: Error {
+        let line: Int
+        var detail = ""
+    }
+
+    static func check(_ ok: Bool, _ detail: String = "", line: Int = #line) throws {
+        guard ok else { throw Failure(line: line, detail: detail) }
+    }
+
+    static func main() {
+        do { try run() }
+        catch { print("FAIL editor width", error); exit(1) }
+    }
+
+    static func render(_ content: NSView) throws -> NSBitmapImageRep {
+        let size = content.bounds.size
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(2 * size.width), pixelsHigh: Int(2 * size.height),
+                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32)
+        else { throw Failure(line: #line) }
+        bitmap.size = size
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { throw Failure(line: #line) }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        content.displayIgnoringOpacity(content.bounds, in: context)
+        return bitmap
+    }
+
+    static func hasInk(in frame: CGRect, bitmap: NSBitmapImageRep) -> Bool {
+        let area = frame.insetBy(dx: 2, dy: 2)
+        let rows = Int(2 * area.minY)..<Int(2 * area.maxY)
+        let columns = Int(2 * area.minX)..<Int(2 * area.maxX)
+        guard !rows.isEmpty && !columns.isEmpty, rows.lowerBound >= 0, rows.upperBound <= bitmap.pixelsHigh,
+              columns.lowerBound >= 0, columns.upperBound <= bitmap.pixelsWide else { return false }
+        var darkest: CGFloat = 1, brightest: CGFloat = 0
+        for y in rows {
+            for x in columns {
+                if let pixel = bitmap.colorAt(x: x, y: bitmap.pixelsHigh - y - 1)?.usingColorSpace(.sRGB) {
+                    darkest = min(darkest, pixel.brightnessComponent)
+                    brightest = max(brightest, pixel.brightnessComponent)
+                }
+            }
+        }
+        return brightest - darkest > 0.12
+    }
+
+    static func run() throws {
+        _ = NSApplication.shared
+        defer { board.releaseGlobally() }
+        guard let raw = CommandLine.arguments.dropFirst().first,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: 180, height: 110, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let image = context.makeImage() else { throw Failure(line: #line) }
+        let directory = URL(fileURLWithPath: raw)
+        for width: CGFloat in [420, 500, 548, 620, 960] {
+            available = CGRect(x: 0, y: 0, width: width, height: 720)
+            for pin in [false, true] {
+                let source = try EditorSource(sessionID: UUID(), image: image, surface: pin ? .pin : .quickActions)
+                let editor = ScreenshotEditor(source: source, directory: directory, clipboard: board, screen: nil,
+                                              repin: { _ in unexpectedOutput = true; return false })
+                defer { editor.discard() }
+                editor.canvas.document = EditorDocument(crop: image)
+                let window = editor.window
+                guard let content = window.contentView else { throw Failure(line: #line) }
+                func verify(_ stage: String) throws {
+                    content.layoutSubtreeIfNeeded()
+                    let bars = content.subviews.compactMap { $0 as? ShotToolbar }
+                    guard let toolbar = bars.first, let panel = content.subviews.compactMap({ $0 as? ShapeStyleControls }).first
+                    else { throw Failure(line: #line) }
+                    let label = "\(stage) pin=\(pin) available=\(width) window=\(window.frame.width)"
+                        + " content=\(content.bounds.width) toolbar=\(toolbar.frame) bounds=\(toolbar.bounds)"
+                    print("VERIFY", label)
+                    try check(!window.isVisible && window.frame.width <= width + 0.01, label)
+                    try check(content.bounds.width <= window.frame.width + 0.01, label)
+                    try check(bars.count == (pin ? 2 : 1))
+                    let bitmap = try render(content)
+                    for bar in bars {
+                        try check(content.bounds.contains(bar.frame), label)
+                        let buttons = bar.subviews.compactMap { $0 as? NSButton }
+                        try check(!buttons.isEmpty)
+                        for button in buttons {
+                            let id = button.accessibilityIdentifier()
+                            let frame = content.convert(button.bounds, from: button)
+                            try check(!button.isHidden && frame.width > 12 && frame.height > 12, id)
+                            try check(content.bounds.contains(frame), id)
+                            if button === buttons.first || button === buttons.last || id == "output.saveAs" {
+                                try check(hasInk(in: frame, bitmap: bitmap), id)
+                            }
+                            for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
+                                try check(content.hitTest(CGPoint(x: x, y: frame.midY)) === button, id)
+                            }
+                        }
+                    }
+                    for id in ["pen", "highlighter"] {
+                        guard let button = toolbar.subviews.first(where: { $0.accessibilityIdentifier() == "tool." + id }) as? NSButton
+                        else { throw Failure(line: #line) }
+                        button.performClick(nil)
+                        content.layoutSubtreeIfNeeded()
+                        try check(editor.canvas.selectedTool?.rawValue == id && !panel.isHidden)
+                        try check(content.bounds.contains(panel.frame) && !panel.frame.intersects(toolbar.frame))
+                        guard let slider = panel.subviews.compactMap({ $0 as? NSSlider }).first,
+                              let action = slider.action else { throw Failure(line: #line) }
+                        for limit in [9999, id == "pen" ? 1 : 5] {
+                            slider.doubleValue = limit == 9999 ? slider.maxValue : slider.minValue
+                            try check(slider.sendAction(action, to: slider.target))
+                            try check(editor.canvas.currentStyle.width == limit)
+                        }
+                        for view in panel.subviews where !view.isHidden && (view is NSButton || view is NSSlider) {
+                            let frame = content.convert(view.bounds, from: view)
+                            try check(content.bounds.contains(frame))
+                            try check(content.hitTest(CGPoint(x: frame.midX, y: frame.midY)) === view, view.accessibilityIdentifier())
+                        }
+                    }
+                }
+                try verify("open")
+                window.setContentSize(CGSize(width: width, height: 500))
+                try verify("expand")
+                window.setContentSize(CGSize(width: 420, height: 420))
+                try verify("shrink")
+                try check(!unexpectedOutput)
+            }
+        }
+        print("PASS hidden editor and pin editor layout, toolbar edges, color and width controls", CommandLine.arguments.last ?? "")
+    }
+}

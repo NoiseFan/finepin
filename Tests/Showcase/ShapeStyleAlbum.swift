@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 final class ShapeStyleAlbum {
     private let scale = CGFloat(Int(CommandLine.arguments[2])!)
-    private let host = NSView(frame: CGRect(x: 0, y: 0, width: 620, height: 256))
+    private let host = NSView(frame: CGRect(x: 0, y: 0, width: 726, height: 256))
     private let bar = ShotToolbar(contents: .regionActions, regionScroll: true) { _ in }
     private var tool = ShotToolbarTool.rectangle
     private var style = ShapeStyle()
@@ -71,9 +71,9 @@ final class ShapeStyleAlbum {
 
     private func placement() throws {
         for scroll in [true, false] {
-            for tool in [ShotToolbarTool.rectangle, .circle, .line, .arrow, .mosaic, .regionHighlight, .text] {
-                let width = tool == .mosaic ? 16 : (tool == .text ? 24 : 4)
-                for x: CGFloat in [0, scroll ? 38 : 74] {
+            for tool in [ShotToolbarTool.rectangle, .circle, .line, .arrow, .pen, .highlighter, .mosaic, .regionHighlight, .text] {
+                let width = tool == .mosaic ? 16 : (tool == .text ? 24 : (tool == .highlighter ? 20 : 4))
+                for x: CGFloat in [0, scroll ? 72 : 108] {
                     for y: CGFloat in [16, 172] {
                         place(tool, width: width, x: x, y: y, scroll: scroll)
                         let anchor = x + bar.centerX(for: tool)!
@@ -97,7 +97,7 @@ final class ShapeStyleAlbum {
                 }
             }
         }
-        print("PASS 48 positions, both sides, visible and hidden scrolling, actual pointer ink and dial hits")
+        print("PASS 72 positions, both sides, visible and hidden scrolling, actual pointer ink and dial hits")
     }
 
     private func palette() throws {
@@ -166,7 +166,7 @@ final class ShapeStyleAlbum {
         dial.mouseUp(with: event(.leftMouseUp, 40))
         precondition(hint == nil && style.width == 14 && tracking == [true, false])
         try save(render(), "released")
-        for (tool, minimum, maximum) in [(ShotToolbarTool.rectangle, 1, 9999), (.circle, 1, 9999), (.line, 1, 9999), (.arrow, 1, 9999), (.text, 8, 144), (.mosaic, 4, 64), (.regionHighlight, 0, 9999)] {
+        for (tool, minimum, maximum) in [(ShotToolbarTool.rectangle, 1, 9999), (.circle, 1, 9999), (.line, 1, 9999), (.arrow, 1, 9999), (.pen, 1, 9999), (.highlighter, 5, 9999), (.text, 8, 144), (.mosaic, 4, 64), (.regionHighlight, 0, 9999)] {
             place(tool, width: minimum)
             dial.mouseDown(with: event(.leftMouseDown))
             dial.mouseDragged(with: event(.leftMouseDragged, -500))
@@ -214,7 +214,7 @@ final class ShapeStyleAlbum {
         bar.isHidden = true
         let editor = ShapeStyleControls(compact: false) { _ in }
         host.addSubview(editor)
-        for tool in [AnnotationHandoff.Tool.rectangle, .ellipse, .line, .arrow, .mosaic, .regionHighlight, .text] {
+        for tool in [AnnotationHandoff.Tool.rectangle, .ellipse, .line, .arrow, .pen, .highlighter, .mosaic, .regionHighlight, .text] {
             editor.update(ShapeStyle(width: tool == .text ? 24 : 16), tool: tool)
             editor.frame = CGRect(origin: CGPoint(x: 100, y: 100), size: editor.intrinsicContentSize)
             precondition(editor.frame.size == CGSize(width: tool == .mosaic ? 260 : 334, height: 34))

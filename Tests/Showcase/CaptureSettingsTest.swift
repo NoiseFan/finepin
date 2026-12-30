@@ -85,7 +85,7 @@ struct CaptureSettingsTest {
         func chosen(_ button: NSButton) -> Bool {
             button.accessibilityValue() as? String == String(localized: "toolbar.selected")
         }
-        try check(palettes.map(\.count) == [8, 8, 8, 8, 8, 0, 8] && fields.count == 7)
+        try check(palettes.map(\.count) == [8, 8, 8, 8, 8, 8, 8, 0, 8] && fields.count == 9)
         for row in palettes where !row.isEmpty {
             try check(row.map(\.tag) == ShapeStyle.palette && row.filter(chosen).count == 1)
             try check(row.allSatisfy { $0.toolTip != nil && $0.bounds.size == NSSize(width: 20, height: 20) })
@@ -105,23 +105,36 @@ struct CaptureSettingsTest {
         try check(styleRows[2].frame.minY == styleRows[3].frame.maxY)
         try check(styleRows[2].subviews.compactMap { $0 as? NSImageView }.first?.image?.isTemplate == true)
         try check(styleRows[2].subviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains("px"))
-        try check(fields[4].accessibilityIdentifier() == "settings.text.width")
-        try check(fields[4].accessibilityLabel() == (chinese ? "字号" : "Font size"))
-        try check(fields[5].accessibilityIdentifier() == "settings.mosaic.width")
-        try check(fields[6].accessibilityIdentifier() == "settings.regionHighlight.width")
-        try check(fields[6].accessibilityLabel() == (chinese ? "高亮选区 · 线宽" : "Region highlight · Stroke width"))
+        try check(fields[4].accessibilityIdentifier() == "settings.pen.width")
+        try check(fields[5].accessibilityIdentifier() == "settings.highlighter.width")
+        try check(fields[4].accessibilityLabel() == (chinese ? "画笔 · 线宽" : "Pen · Stroke width"))
+        try check(fields[5].accessibilityLabel() == (chinese ? "荧光笔 · 线宽" : "Highlighter · Stroke width"))
+        for i in [4, 5] {
+            try check(styleRows[i].subviews.compactMap { $0 as? NSImageView }.first?.image?.isTemplate == true)
+            guard let name = styleRows[i].subviews.compactMap({ $0 as? NSTextField }).first,
+                  let palette = palettes[i].first?.superview else { throw Failure(line: #line) }
+            try check(name.frame.maxX <= palette.frame.minX && name.intrinsicContentSize.width <= name.frame.width)
+        }
+        try check(fields[6].accessibilityIdentifier() == "settings.text.width")
+        try check(fields[6].accessibilityLabel() == (chinese ? "字号" : "Font size"))
+        try check(fields[7].accessibilityIdentifier() == "settings.mosaic.width")
+        try check(fields[8].accessibilityIdentifier() == "settings.regionHighlight.width")
+        try check(fields[8].accessibilityLabel() == (chinese ? "高亮选区 · 线宽" : "Region highlight · Stroke width"))
         let name = chinese ? "高亮选区" : "Region highlight"
-        guard let title = styleRows[6].subviews.compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == name }),
-              let palette = palettes[6].first?.superview else { throw Failure(line: #line) }
+        guard let title = styleRows[8].subviews.compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == name }),
+              let palette = palettes[8].first?.superview else { throw Failure(line: #line) }
         try check(title.frame.maxX <= palette.frame.minX && title.intrinsicContentSize.width <= title.frame.width,
                   "clipped highlight label \(title.intrinsicContentSize) \(title.frame)")
-        try check(styleRows[4].frame.minY > styleRows[5].frame.minY)
-        try check(styleRows[4].subviews.compactMap { $0 as? NSImageView }.first?.image?.isTemplate == true)
-        let labelsForText = styleRows[4].subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        try check(styleRows[6].frame.minY > styleRows[7].frame.minY)
+        try check(styleRows[6].subviews.compactMap { $0 as? NSImageView }.first?.image?.isTemplate == true)
+        let labelsForText = styleRows[6].subviews.compactMap { ($0 as? NSTextField)?.stringValue }
         try check(labelsForText.contains("pt") && !labelsForText.contains(chinese ? "字号" : "Font size"))
 
         if args[4] == "fresh" {
-            try check(fields.map(\.stringValue) == ["4", "4", "4", "4", "24", "16", "0"] && palettes.filter { !$0.isEmpty }.allSatisfy { chosen($0[0]) })
+            try check(fields.map(\.stringValue) == ["4", "4", "4", "4", "4", "20", "24", "16", "0"])
+            for (i, row) in palettes.enumerated() where !row.isEmpty {
+                try check(chosen(row[i == 5 ? 2 : 0]))
+            }
             try check(pin.mode == .still && scroll.mode == .manual)
             try check(pinButton.title == pins[0] && scrollButton.title == modes[0])
             try render(view, buttons + actions, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-manual.png"))
@@ -131,7 +144,7 @@ struct CaptureSettingsTest {
                     try check(chosen(button) && row.filter(chosen).count == 1)
                 }
             }
-            for (row, index) in [(0, 3), (1, 2), (2, 4), (3, 1), (4, 5), (6, 4)] {
+            for (row, index) in [(0, 3), (1, 2), (2, 4), (3, 1), (4, 6), (5, 3), (6, 5), (8, 4)] {
                 let button = palettes[row][index]
                 try send(button.action, to: button.target, from: button)
             }
@@ -139,11 +152,13 @@ struct CaptureSettingsTest {
             preferences.setWidth(12, for: .circle)
             preferences.setWidth(8, for: .line)
             preferences.setWidth(9, for: .arrow)
+            preferences.setWidth(1, for: .pen)
+            preferences.setWidth(5, for: .highlighter)
             preferences.setWidth(30, for: .text)
             preferences.setWidth(32, for: .mosaic)
             preferences.setWidth(6, for: .regionHighlight)
             view.reload()
-            try check(fields.map(\.stringValue) == ["27", "12", "8", "9", "30", "32", "6"])
+            try check(fields.map(\.stringValue) == ["27", "12", "8", "9", "1", "5", "30", "32", "6"])
             try check(after.title == modesAfter[0] && destination.destination == .quickActions)
             try choose(1, in: after)
             try check(destination.destination == .editor)
@@ -157,8 +172,8 @@ struct CaptureSettingsTest {
             try check(scroll.mode == .automatic && scrollButton.title == modes[1])
             preserveForReopen = true
         } else {
-            try check(fields.map(\.stringValue) == ["27", "12", "8", "9", "30", "32", "6"])
-            try check(chosen(palettes[0][3]) && chosen(palettes[2][4]) && chosen(palettes[3][1]) && chosen(palettes[4][5]))
+            try check(fields.map(\.stringValue) == ["27", "12", "8", "9", "1", "5", "30", "32", "6"])
+            try check(chosen(palettes[0][3]) && chosen(palettes[2][4]) && chosen(palettes[3][1]) && chosen(palettes[6][5]))
             try check(after.title == modesAfter[1] && destination.destination == .editor)
             var nextCapture = preferences.snapshot()
             try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[3], width: 27))
@@ -168,12 +183,16 @@ struct CaptureSettingsTest {
             try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[4], width: 8))
             nextCapture.tool = .arrow
             try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[1], width: 9))
+            nextCapture.tool = .pen
+            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[6], width: 1) && chosen(palettes[4][6]))
+            nextCapture.tool = .highlighter
+            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[3], width: 5) && chosen(palettes[5][3]))
             nextCapture.tool = .text
             try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[5], width: 30))
             nextCapture.tool = .mosaic
             try check(nextCapture.style.width == 32)
             nextCapture.tool = .regionHighlight
-            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[4], width: 6) && chosen(palettes[6][4]))
+            try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[4], width: 6) && chosen(palettes[8][4]))
             try check(scroll.mode == .automatic && scrollButton.title == modes[1])
             try check(pinButton.title == pins[0])
             try render(view, buttons + actions, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-automatic.png"))

@@ -24,6 +24,8 @@ final class EditorCanvas: NSView {
         case .text: return .text
         case .line: return .line
         case .arrow: return .arrow
+        case .pen: return .pen
+        case .highlighter: return .highlighter
         default: return .rectangle
         }
     }
@@ -117,7 +119,7 @@ final class EditorCanvas: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let viewport, window?.attachedSheet == nil, document != nil else { return }
+        guard !drawing, let viewport, window?.attachedSheet == nil, document != nil else { return }
         guard finishText() else { return }
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
@@ -147,7 +149,7 @@ final class EditorCanvas: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard drawing, let viewport, let document else { return }
         let point = viewport.pixel(at: convert(event.locationInWindow, from: nil),
-                                   clamped: gesture?.createsShaft != true)
+                                   clamped: gesture?.needsUnclampedPointer != true)
         gesture?.update(to: point, shift: event.modifierFlags.contains(.shift), markup: document.markup)
         needsDisplay = true
     }

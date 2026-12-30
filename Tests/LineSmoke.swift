@@ -74,7 +74,14 @@ struct LineSmoke {
             try check(ellipse.image?.isTemplate == true && ellipse.image?.tiffRepresentation == ShotIcons.load(named: "Circle")?.tiffRepresentation)
             try check(line.frame.midX - ellipse.frame.midX == (toolbar === region ? 36 : 40))
             let arrow = try button(toolbar, "tool.arrow")
-            let name = args.last == "(zh-Hans)" ? "直线" : "Line"
+            let chinese = args.last == "(zh-Hans)"
+            for (id, icon, title) in [("pen", "Pen", chinese ? "画笔" : "Pen"),
+                                      ("highlighter", "Highlighter", chinese ? "荧光笔" : "Highlighter")] {
+                let control = try button(toolbar, "tool." + id)
+                try check(control.toolTip == title && control.accessibilityLabel() == title)
+                try check(control.image?.isTemplate == true && control.image?.tiffRepresentation == ShotIcons.load(named: icon)?.tiffRepresentation)
+            }
+            let name = chinese ? "直线" : "Line"
             try check(line.toolTip == name && line.accessibilityLabel() == name && line.image?.isTemplate == true)
             try check(arrow.frame.midX - line.frame.midX == (toolbar === region ? 36 : 40))
         }
@@ -84,7 +91,7 @@ struct LineSmoke {
         select(screen)
         try render("hidden")
         select(crop)
-        for tool in ["rectangle", "circle", "line", "arrow", "mosaic", "regionHighlight", "text"] {
+        for tool in ["rectangle", "circle", "line", "arrow", "pen", "highlighter", "mosaic", "regionHighlight", "text"] {
             try button(region, "tool." + tool).performClick(nil)
             try check(region.state.selectedTool?.rawValue == tool)
             try render(tool)
@@ -257,16 +264,17 @@ struct LineSmoke {
         try check(quickPNG == directPNG)
 
         // Reflow the same toolbar at widths that used to fit before adding Line.
-        for width: CGFloat in [438, 474, 500, 548, 800] {
+        for width: CGFloat in [420, 438, 474, 500, 548, 620, 800] {
             overlay.setFrameSize(CGSize(width: width, height: 600))
             overlay.layout()
             region.layout()
             try check(overlay.bounds.contains(region.frame) && !panel.isHidden)
             print("Region toolbar", width, region.frame, region.bounds)
-            try check(abs(region.bounds.width - 582) < 0.01 && abs(region.bounds.height - 44) < 0.01)
-            let ratio = min(1, width / 582)
-            try check(abs(region.frame.width - min(width, 582)) < 0.01)
-            for (key, x) in [("tool.rectangle", 26), ("tool.circle", 62), ("tool.line", 98), ("tool.regionHighlight", 206), ("output.copy", 556)] {
+            try check(abs(region.bounds.width - 654) < 0.01 && abs(region.bounds.height - 44) < 0.01)
+            let ratio = min(1, width / 654)
+            try check(abs(region.frame.width - min(width, 654)) < 0.01)
+            for (key, x) in [("tool.rectangle", 26), ("tool.circle", 62), ("tool.line", 98), ("tool.pen", 170), ("tool.highlighter", 206),
+                             ("tool.regionHighlight", 278), ("output.saveAs", 592), ("output.copy", 628)] {
                 let b = try button(region, key)
                 let center = overlay.convert(CGPoint(x: b.bounds.midX, y: b.bounds.midY), from: b)
                 try check(abs(center.x - region.frame.minX - CGFloat(x) * ratio) < 0.01)
@@ -281,11 +289,19 @@ struct LineSmoke {
         let line = try button(fixedBar, "tool.line")
         line.performClick(nil)
         try check(fixed.canvas.selectedTool == .line)
-        for width: CGFloat in [360, 438, 474, 800] {
+        for width: CGFloat in [360, 420, 438, 474, 500, 548, 620, 800] {
             fixed.setFrameSize(CGSize(width: width, height: 440))
             fixed.layout()
             fixedBar.layout()
             try check(fixed.bounds.contains(fixedBar.frame) && fixed.bounds.contains(fixedPanel.frame))
+            for id in ["tool.rectangle", "tool.pen", "tool.highlighter", "output.saveAs", "output.copy"] {
+                let control = try button(fixedBar, id)
+                let rect = fixed.convert(control.bounds, from: control)
+                try check(fixed.bounds.contains(rect) && !control.isHidden)
+                for x in [rect.minX + 1, rect.midX, rect.maxX - 1] {
+                    try check(fixed.hitTest(CGPoint(x: x, y: rect.midY)) === control)
+                }
+            }
             let center = fixed.convert(CGPoint(x: line.bounds.midX, y: line.bounds.midY), from: line)
             let tip = fixed.convert(CGPoint(x: 25, y: 0), from: fixedPanel)
             try check(abs(center.x - tip.x) < 0.01 && fixed.hitTest(center) === line)

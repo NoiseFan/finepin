@@ -91,7 +91,7 @@ struct EditorDocument {
         guard source.surface == handoff.source, handoff.destination == .editor,
               source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
               source.selection == handoff.selection,
-              [.rectangle, .ellipse, .line, .arrow, .text, .mosaic, .regionHighlight].contains(handoff.style.tool),
+              [.rectangle, .ellipse, .line, .arrow, .pen, .highlighter, .text, .mosaic, .regionHighlight].contains(handoff.style.tool),
               handoff.draft == (try source.draft?.payload()) else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
@@ -173,6 +173,7 @@ struct EditorDocument {
             case .ellipse(let rect): context.strokeEllipse(in: rect)
             case .regionHighlight(let rect):
                 if mark.style.width > 0 && !rect.intersection(bounds).isEmpty { context.stroke(rect) }
+            case .freehand(let stroke): stroke.stroke(in: context)
             case .line(let line): line.stroke(in: context)
             case .arrow(let arrow): arrow.stroke(in: context)
             }

@@ -52,7 +52,7 @@
 "toolbar.tool.line" = "直线";
 "toolbar.tool.arrow" = "箭头";
 "toolbar.tool.pen" = "画笔";
-"toolbar.tool.highlighter" = "高亮";
+"toolbar.tool.highlighter" = "荧光笔";
 "toolbar.tool.mosaic" = "马赛克";
 "mosaic.size" = "像素块大小";
 "mosaic.size.drag" = "向右或向下拖动增大像素块，向左或向上拖动减小像素块。";
