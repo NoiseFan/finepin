@@ -12,12 +12,16 @@ concurrency:
 
 jobs:
   verify:
-    # Use the repository's supported GitHub-hosted macOS 15 label.
-    runs-on: macos-15
+    # Use GitHub's rolling supported macOS hosted runner label for queueing.
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: init.defaultBranch
+          GIT_CONFIG_VALUE_0: main
 
       - name: Select full Xcode toolchain
         shell: bash
