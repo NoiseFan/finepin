@@ -11,9 +11,9 @@ extension RegionToolbarSmoke {
         precondition(!panel.isHidden && view.bounds.contains(panel.frame) && !panel.frame.intersects(toolbar.frame))
         try draw(canvas, from: CGPoint(x: 24, y: 24), to: CGPoint(x: 104, y: 84))
         let red = canvas.document!.renderedImage()!.screenshotPNG()!
-        let green = panel.subviews.compactMap { $0 as? NSButton }.first { $0.tag == 0x34C759 }!
+        let green = panel.subviews.compactMap { $0 as? NSButton }.first { $0.tag == 0x1DCF69 }!
         green.performClick(nil)
-        precondition(canvas.document?.markup.style.rgb == 0x34C759 && canvas.document?.markup.selected == 0)
+        precondition(canvas.document?.markup.style.rgb == 0x1DCF69 && canvas.document?.markup.selected == 0)
         precondition(canvas.document?.renderedImage()?.screenshotPNG() == red)
         let dial = panel.subviews.first { $0.accessibilityIdentifier() == "rectangle.width" }!
         func sample(_ kind: NSEvent.EventType, _ dx: Int) -> NSEvent {
@@ -39,7 +39,7 @@ extension RegionToolbarSmoke {
         try controls(view)[1].performClick(nil)
         let editor = try focusedCanvas()
         precondition(editor.document?.markup.selected == 0 && editor.document?.canRedo == true)
-        precondition(editor.document?.markup.style == ShapeStyle(rgb: 0x34C759, width: 6))
+        precondition(editor.document?.markup.style == ShapeStyle(rgb: 0x1DCF69, width: 6))
         try editorButtons(editor)[1].performClick(nil)
         precondition(editor.document?.renderedImage()?.screenshotPNG() == resized)
         let styles = editor.superview!.subviews.compactMap { $0 as? ShapeStyleControls }.first!
@@ -63,7 +63,7 @@ extension RegionToolbarSmoke {
         try assertClean(copy, expected: [
             ShapeMark(rect: CGRect(x: 40, y: 32, width: 111, height: 76), style: ShapeStyle()),
             ShapeMark(rect: CGRect(x: 166, y: 74, width: 61, height: 58),
-                          style: ShapeStyle(rgb: 0x34C759, width: 6))
+                          style: ShapeStyle(rgb: 0x1DCF69, width: 6))
         ])
         print("PASS rectangle gesture, style, Esc, resize undo, transfer redo, width, delete, clean editor copy")
 

@@ -1,7 +1,7 @@
 import AppKit
 
 extension RegionToolbarSmoke {
-    static let arrowStyle = ShapeStyle(rgb: 0x007AFF, width: 6)
+    static let arrowStyle = ShapeStyle(rgb: 0x008EF7, width: 6)
 
     static func exerciseArrow(_ controller: RegionCaptureController, board: NSPasteboard, folder: URL,
                               interactive: Bool) throws {

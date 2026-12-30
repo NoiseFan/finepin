@@ -106,6 +106,8 @@ struct ArrowTests {
         var restored = try ShapeMarkup(history: old, tint: "#FF3B30")
         #expect(restored.tool == .rectangle && restored.marks.first?.rect == CGRect(x: 4, y: 9, width: 30, height: 40))
         restored.tool = .arrow
-        #expect(restored.style == ShapeStyle())
+        #expect(restored.style == ShapeStyle(rgb: 0xFF3B30, width: 4))
+        restored.tool = .text
+        #expect(restored.style == ShapeStyle(rgb: 0xFF3B30, width: 24))
     }
 }
