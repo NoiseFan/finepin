@@ -100,12 +100,15 @@
     },
     {
       "id": "capture.region.restore-last-selection",
-      "title": "按 R 恢复上次成功选区",
+      "title": "按 R 恢复最近一次确认的选区",
       "status": "planned",
-      "requires": ["region-capture-product-flow", "screen-recording", "desktop-session"],
+      "requires": ["built-app", "region-capture-product-flow", "screen-recording", "accessibility", "desktop-session", "clipboard", "save-panel"],
       "steps": [
-        "先成功保存一个区域截图",
-        "再次进入区域截图并确认处于等待选择状态",
+        "先成功保存选区 A，再次截图，框选位置和尺寸都与 A 不同的 B，松开鼠标后按 Esc 取消",
+        "更换画面，重新进入区域截图，在等待选择时按 R 核对 B",
+        "移动或缩放到 C，松开后按 ⌘S 打开另存为，取消并退出截图，再进入按 R 核对 C",
+        "在临时目录模拟保存失败，改选 D，保存失败后取消并退出，再进入按 R 核对 D",
+        "拖动手柄时按 Esc 撤回，再退出截图，重新进入等待选择状态",
         "保持鼠标按键松开且不输入文字，移动到原显示器后按 R",
         "检查选区后按 Enter 复制并核对剪贴板中的 PNG",
         "复制结束当前会话后重新进入区域截图，按 R 恢复同一选区，再按 ⌘S 打开保存面板并确认 PNG 路径"
@@ -113,7 +116,8 @@
       "assertions": [
         "R 只在匹配显示器 identity、像素宽高和 scale 时恢复上次选区",
         "恢复后仍等待用户确认，不会直接打开保存面板或生成文件",
-        "取消或保存失败不会替换旧的恢复候选",
+        "取消截图、取消另存为和保存失败后分别恢复 B、C 和 D，使用本次底图，不带旧标注",
+        "撤回调整后仍恢复 D，未松手的预览和窗口预选不替换记录",
         "等待态提示完整显示 F 全屏和 R 恢复上次选区文案，不被固定宽度截断",
         "尺寸小于 25 × 29 pt 时不绘制越界提示，多行中文提示仍在浮层边界内"
       ]
