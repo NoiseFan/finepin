@@ -2,34 +2,39 @@ import AppKit
 
 @MainActor
 final class CaptureSettingsView: NSView {
+    private var styleRows: [StyleSettingRow] = []
     private let pinMenu: PinModeMenu
     private let scroll: ScrollPreferences
     private let pinButton = NSPopUpButton(frame: .zero, pullsDown: false)
     private let scrollButton = NSPopUpButton(frame: .zero, pullsDown: false)
 
-    init(pinMenu: PinModeMenu, scroll: ScrollPreferences) {
+    init(pinMenu: PinModeMenu, scroll: ScrollPreferences, styles: CaptureStylePreferences = CaptureStylePreferences()) {
         self.pinMenu = pinMenu
         self.scroll = scroll
-        super.init(frame: NSRect(x: 0, y: 0, width: 440, height: 164))
+        let height = CGFloat(CaptureStylePreferences.Tool.allCases.count) * StyleSettingRow.height
+        super.init(frame: NSRect(x: 0, y: 0, width: 456, height: 212 + height))
 
         let heading = NSTextField(labelWithString: String(localized: "settings.capture", table: "CaptureSettings"))
         heading.font = .systemFont(ofSize: 14, weight: .semibold)
-        heading.frame = NSRect(x: 22, y: 124, width: 396, height: 20)
+        heading.frame = NSRect(x: 22, y: bounds.height - 40, width: 410, height: 20)
         addSubview(heading)
 
-        let card = NSBox(frame: NSRect(x: 20, y: 20, width: 400, height: 96))
-        card.boxType = .custom
-        card.titlePosition = .noTitle
-        card.contentViewMargins = .zero
-        card.cornerRadius = 10
-        card.borderColor = .separatorColor
-        card.fillColor = .controlBackgroundColor
-        card.setAccessibilityLabel(heading.stringValue)
-        addSubview(card)
-        let rows = card.contentView!
-        let divider = NSBox(frame: NSRect(x: 16, y: rows.bounds.midY, width: rows.bounds.width - 32, height: 1))
-        divider.boxType = .separator
-        rows.addSubview(divider)
+        let rows = addCard(y: bounds.height - 144, height: 96, title: heading.stringValue)
+        addDivider(to: rows, y: rows.bounds.midY)
+
+        let title = NSTextField(labelWithString: String(localized: "settings.styles", table: "CaptureSettings"))
+        title.font = heading.font
+        title.frame = NSRect(x: 22, y: height + 28, width: 410, height: 20)
+        addSubview(title)
+        let stylesCard = addCard(y: 20, height: height, title: title.stringValue)
+        for tool in CaptureStylePreferences.Tool.allCases {
+            let row = StyleSettingRow(tool: tool, preferences: styles, width: stylesCard.bounds.width)
+            let y = CGFloat(styleRows.count + 1) * StyleSettingRow.height
+            row.setFrameOrigin(CGPoint(x: 0, y: height - y))
+            stylesCard.addSubview(row)
+            if y < height { addDivider(to: stylesCard, y: height - y) }
+            styleRows.append(row)
+        }
 
         for mode in PinMode.allCases {
             pinButton.addItem(withTitle: mode.title)
@@ -57,6 +62,25 @@ final class CaptureSettingsView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    private func addCard(y: CGFloat, height: CGFloat, title: String) -> NSView {
+        let card = NSBox(frame: NSRect(x: 20, y: y, width: bounds.width - 40, height: height))
+        card.boxType = .custom
+        card.titlePosition = .noTitle
+        card.contentViewMargins = .zero
+        card.cornerRadius = 10
+        card.borderColor = .separatorColor
+        card.fillColor = .controlBackgroundColor
+        card.setAccessibilityLabel(title)
+        addSubview(card)
+        return card.contentView!
+    }
+
+    private func addDivider(to rows: NSView, y: CGFloat) {
+        let divider = NSBox(frame: NSRect(x: 16, y: y, width: rows.bounds.width - 32, height: 1))
+        divider.boxType = .separator
+        rows.addSubview(divider)
+    }
+
     private func addRow(_ title: String, in rows: NSView, centerY: CGFloat, button: NSPopUpButton, action: Selector) {
         let label = NSTextField(labelWithString: title)
         label.frame = NSRect(x: 14, y: centerY - 9, width: 172, height: 18)
@@ -69,6 +93,7 @@ final class CaptureSettingsView: NSView {
     }
 
     func reload() {
+        for row in styleRows { row.reload() }
         pinMenu.refresh()
         scrollButton.selectItem(at: scrollButton.indexOfItem(withRepresentedObject: scroll.mode.rawValue))
     }
@@ -83,5 +108,69 @@ final class CaptureSettingsView: NSView {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let mode = ScrollMode(rawValue: raw) else { return }
         scroll.mode = mode
+    }
+}
+
+@MainActor
+private final class StyleSettingRow: NSView {
+    static let height: CGFloat = 58
+    private let tool: CaptureStylePreferences.Tool
+    private let preferences: CaptureStylePreferences
+    private let input: NumberInput
+    private var palette: ShapeStyleControls?
+
+    init(tool: CaptureStylePreferences.Tool, preferences: CaptureStylePreferences, width: CGFloat) {
+        self.tool = tool
+        self.preferences = preferences
+        let title = String(localized: .init("toolbar.tool.\(tool.rawValue)"))
+        let measurement = tool == .mosaic ? String(localized: "mosaic.size") : String(localized: "shape.width")
+        let error = NSTextField(labelWithString: "")
+        input = NumberInput(value: preferences.width(tool), range: tool.range, label: "\(title) · \(measurement)",
+                            unit: "px", errorLabel: error) { preferences.setWidth($0, for: tool) }
+        super.init(frame: CGRect(x: 0, y: 0, width: width, height: Self.height))
+        let icon = NSImageView(frame: CGRect(x: 14, y: 24, width: 18, height: 18))
+        if let type = ShotToolbarTool(rawValue: tool.rawValue) { icon.image = ShotIcons.load(tool: type) }
+        icon.contentTintColor = .secondaryLabelColor
+        addSubview(icon)
+        let label = NSTextField(labelWithString: title)
+        label.frame = CGRect(x: 39, y: 24, width: 88, height: 18)
+        addSubview(label)
+
+        if tool != .mosaic {
+            let palette = ShapeStyleControls(settingsTool: tool.rawValue, label: title) { [weak self] index in
+                self?.window?.makeFirstResponder(nil)
+                preferences.setColor(index, for: tool)
+                self?.reload()
+            }
+            palette.setFrameOrigin(CGPoint(x: width - 289, y: 18))
+            self.palette = palette
+            addSubview(palette)
+        } else {
+            let detail = NSTextField(labelWithString: measurement)
+            detail.textColor = .secondaryLabelColor
+            detail.frame = CGRect(x: width - 289, y: 24, width: 172, height: 18)
+            addSubview(detail)
+        }
+
+        input.frame = CGRect(x: width - 98, y: 21, width: 60, height: 24)
+        input.setAccessibilityIdentifier("settings.\(tool.rawValue).width")
+        addSubview(input)
+        let unit = NSTextField(labelWithString: "px")
+        unit.frame = CGRect(x: width - 34, y: 24, width: 22, height: 18)
+        unit.textColor = .secondaryLabelColor
+        addSubview(unit)
+        error.frame = CGRect(x: 10, y: 2, width: width - 24, height: 15)
+        error.alignment = .right
+        error.textColor = .systemRed
+        error.font = .systemFont(ofSize: 11)
+        error.setAccessibilityIdentifier("settings.\(tool.rawValue).error")
+        addSubview(error)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func reload() {
+        input.reload(preferences.width(tool))
+        palette?.showSettingsColor(preferences.color(tool))
     }
 }

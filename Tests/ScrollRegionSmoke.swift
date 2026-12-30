@@ -7,7 +7,14 @@ import ImageIO
 @main
 @MainActor
 struct ScrollRegionSmoke {
-    static var forbiddenBoard: NSPasteboard { preconditionFailure("Unexpected pasteboard access") }
+    // The embedded canvas needs a text board at initialization. Reject all
+    // actual reads and writes, without constructing an AppKit pasteboard.
+    struct ForbiddenBoard {
+        func clearContents() { preconditionFailure() }
+        func string(forType: NSPasteboard.PasteboardType) -> String? { preconditionFailure() }
+        func setString(_ string: String, forType: NSPasteboard.PasteboardType) -> Bool { preconditionFailure() }
+    }
+    static let forbiddenBoard = ForbiddenBoard()
     static let screen = CGRect(x: 0, y: 0, width: 960, height: 600)
     static let region = CGRect(x: 20, y: 20, width: 120, height: 120)
     static let signature = PinDisplaySignature(id: 42, frame: screen, scale: 2,
@@ -101,14 +108,15 @@ struct ScrollRegionSmoke {
             return panel.subviews.compactMap { $0 as? NSTextField }.first?.stringValue
         }
 
-        init(_ directory: URL, scrollable: Bool = true, snapshot: CGImage? = nil) {
+        init(_ directory: URL, scrollable: Bool = true, snapshot: CGImage? = nil,
+             onOutput: @escaping (ShotToolbarOutput) -> Void = { _ in preconditionFailure() }) {
             self.directory = directory
             view = SelectionOverlayView(image: snapshot ?? page(width: 1920, height: 1200), displayID: 42,
                                         onPointerDown: { _, _ in preconditionFailure() },
                                         onPointerMove: { _ in preconditionFailure() },
                                         onPointerUp: { _, _ in preconditionFailure() },
                                         onShiftChanged: { _ in }, onZoomIn: {}, onZoomOut: {}, onCopyColor: {},
-                                        onOutput: { _ in preconditionFailure() }, onFullScreen: { _ in },
+                                        onOutput: onOutput, onFullScreen: { _ in },
                                         onRestore: { _ in }, onCancel: { preconditionFailure() })
             view.frame = screen
             view.pixelScale = 2
@@ -218,7 +226,16 @@ struct ScrollRegionSmoke {
             // No frozen bitmap in the live area. Keep a hit-testable film and
             // a visible stroke but no handles outside the four corners.
             precondition((1...4).contains(alpha(80, 80)) && (43...48).contains(alpha(600, 380)))
-            precondition(alpha(20, 70) == 255 && alpha(17, 17) < 50)
+            // A centered one-point stroke covers half of each adjacent
+            // pixel at 1x. Sample within all four arms to reject handles.
+            for y in [25, 70, 135] {
+                for (inner, outer) in [(20, 19), (139, 140)] {
+                    precondition((125...132).contains(alpha(inner, y)))
+                    precondition((147...154).contains(alpha(outer, y)))
+                    precondition((1...4).contains(alpha(inner == 20 ? 21 : 138, y)))
+                    precondition((43...48).contains(alpha(outer == 19 ? 18 : 141, y)))
+                }
+            }
         }
 
         func assertLayout() {
@@ -255,7 +272,8 @@ struct ScrollRegionSmoke {
         h.select(region)
         h.size.toggleLock()
         let lock = h.size.state.lockedSize
-        precondition(lock == CGSize(width: 240, height: 240))
+        precondition(lock == CGSize(width: 120, height: 120))
+        precondition(h.view.selectedPixels?.size == CGSize(width: 240, height: 240))
         h.entry!.performClick(nil)
         precondition(h.checks.suffix(3) == ["access", "mode", "adapters"])
         h.assertLayout()
@@ -650,6 +668,8 @@ struct ScrollRegionSmoke {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        try checkSelectionOutline(directory)
+        try await checkPointEditing(directory)
         try await checkEntry(directory)
         try await checkInput(directory)
         try await checkAutomatic(directory)

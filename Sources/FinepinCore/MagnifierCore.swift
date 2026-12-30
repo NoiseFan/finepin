@@ -17,7 +17,7 @@ struct MagnifierZoom: Equatable {
     }
 
     var radius: Int { (pixelsPerRow + 1) / 2 }
-    var cellSize: CGFloat { 120 / CGFloat(pixelsPerRow) }
+    var cellSize: CGFloat { (MagnifierPlacement.side - 4) / CGFloat(pixelsPerRow) }
 
     func zoomIn() -> Self { Self(pixelsPerRow: pixelsPerRow - 1) }
     func zoomOut() -> Self { Self(pixelsPerRow: pixelsPerRow + 1) }
@@ -32,6 +32,15 @@ final class MagnifierSampler {
         /// Index of the sampled cell within the clipped patch.
         let centerCell: CGPoint
         let colorHex: String?
+
+        // The bitmap starts at the top left, while the lens is unflipped.
+        // A clipped neighborhood loses cells without stretching those left.
+        func patchFrame(in lens: CGRect, zoom: MagnifierZoom) -> CGRect {
+            let side = zoom.cellSize
+            return CGRect(x: lens.midX - (centerCell.x + 0.5) * side,
+                          y: lens.midY - (CGFloat(patch.height) - centerCell.y - 0.5) * side,
+                          width: CGFloat(patch.width) * side, height: CGFloat(patch.height) * side)
+        }
     }
 
     private let image: CGImage
@@ -51,8 +60,10 @@ final class MagnifierSampler {
         guard canvas.containsPointer(point) else { return nil }
         let width = CGFloat(image.width)
         let height = CGFloat(image.height)
-        let x = (point.x - canvas.minX) / canvas.width * width
-        let y = (canvas.maxY - point.y) / canvas.height * height
+        // Multiply first. Normalizing 13 / 1440 before scaling it back
+        // puts the exact boundary just below 13 and samples the prior cell.
+        let x = (point.x - canvas.minX) * width / canvas.width
+        let y = (canvas.maxY - point.y) * height / canvas.height
         guard x.isFinite, y.isFinite else { return nil }
         let position = CGPoint(x: min(x, width.nextDown), y: min(y, height.nextDown))
         let cell = CGRect(x: floor(position.x), y: floor(position.y), width: 1, height: 1)
@@ -84,13 +95,18 @@ final class MagnifierSampler {
 }
 
 struct MagnifierPlacement {
+    static let side: CGFloat = 128
     /// Clip to frame, then draw the full lens at drawingOrigin in frame-local coordinates.
     let frame: CGRect
     let drawingOrigin: CGPoint
+    var lens: CGRect {
+        CGRect(x: frame.minX + drawingOrigin.x, y: frame.minY + drawingOrigin.y,
+               width: Self.side, height: Self.side)
+    }
 
     init?(pointer: CGPoint, canvas: CGRect, selection: CGRect? = nil) {
         guard canvas.containsPointer(pointer) else { return nil }
-        let side: CGFloat = 124
+        let side = Self.side
         let gap: CGFloat = 10
         let safe = canvas.insetBy(dx: 5, dy: 5)
         let left = pointer.x - gap - side

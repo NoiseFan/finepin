@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import FinepinCore
 
@@ -6,75 +7,140 @@ struct SelectionSizeTests {
     private let crop = CGRect(x: 100, y: 400, width: 400, height: 300)
     private let image = CGSize(width: 1600, height: 1000)
 
-    @Test func onlyPositiveWholePixelsAreAccepted() {
-        for text in ["", "0", "-1", "+3", "0x10", "3.1", "3 4", "S", "200\n", String(repeating: "9", count: 60)] {
-            #expect(SelectionSize.value(text) == nil)
+    private let bounds = CGRect(x: 0, y: 0, width: 973, height: 611)
+    private let region = CGRect(x: 100, y: 180, width: 300, height: 180)
+
+    @Test func onlyPositiveDecimalPointsAreAccepted() {
+        for text in ["", "0", "0.0", "-1", "+3", "0x10", ".1", "3.", "1..1", "3 4", "nan", "inf",
+                     "2e3", "S", "200\n", String(repeating: "9", count: 60)] {
+            #expect(SelectionSize.pointValue(text) == nil)
         }
-        #expect(SelectionSize.value("0010") == 10)
+        #expect(SelectionSize.pointValue("0010") == 10)
+        #expect(SelectionSize.pointValue("407.5") == 407.5)
+        #expect(SelectionSize.pointValue("299.805625") == 299.805625)
+        #expect(SelectionSize.pointValue(SelectionSize.pointText(407.5)) == 407.5)
     }
 
-    @Test func unlockedChangesOneSideAndPreservesLowerLeft() {
+    @Test func localizedDecimalsAndPrecisionLimits() {
+        let comma = Locale(identifier: "fr_FR")
+        #expect(SelectionSize.pointText(407.5, locale: comma) == "407,5")
+        #expect(SelectionSize.pointValue("407,5", locale: comma) == 407.5)
+        #expect(SelectionSize.pointValue("407.5", locale: comma) == 407.5)
+        #expect(SelectionSize.pointValue("407,5.1", locale: comma) == nil)
+        #expect(SelectionSize.changedPoints("0.50", from: 0.5, locale: comma) == nil)
+        #expect(SelectionSize.changedPoints("0,50", from: 0.5, locale: comma) == nil)
+        #expect(SelectionSize.pointValue("0.01") == 0.01)
+        #expect(SelectionSize.pointValue("0.5" + String(repeating: "0", count: 4096)) == 0.5)
+        for input in ["0.001", "0.0000000001", "0." + String(repeating: "0", count: 4096) + "1"] {
+            #expect(SelectionSize.pointValue(input) == nil)
+        }
+    }
+
+    @Test func tinyLockedDimensionCannotCollapseTheSelection() throws {
+        let narrow = CGRect(x: 100, y: 300, width: 800, height: 0.5)
+        var state = SelectionSize()
+        state.toggleLock(for: narrow.size)
+        #expect(state.resizing(narrow, axis: .width, value: 0.01, in: bounds) == nil)
+        #expect(state.resizing(narrow, axis: .height, value: 0.001, in: bounds) == nil)
+        let accepted = try #require(state.resizing(narrow, axis: .height, value: 0.01, in: bounds))
+        #expect(accepted.size == CGSize(width: 16, height: 0.01))
+        #expect(SelectionSize.pixels(for: accepted, in: bounds, image: image) != nil)
+        let huge = try #require(state.resizing(narrow, axis: .height, value: .greatestFiniteMagnitude, in: bounds))
+        #expect(bounds.contains(huge) && huge.width == bounds.width && huge.height > 0)
+    }
+
+    @Test func restoredFractionMustSurviveAnUnchangedField() throws {
+        let stored = CGRect(x: 0, y: 0, width: 493, height: 345)
+        let restored = SelectionSize.points(for: stored, in: bounds, image: image)
+        let display = SelectionSize.pointText(restored.width)
+        #expect(abs(restored.width - 299.805625) < 1e-10)
+        #expect(SelectionSize.pointValue(display) == 299.81)
+        #expect(SelectionSize.changedPoints(display, from: restored.width) == nil)
+        #expect(SelectionSize.changedPoints("299.810", from: restored.width) == nil)
+        #expect(SelectionSize.changedPoints("299.82", from: restored.width) == 299.82)
+        #expect(SelectionSize.pixels(for: restored, in: bounds, image: image) == stored)
+        let rounded = try #require(SelectionSize().resizing(restored, axis: .width, value: 299.81, in: bounds))
+        #expect(SelectionSize.pixels(for: rounded, in: bounds, image: image)?.width == 494)
+    }
+
+    @Test func unlockedEditsKeepLogicalChangesWithinTheSameBitmapCrop() throws {
         let state = SelectionSize()
-        #expect(state.resizing(crop, axis: .width, value: 800, image: image)
-                == CGRect(x: 100, y: 400, width: 800, height: 300))
-        #expect(state.resizing(crop, axis: .height, value: 600, image: image)
-                == CGRect(x: 100, y: 100, width: 400, height: 600))
-        #expect(state.resizing(crop, axis: .height, value: 0, image: image) == nil)
-    }
-
-    @Test func lockedEditsRetainTheOriginalRatioAcrossRoundingThenUnlock() throws {
-        var state = SelectionSize()
-        state.toggleLock(for: crop.size)
-        let small = try #require(state.resizing(crop, axis: .width, value: 5, image: image))
-        #expect(small.size == CGSize(width: 5, height: 4))
-        let big = try #require(state.resizing(small, axis: .height, value: 600, image: image))
-        #expect(big == CGRect(x: 100, y: 100, width: 800, height: 600))
-        state.toggleLock(for: big.size)
-        #expect(state.resizing(big, axis: .height, value: 350, image: image)?.width == 800)
-    }
-
-    @Test func translateBeforeClippingAndFitBothAxesWhenLocked() {
-        var state = SelectionSize()
-        #expect(state.resizing(crop, axis: .width, value: 1550, image: image)
-                == CGRect(x: 50, y: 400, width: 1550, height: 300))
-        #expect(state.resizing(crop, axis: .height, value: Int.max, image: image)
-                == CGRect(x: 100, y: 0, width: 400, height: 1000))
-        let square = CGRect(x: 1100, y: 30, width: 400, height: 400)
-        state.toggleLock(for: square.size)
-        #expect(state.resizing(square, axis: .width, value: 2000, image: image)
-                == CGRect(x: 600, y: 0, width: 1000, height: 1000))
-    }
-
-    @Test func scrollFreezeIgnoresGrowthEditsAndLockChangesAndRestoresEitherMode() {
-        for locked in [false, true] {
-            var state = SelectionSize()
-            if locked { state.toggleLock(for: crop.size) }
-            let points = CGSize(width: 200, height: 150)
-            state.setFrozenPoints(points)
-            state.setFrozenPoints(CGSize(width: 200, height: 7000))
-            state.toggleLock(for: image)
-            #expect(state.frozenPoints == points)
-            #expect(state.resizing(crop, axis: .width, value: 1, image: image) == nil)
-            #expect(state.resizing(crop, axis: .height, value: 1, image: image) == nil)
-            #expect(state.dragging(crop, handle: .zero, delta: CGSize(width: 9, height: 6), image: image) == nil)
-            state.setFrozenPoints(nil)
-            #expect(state.lockedSize == (locked ? crop.size : nil))
-            #expect(state.resizing(crop, axis: .width, value: 800, image: image)?.height == (locked ? 600 : 300))
+        let retina = CGSize(width: bounds.width * 2, height: bounds.height * 2)
+        let first = try #require(state.resizing(region, axis: .width, value: 300.1, in: bounds))
+        let second = try #require(state.resizing(first, axis: .width, value: 300.4, in: bounds))
+        #expect(first.width == 300.1 && second.width == 300.4)
+        #expect(second.origin == region.origin && second.height == region.height)
+        #expect(SelectionSize.pixels(for: first, in: bounds, image: retina)?.width == 601)
+        #expect(SelectionSize.pixels(for: second, in: bounds, image: retina)?.width == 601)
+        for value in [CGFloat.zero, -.infinity, .nan, .infinity] {
+            #expect(state.resizing(region, axis: .height, value: value, in: bounds) == nil)
         }
+    }
+
+    @Test func lockedEditsRetainExactRatioAcrossFractionalScalesAndUnlock() throws {
+        var state = SelectionSize()
+        state.toggleLock(for: region.size)
+        let small = try #require(state.resizing(region, axis: .width, value: 5.5, in: bounds))
+        #expect(abs(small.height - 3.3) < 1e-10)
+        let big = try #require(state.resizing(small, axis: .height, value: 240, in: bounds))
+        #expect(big == CGRect(x: 100, y: 180, width: 400, height: 240))
+        #expect(state.resizing(region, axis: .width, value: 400, in: bounds) == big)
+        state.toggleLock(for: big.size)
+        #expect(state.resizing(big, axis: .height, value: 350, in: bounds)?.width == 400)
+    }
+
+    @Test func pointEditsClampBothAxesOnANonzeroDisplay() throws {
+        let display = CGRect(x: -800, y: -200, width: 800, height: 500)
+        let square = CGRect(x: -250, y: 80, width: 200, height: 200)
+        var state = SelectionSize()
+        #expect(state.resizing(square, axis: .width, value: 750, in: display)
+                == CGRect(x: -750, y: 80, width: 750, height: 200))
+        #expect(state.resizing(square, axis: .height, value: 9000, in: display)
+                == CGRect(x: -250, y: -200, width: 200, height: 500))
+        state.toggleLock(for: square.size)
+        #expect(state.resizing(square, axis: .width, value: 2000, in: display)
+                == CGRect(x: -500, y: -200, width: 500, height: 500))
     }
 
     @Test func lockedHandleUsesOppositeAnchorAndStaysWithinSource() throws {
         var state = SelectionSize()
-        state.toggleLock(for: crop.size)
-        let side = try #require(state.dragging(crop, handle: CGPoint(x: 1, y: 0.5),
-                                               delta: CGSize(width: 400, height: 0), image: image))
-        #expect(side == CGRect(x: 100, y: 250, width: 800, height: 600))
+        state.toggleLock(for: region.size)
+        let native = try #require(SelectionSize.pixels(for: region, in: bounds, image: image))
         for handle in RectangleHandle.allCases {
-            let point = handle.point(in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            let delta = CGSize(width: 9000 * (point.x - 0.5), height: 9000 * (point.y - 0.5))
-            let next = try #require(state.dragging(crop, handle: point, delta: delta, image: image))
-            #expect(CGRect(origin: .zero, size: image).contains(next))
-            #expect(abs(next.height - next.width * 0.75) <= 0.5)
+            let start = handle.point(in: region)
+            let drag = try #require(state.adjustment(at: start, selection: region, pixels: native, toolActive: true))
+            let unit = handle.point(in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            for distance in [0.25, 100, 9000, -9000] {
+                let end = CGPoint(x: start.x + distance * (2 * unit.x - 1), y: start.y + distance * (2 * unit.y - 1))
+                let next = try #require(state.adjusted(drag, to: end, in: bounds, image: image))
+                #expect(bounds.insetBy(dx: -1e-9, dy: -1e-9).contains(next) && !next.isEmpty)
+                #expect(abs(next.height - next.width * 0.6) < 1e-9)
+                #expect(abs(next.minX + next.width * (1 - unit.x) - (region.maxX - region.width * unit.x)) < 1e-9)
+                #expect(abs(next.minY + next.height * (1 - unit.y) - (region.maxY - region.height * unit.y)) < 1e-9)
+                if handle == .right && distance == 100 {
+                    #expect(next == CGRect(x: 100, y: 150, width: 400, height: 240))
+                }
+            }
+        }
+    }
+
+    @Test func scrollFreezeRestoresEitherModeWithoutLosingLogicalPrecision() throws {
+        let points = CGSize(width: 300.125, height: 180.075)
+        for locked in [false, true] {
+            var state = SelectionSize()
+            if locked { state.toggleLock(for: points) }
+            state.setFrozenPoints(points)
+            state.setFrozenPoints(CGSize(width: 200, height: 7000))
+            state.toggleLock(for: image)
+            #expect(state.frozenPoints == points)
+            #expect(state.resizing(region, axis: .width, value: 1, in: bounds) == nil)
+            #expect(state.resizing(region, axis: .height, value: 1, in: bounds) == nil)
+            state.setFrozenPoints(nil)
+            #expect(state.lockedSize == (locked ? points : nil))
+            let next = try #require(state.resizing(region, axis: .height, value: 240, in: bounds))
+            #expect(abs(next.width - (locked ? 400 : 300)) < 1e-9)
+            let native = CGSize(width: 1946, height: 1222)
+            #expect(SelectionSize.pixels(for: next, in: bounds, image: native)?.width == (locked ? 800 : 600))
         }
     }
 
@@ -93,7 +159,7 @@ struct SelectionSizeTests {
         #expect(state.adjustment(at: middle, selection: rect, pixels: crop, toolActive: true) == nil)
         #expect(state.adjustment(at: .zero, selection: rect, pixels: crop, toolActive: false) == nil)
 
-        state.toggleLock(for: crop.size)
+        state.toggleLock(for: rect.size)
         let corner = CGPoint(x: rect.maxX, y: rect.maxY)
         let drag = try #require(state.adjustment(at: corner, selection: rect, pixels: crop, toolActive: false))
         let end = CGPoint(x: corner.x + 100, y: corner.y + 10)
@@ -105,26 +171,44 @@ struct SelectionSizeTests {
         #expect(state.adjustment(at: middle, selection: rect, pixels: crop, toolActive: false) == nil)
         #expect(state.adjusted(drag, to: end, in: bounds, image: image) == nil)
         state.setFrozenPoints(nil)
-        #expect(state.handles.count == 8 && state.lockedSize == crop.size)
+        #expect(state.handles.count == 8 && state.lockedSize == rect.size)
         #expect(state.adjustment(at: corner, selection: rect, pixels: crop, toolActive: false)?.handle == drag.handle)
     }
 
-    @Test func movePreservesLockedPixelsOnFractionalScalesAndStopsAtEdges() throws {
-        let bounds = CGRect(x: 0, y: 0, width: 973, height: 611)
+    @Test func movePreservesLogicalSizeAndCoversFractionalSourcePixels() throws {
         let rect = SelectionSize.points(for: crop, in: bounds, image: image)
-        var state = SelectionSize()
-        state.toggleLock(for: crop.size)
         let middle = CGPoint(x: rect.midX, y: rect.midY)
+        var state = SelectionSize()
+        state.toggleLock(for: rect.size)
         let move = try #require(state.adjustment(at: middle, selection: rect, pixels: crop, toolActive: false))
         #expect(move.handle == nil)
         #expect(state.adjusted(move, to: middle, in: bounds, image: image) == rect)
-        for point in [CGPoint(x: 320.3, y: 205.1), CGPoint(x: 2000, y: -100), CGPoint(x: -200, y: 3000)] {
-            let moved = try #require(state.adjusted(move, to: point, in: bounds, image: image))
+        for offset in [0.25, 1.0] {
+            let end = CGPoint(x: middle.x + offset * bounds.width / image.width, y: middle.y)
+            let moved = try #require(state.adjusted(move, to: end, in: bounds, image: image))
             let pixels = try #require(SelectionSize.pixels(for: moved, in: bounds, image: image))
-            #expect(CGRect(origin: .zero, size: image).contains(pixels))
-            #expect(pixels.size == crop.size && pixels.origin != crop.origin)
-            #expect(state.resizing(pixels, axis: .height, value: 450, image: image)?.width == 600)
+            #expect(moved.size == rect.size)
+            #expect(pixels == CGRect(x: offset == 1 ? 101 : 100, y: 400, width: offset == 1 ? 400 : 401, height: 300))
         }
+        for point in [CGPoint(x: 2000, y: -100), CGPoint(x: -200, y: 3000)] {
+            let moved = try #require(state.adjusted(move, to: point, in: bounds, image: image))
+            #expect(moved.size == rect.size)
+            #expect(bounds.contains(moved))
+            #expect(SelectionSize.pixels(for: moved, in: bounds, image: image)?.size == crop.size)
+        }
+    }
+
+    @Test func nativeCropUsesIndependentAxisScales() throws {
+        let rect = CGRect(origin: .zero, size: region.size)
+        for (bitmap, expected) in [(bounds.size, rect.size),
+                                   (CGSize(width: 1946, height: 1222), CGSize(width: 600, height: 360)),
+                                   (image, CGSize(width: 494, height: 295))] {
+            let crop = try #require(SelectionSize.pixels(for: rect, in: bounds, image: bitmap))
+            #expect(crop == CGRect(x: 0, y: bitmap.height - expected.height, width: expected.width, height: expected.height))
+        }
+        let scaled = SelectionSize.pixels(for: rect, in: CGRect(x: 0, y: 0, width: 800, height: 500),
+                                          image: CGSize(width: 1200, height: 750))
+        #expect(scaled == CGRect(x: 0, y: 480, width: 450, height: 270))
     }
 
     @Test func aNewDragOutsideTheLockedSelectionStillUsesTheWindowPicker() {
@@ -192,8 +276,11 @@ struct SelectionSizeTests {
         document.append(mark.offsetBy(dx: 20, dy: 15))
         document.undo()
         var state = SelectionSize()
-        state.toggleLock(for: crop.size)
-        let resized = try #require(state.resizing(crop, axis: .width, value: 800, image: image))
+        let display = CGRect(x: 0, y: 0, width: 800, height: 500)
+        let points = SelectionSize.points(for: crop, in: display, image: image)
+        state.toggleLock(for: points.size)
+        let next = try #require(state.resizing(points, axis: .width, value: 400, in: display))
+        let resized = try #require(SelectionSize.pixels(for: next, in: display, image: image))
         let accepted = document.recrop(to: resized)
         #expect(accepted)
         #expect(document.offset == resized.origin)

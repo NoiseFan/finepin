@@ -3,3 +3,7 @@
 "settings.capture" = "截图";
 "settings.scroll.manual" = "手动滚动";
 "settings.scroll.automatic" = "自动滚动";
+"settings.styles" = "默认样式";
+"settings.integer.required" = "请输入整数";
+"settings.integer.overflow" = "输入的整数过大";
+"settings.integer.range" = "请输入 %ld 到 %ld %@ 之间的整数";

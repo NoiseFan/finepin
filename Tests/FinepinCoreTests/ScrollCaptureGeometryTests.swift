@@ -22,7 +22,7 @@ struct ScrollCaptureGeometryTests {
 
         var history = LastSelectionStore()
         let crop = SelectionRect(x: pixels.minX, y: pixels.minY, width: pixels.width, height: pixels.height)
-        history.commitSuccessfulOutput(LastSelection(display: display, rect: crop))
+        history.recordSelection(LastSelection(display: display, rect: crop))
         let candidate = try #require(history.restoreCandidate(for: display))
         let stored = CGRect(x: candidate.x, y: candidate.y, width: candidate.width, height: candidate.height)
         let restored = SelectionSize.points(for: stored, in: bounds, image: backing)

@@ -1,30 +1,52 @@
 import CoreGraphics
+import Foundation
 
-/// Editable values are exact crop pixels. A scroll session freezes the
-/// original AppKit size separately, without replacing the crop or its ratio.
+/// Selection geometry and its locked ratio stay in AppKit points. Only
+/// bitmap consumers need to convert the resulting rectangle to pixels.
 struct SelectionSize {
     enum Axis { case width, height }
+
+    // The smallest positive entry that can be shown at two decimal places.
+    private static let minimumPoints: CGFloat = 0.01
 
     private(set) var lockedSize: CGSize?
     private(set) var frozenPoints: CGSize?
 
-    mutating func toggleLock(for pixels: CGSize) {
-        guard frozenPoints == nil, pixels.width > 0, pixels.height > 0 else { return }
-        lockedSize = lockedSize == nil ? pixels : nil
+    mutating func toggleLock(for points: CGSize) {
+        guard frozenPoints == nil, points.width.isFinite, points.height.isFinite,
+              points.width > 0, points.height > 0 else { return }
+        lockedSize = lockedSize == nil ? points : nil
     }
 
     mutating func setFrozenPoints(_ points: CGSize?) {
         if frozenPoints == nil || points == nil { frozenPoints = points }
     }
 
-    static func value(_ text: String) -> Int? {
-        guard text.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int(text), value > 0 else { return nil }
+    static func pointText(_ points: CGFloat, locale: Locale = .current) -> String {
+        let digits = Double(points).formatted(.number.locale(Locale(identifier: "en_US_POSIX"))
+            .grouping(.never).precision(.fractionLength(0...2)))
+        return digits.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
+    }
+
+    static func pointValue(_ text: String, locale: Locale = .current) -> CGFloat? {
+        let decimal = locale.decimalSeparator ?? "."
+        let input = decimal == "." ? text : text.replacingOccurrences(of: decimal, with: ".")
+        let parts = input.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= 2, parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }),
+              let value = Double(input), value >= minimumPoints, value < Double(Int.max) else { return nil }
+        return CGFloat(value)
+    }
+
+    // Returning through a field must never round a restored crop to the
+    // displayed precision, even when the same number was pasted with zeros.
+    static func changedPoints(_ text: String, from original: CGFloat, locale: Locale = .current) -> CGFloat? {
+        guard let value = pointValue(text, locale: locale), value != original,
+              value != pointValue(pointText(original, locale: locale), locale: locale) else { return nil }
         return value
     }
 
     struct Adjustment {
         let selection: CGRect
-        let pixels: CGRect
         let start: CGPoint
         let handle: RectangleHandle?
     }
@@ -43,77 +65,73 @@ struct SelectionSize {
     // An active drawing tool still owns the interior. The window picker gets
     // all other starts, including a new drag outside the existing selection.
     func adjustment(at point: CGPoint, selection: CGRect, pixels: CGRect?, toolActive: Bool) -> Adjustment? {
-        guard frozenPoints == nil, let pixels else { return nil }
+        guard frozenPoints == nil, pixels != nil else { return nil }
         let handle = handle(at: point, in: selection)
         guard handle != nil || (!toolActive && selection.contains(point)) else { return nil }
-        return Adjustment(selection: selection, pixels: pixels, start: point, handle: handle)
+        return Adjustment(selection: selection, start: point, handle: handle)
     }
 
     func adjusted(_ adjustment: Adjustment, to point: CGPoint, in bounds: CGRect, image: CGSize) -> CGRect? {
-        guard frozenPoints == nil, !bounds.isEmpty else { return nil }
-        if point == adjustment.start { return adjustment.selection }
+        let rect = adjustment.selection
+        guard frozenPoints == nil, !bounds.isEmpty, !rect.isEmpty, image.width > 0, image.height > 0,
+              point.x.isFinite, point.y.isFinite else { return nil }
+        if point == adjustment.start { return rect }
         let dx = point.x - adjustment.start.x
         let dy = point.y - adjustment.start.y
-        let delta = CGSize(width: dx * image.width / bounds.width, height: dy * image.height / bounds.height)
-        let pixels = adjustment.pixels
-        if let handle = adjustment.handle {
-            let unit = handle.point(in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            if let resized = dragging(pixels, handle: unit, delta: delta, image: image) {
-                return Self.points(for: resized, in: bounds, image: image)
-            }
-            let next = handle.resized(adjustment.selection, delta: CGSize(width: dx, height: dy),
-                                      constrained: false, allowFlip: false)
-            return next.intersection(bounds)
+        guard let handle = adjustment.handle else {
+            return CGRect(x: max(bounds.minX, min(rect.minX + dx, bounds.maxX - rect.width)),
+                          y: max(bounds.minY, min(rect.minY + dy, bounds.maxY - rect.height)),
+                          width: rect.width, height: rect.height)
         }
-        // Translate by integral source pixels so fractional display scales
-        // cannot change either dimension while moving a locked selection.
-        let x = min(image.width - pixels.maxX, max(-pixels.minX, delta.width.rounded()))
-        let y = min(image.height - pixels.maxY, max(-pixels.minY, -delta.height.rounded()))
-        return Self.points(for: pixels.offsetBy(dx: x, dy: y), in: bounds, image: image)
-    }
 
-    /// The image origin is at the top left. Keep the lower left stationary
-    /// until moving the crop is necessary to fit the requested dimensions.
-    func resizing(_ pixels: CGRect, axis: Axis, value: Int, image: CGSize) -> CGRect? {
-        guard frozenPoints == nil, value > 0, !pixels.isEmpty,
-              CGRect(origin: .zero, size: image).contains(pixels) else { return nil }
-        let requested = CGFloat(value)
-        var size = pixels.size
-        if let lockedSize {
-            let factor = min(requested / (axis == .width ? lockedSize.width : lockedSize.height),
-                             image.width / lockedSize.width, image.height / lockedSize.height)
-            size.width = max(1, (lockedSize.width * factor).rounded())
-            size.height = max(1, (lockedSize.height * factor).rounded())
-        } else if axis == .width {
-            size.width = min(requested, image.width)
-        } else {
-            size.height = min(requested, image.height)
+        // A corner fixes its opposite corner. A side fixes the opposite
+        // midpoint, so the orthogonal axis grows equally in both directions.
+        let unit = handle.point(in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let anchor = CGPoint(x: rect.minX + rect.width * (1 - unit.x),
+                             y: rect.minY + rect.height * (1 - unit.y))
+        func room(_ fixed: CGFloat, _ toward: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
+            if toward == 0.5 { return 2 * min(fixed - lower, upper - fixed) }
+            return toward == 0 ? fixed - lower : upper - fixed
         }
-        return CGRect(x: min(pixels.minX, image.width - size.width), y: max(0, pixels.maxY - size.height),
+        let maxWidth = room(anchor.x, unit.x, bounds.minX, bounds.maxX)
+        let maxHeight = room(anchor.y, unit.y, bounds.minY, bounds.maxY)
+        let dw = dx * (2 * unit.x - 1)
+        let dh = dy * (2 * unit.y - 1)
+        let minWidth = min(rect.width, max(Self.minimumPoints, bounds.width / image.width))
+        let minHeight = min(rect.height, max(Self.minimumPoints, bounds.height / image.height))
+        let size: CGSize
+        if let lockedSize {
+            let useWidth = unit.y == 0.5 || (unit.x != 0.5 && abs(dw / rect.width) >= abs(dh / rect.height))
+            let requested = useWidth ? (rect.width + dw) / lockedSize.width : (rect.height + dh) / lockedSize.height
+            let factor = min(max(requested, minWidth / lockedSize.width, minHeight / lockedSize.height),
+                             maxWidth / lockedSize.width, maxHeight / lockedSize.height)
+            size = CGSize(width: lockedSize.width * factor, height: lockedSize.height * factor)
+        } else {
+            size = CGSize(width: min(maxWidth, max(minWidth, rect.width + dw)),
+                          height: min(maxHeight, max(minHeight, rect.height + dh)))
+        }
+        return CGRect(x: anchor.x - size.width * (1 - unit.x), y: anchor.y - size.height * (1 - unit.y),
                       width: size.width, height: size.height)
     }
 
-    /// For a locked handle drag, resize about the opposite corner or edge
-    /// midpoint. Constrain both axes together before rounding to whole pixels.
-    func dragging(_ pixels: CGRect, handle: CGPoint, delta: CGSize, image: CGSize) -> CGRect? {
-        guard frozenPoints == nil, let lockedSize else { return nil }
-        if delta == .zero { return pixels }
-        let anchor = CGPoint(x: pixels.minX + pixels.width * (1 - handle.x),
-                             y: pixels.minY + pixels.height * handle.y)
-        let dx = (handle.x * 2 - 1) * delta.width
-        let dy = (handle.y * 2 - 1) * delta.height
-        let useWidth = handle.y == 0.5 || (handle.x != 0.5 && abs(dx / pixels.width) >= abs(dy / pixels.height))
-        let requested = useWidth ? (pixels.width + dx) / lockedSize.width : (pixels.height + dy) / lockedSize.height
-        func room(at point: CGFloat, toward end: CGFloat, length: CGFloat) -> CGFloat {
-            if end == 0.5 { return 2 * min(point, length - point) }
-            return end == 0 ? point : length - point
+    /// Edits keep the lower left fixed unless the new extent needs more room.
+    func resizing(_ selection: CGRect, axis: Axis, value: CGFloat, in bounds: CGRect) -> CGRect? {
+        guard frozenPoints == nil, value.isFinite, value >= Self.minimumPoints,
+              !selection.isEmpty, !bounds.isEmpty else { return nil }
+        var size = selection.size
+        if let lockedSize {
+            let requested = value / (axis == .width ? lockedSize.width : lockedSize.height)
+            let factor = min(requested, bounds.width / lockedSize.width, bounds.height / lockedSize.height)
+            size = CGSize(width: lockedSize.width * factor, height: lockedSize.height * factor)
+        } else if axis == .width {
+            size.width = min(value, bounds.width)
+        } else {
+            size.height = min(value, bounds.height)
         }
-        let factor = min(requested, room(at: anchor.x, toward: handle.x, length: image.width) / lockedSize.width,
-                         room(at: anchor.y, toward: 1 - handle.y, length: image.height) / lockedSize.height)
-        let width = max(1, (lockedSize.width * factor).rounded())
-        let height = max(1, (lockedSize.height * factor).rounded())
-        return CGRect(x: (anchor.x - width * (1 - handle.x)).rounded(), y: (anchor.y - height * handle.y).rounded(),
-                      width: width, height: height)
+        guard size.width >= Self.minimumPoints, size.height >= Self.minimumPoints else { return nil }
+        return CGRect(x: max(bounds.minX, min(selection.minX, bounds.maxX - size.width)),
+                      y: max(bounds.minY, min(selection.minY, bounds.maxY - size.height)),
+                      width: size.width, height: size.height)
     }
 
     static func points(for pixels: CGRect, in bounds: CGRect, image: CGSize) -> CGRect {

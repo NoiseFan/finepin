@@ -23,26 +23,26 @@ final class LastSelectionStoreTests: XCTestCase {
         XCTAssertNil(store.restoreCandidate(for: display))
     }
 
-    func testSuccessfulOutputCommitsAndRestoresTheSameRectangle() {
+    func testConfirmedSelectionRestoresTheSameRectangle() {
         var store = LastSelectionStore()
 
-        store.commitSuccessfulOutput(selection)
+        store.recordSelection(selection)
 
         XCTAssertTrue(store.hasSelection)
         XCTAssertEqual(store.restoreCandidate(for: display), selection.rect)
     }
 
-    func testLatestSuccessfulOutputReplacesThePreviousDisplayAndCanTouchCanvasEdges() {
+    func testLatestSelectionReplacesThePreviousDisplayAndCanTouchCanvasEdges() {
         var store = LastSelectionStore()
-        store.commitSuccessfulOutput(selection)
+        store.recordSelection(selection)
         let other = DisplaySnapshot(identifier: "other", pixelWidth: 900, pixelHeight: 600, scale: 1.5)
         let full = SelectionRect(x: 0, y: 0, width: 900, height: 600)
-        store.commitSuccessfulOutput(LastSelection(display: other, rect: full))
+        store.recordSelection(LastSelection(display: other, rect: full))
 
         XCTAssertNil(store.restoreCandidate(for: display))
         XCTAssertEqual(store.restoreCandidate(for: other), full)
         let corner = SelectionRect(x: 899, y: 599, width: 1, height: 1)
-        store.commitSuccessfulOutput(LastSelection(display: other, rect: corner))
+        store.recordSelection(LastSelection(display: other, rect: corner))
         XCTAssertEqual(store.restoreCandidate(for: other), corner)
     }
 
@@ -66,15 +66,15 @@ final class LastSelectionStoreTests: XCTestCase {
         ]
         for rect in invalid {
             var store = LastSelectionStore()
-            store.commitSuccessfulOutput(selection)
-            store.commitSuccessfulOutput(LastSelection(display: display, rect: rect))
+            store.recordSelection(selection)
+            store.recordSelection(LastSelection(display: display, rect: rect))
             XCTAssertEqual(store.restoreCandidate(for: display), selection.rect, "Rejected rectangle: \(rect)")
         }
     }
 
     func testInvalidDisplayCannotReplaceAValidCandidate() {
         var store = LastSelectionStore()
-        store.commitSuccessfulOutput(selection)
+        store.recordSelection(selection)
         var invalid = [
             DisplaySnapshot(identifier: "", pixelWidth: 3_840, pixelHeight: 2_160, scale: 2),
             DisplaySnapshot(identifier: "main", pixelWidth: 0, pixelHeight: 2_160, scale: 2),
@@ -84,7 +84,7 @@ final class LastSelectionStoreTests: XCTestCase {
             invalid.append(DisplaySnapshot(identifier: "main", pixelWidth: 3_840, pixelHeight: 2_160, scale: scale))
         }
         for snapshot in invalid {
-            store.commitSuccessfulOutput(LastSelection(display: snapshot, rect: selection.rect))
+            store.recordSelection(LastSelection(display: snapshot, rect: selection.rect))
             XCTAssertNil(store.restoreCandidate(for: snapshot))
             XCTAssertEqual(store.restoreCandidate(for: display), selection.rect)
         }
@@ -92,7 +92,7 @@ final class LastSelectionStoreTests: XCTestCase {
 
     func testDisplayIdentityResolutionOrScaleChangeDisablesRestore() {
         var store = LastSelectionStore()
-        store.commitSuccessfulOutput(selection)
+        store.recordSelection(selection)
 
         XCTAssertNil(store.restoreCandidate(for: DisplaySnapshot(
             identifier: "display-other", pixelWidth: 3_840, pixelHeight: 2_160, scale: 2
@@ -109,31 +109,19 @@ final class LastSelectionStoreTests: XCTestCase {
         XCTAssertEqual(store.restoreCandidate(for: display), selection.rect)
     }
 
-    func testFailedOrCancelledOutputDoesNotReplaceThePreviousCandidate() {
-        var store = LastSelectionStore()
-        store.recordOutput(.cancelled)
-        store.recordOutput(.failed)
-        XCTAssertFalse(store.hasSelection)
-        store.recordOutput(.succeeded(selection))
-        store.recordOutput(.failed)
-        XCTAssertEqual(store.restoreCandidate(for: display), selection.rect)
-        store.recordOutput(.cancelled)
-        XCTAssertEqual(store.restoreCandidate(for: display), selection.rect)
-    }
-
     func testClearRemovesTheRecordAndAllowsANewCommit() {
         var store = LastSelectionStore()
-        store.commitSuccessfulOutput(selection)
+        store.recordSelection(selection)
         store.clear()
         XCTAssertFalse(store.hasSelection)
         XCTAssertNil(store.restoreCandidate(for: display))
-        store.commitSuccessfulOutput(selection)
+        store.recordSelection(selection)
         XCTAssertEqual(store.restoreCandidate(for: display), selection.rect)
     }
 
     func testNewStoreDoesNotInheritThePreviousRun() {
         var firstRun = LastSelectionStore()
-        firstRun.commitSuccessfulOutput(selection)
+        firstRun.recordSelection(selection)
 
         let nextRun = LastSelectionStore()
 

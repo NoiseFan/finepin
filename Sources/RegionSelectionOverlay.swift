@@ -80,6 +80,7 @@ final class SelectionOverlayView: NSView {
     private var magnifierZoom = MagnifierZoom()
     private var magnifierSample: MagnifierSampler.Sample?
     private var magnifierPlacement: MagnifierPlacement?
+    private var magnifierPointer: CGPoint?
     var onPin: (() -> Void)?
     var pinMode: PinMode = .still {
         didSet {
@@ -111,10 +112,12 @@ final class SelectionOverlayView: NSView {
     }
     private lazy var styles = ShapeStyleControls(compact: true) { [weak self] in self?.canvas?.setStyle($0) }
     private(set) var canvas: EditorCanvas?
+    var initialStyles = ShapeMarkup()
+    var currentStyles: ShapeMarkup { canvas?.document?.markup.stylesOnly ?? initialStyles }
     var selectedPixels: CGRect? {
         didSet {
-            if let selectedPixels {
-                sizeControl.show(selectedPixels.size, newSelection: !adjustingSelection)
+            if selectedPixels != nil, let selection {
+                sizeControl.show(selection.size, newSelection: !adjustingSelection)
                 if showsRegionToolbar { updateToolbar() }
             }
         }
@@ -181,13 +184,13 @@ final class SelectionOverlayView: NSView {
         return true
     }
 
-    private func commitSize(_ axis: SelectionSize.Axis, value: Int) {
-        guard let pixels = selectedPixels, showsRegionToolbar, !adjustingSelection, !waitingForPin,
-              let next = sizeControl.state.resizing(pixels, axis: axis, value: value, image: imageSize),
-              next != pixels else { return }
+    private func commitSize(_ axis: SelectionSize.Axis, value: CGFloat) {
+        guard selectedPixels != nil, let selection, showsRegionToolbar, !adjustingSelection, !waitingForPin,
+              let next = sizeControl.state.resizing(selection, axis: axis, value: value, in: bounds),
+              next != selection, SelectionSize.pixels(for: next, in: bounds, image: imageSize) != nil else { return }
         applyingSize = true
         defer { applyingSize = false }
-        onAdjustSelection?(SelectionSize.points(for: next, in: bounds, image: imageSize))
+        onAdjustSelection?(next, .committed)
     }
 
     /// Freeze after startup checks. Keep the primary controls and the original
@@ -230,6 +233,7 @@ final class SelectionOverlayView: NSView {
                 canvas.embedded = true
                 canvas.document = EditorDocument(crop: crop, scale: pixelScale,
                                                  mosaic: MosaicSource(image: image), offset: selectedPixels.origin)
+                canvas.document?.markup = initialStyles
                 canvas.textBoard = board
                 if tool != .rectangle { canvas.select(tool) }
                 styles.tracking = { [weak canvas] in canvas?.styleTracking($0) }
@@ -302,12 +306,24 @@ final class SelectionOverlayView: NSView {
             needsLayout = true
         }
     }
-    var magnifierVisible = true { didSet { needsDisplay = true } }
+    private enum MagnifierMode { case visible, emptyShift, hidden }
+    private var magnifierMode = MagnifierMode.visible {
+        didSet {
+            if !magnifierVisible {
+                magnifierSample = nil
+                magnifierPlacement = nil
+                magnifierPointer = nil
+            }
+            needsDisplay = true
+        }
+    }
+    var magnifierVisible: Bool { magnifierMode == .visible }
     var selection: CGRect? {
         didSet {
             needsDisplay = true
             if oldValue != selection, scrollMessage != nil { showScrollMessage(nil) }
             if oldValue != selection, !adjustingSelection, let canvas {
+                initialStyles = currentStyles
                 canvas.removeFromSuperview()
                 styles.removeFromSuperview()
                 self.canvas = nil
@@ -436,10 +452,7 @@ final class SelectionOverlayView: NSView {
             dirtyRect.fill(using: .copy)
             NSColor.black.withAlphaComponent(0.01).setFill()
             selection.fill(using: .copy)
-            NSColor.white.setStroke()
-            let path = NSBezierPath(rect: selection)
-            path.lineWidth = 2
-            path.stroke()
+            drawSelectionBorder(in: selection)
             return
         }
         if let previewImage {
@@ -469,21 +482,6 @@ final class SelectionOverlayView: NSView {
             dirtyRect.fill(using: .sourceOver)
         }
 
-        if showsWaitingHint {
-            let hint = String(localized: "capture.shortcut.hint")
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-                .foregroundColor: NSColor.white
-            ]
-            if let layout = Self.shortcutHintLayout(text: hint, bounds: bounds, attributes: attributes) {
-                NSColor.black.withAlphaComponent(0.72).setFill()
-                layout.backgroundRect.fill(using: .sourceOver)
-                (hint as NSString).draw(with: layout.textRect,
-                                        options: [.usesLineFragmentOrigin, .usesFontLeading],
-                                        attributes: attributes)
-            }
-        }
-
         if (windowSelectionMode && selection == nil) || previewImage != nil {
             for rect in selectedWindowRects {
                 NSColor.systemGreen.setStroke()
@@ -510,43 +508,10 @@ final class SelectionOverlayView: NSView {
             }
         }
 
-        if magnifierVisible, let sample = magnifierSample, let placement = magnifierPlacement {
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(rect: placement.frame).addClip()
-            let image = NSImage(cgImage: sample.patch,
-                                size: CGSize(width: 120, height: 120))
-            image.draw(in: placement.frame.offsetBy(dx: -placement.drawingOrigin.x,
-                                                     dy: -placement.drawingOrigin.y),
-                       from: .zero, operation: .copy, fraction: 1)
-            NSGraphicsContext.restoreGraphicsState()
-            NSColor.systemBlue.setStroke()
-            let border = NSBezierPath(rect: placement.frame)
-            border.lineWidth = 2
-            border.stroke()
-            let cell = CGFloat(120 / max(sample.patch.width, 1))
-            let crosshair = CGPoint(x: placement.frame.minX + placement.drawingOrigin.x
-                                      + sample.centerCell.x * cell + cell / 2,
-                                    y: placement.frame.minY + placement.drawingOrigin.y
-                                      + sample.centerCell.y * cell + cell / 2)
-            NSColor.systemBlue.setStroke()
-            let cross = NSBezierPath()
-            cross.move(to: CGPoint(x: crosshair.x - 8, y: crosshair.y))
-            cross.line(to: CGPoint(x: crosshair.x + 8, y: crosshair.y))
-            cross.move(to: CGPoint(x: crosshair.x, y: crosshair.y - 8))
-            cross.line(to: CGPoint(x: crosshair.x, y: crosshair.y + 8))
-            cross.lineWidth = 2
-            cross.stroke()
-            if let color = sample.colorHex {
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
-                    .foregroundColor: NSColor.white
-                ]
-                let badge = CGRect(x: placement.frame.minX + 6,
-                                   y: placement.frame.minY + 6,
-                                   width: 76, height: 18)
-                NSColor.black.withAlphaComponent(0.75).setFill()
-                badge.fill(using: .sourceOver)
-                (color as NSString).draw(in: badge, withAttributes: attrs)
+        if isWaitingForCapture {
+            if showsWaitingHint { drawShortcutHint() }
+            if let sample = magnifierSample, let placement = magnifierPlacement {
+                drawMagnifier(sample, placement: placement)
             }
         }
 
@@ -555,61 +520,166 @@ final class SelectionOverlayView: NSView {
         NSBezierPath(rect: selection).addClip()
         NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
         NSGraphicsContext.restoreGraphicsState()
-        NSColor.white.setStroke()
-        let path = NSBezierPath(rect: selection)
-        path.lineWidth = 2
-        path.stroke()
-        drawSelectionHandles(in: selection)
+        drawSelectionBorder(in: selection)
     }
 
-    static func shortcutHintLayout(text: String,
-                                   bounds: CGRect,
-                                   attributes: [NSAttributedString.Key: Any]) -> ShortcutHintLayout? {
-        let horizontalInset: CGFloat = 24
-        let verticalInset: CGFloat = 24
-        let textPadding: CGFloat = 20
-        let maximumTextWidth = bounds.width - horizontalInset * 2 - textPadding
-        let maximumTextHeight = bounds.height - verticalInset * 2 - 10
-        guard maximumTextWidth > 0, maximumTextHeight > 0 else { return nil }
-        let measured = (text as NSString).boundingRect(
-            with: CGSize(width: maximumTextWidth, height: maximumTextHeight),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: attributes
-        ).integral
-        guard measured.width > 0, measured.height > 0, measured.height <= maximumTextHeight else { return nil }
-        let textRect = CGRect(x: horizontalInset,
-                              y: horizontalInset,
-                              width: min(maximumTextWidth, measured.width),
-                              height: measured.height)
-        let backgroundRect = textRect.insetBy(dx: -10, dy: -5)
-        guard bounds.contains(backgroundRect) else { return nil }
-        return ShortcutHintLayout(textRect: textRect, backgroundRect: backgroundRect)
+    private var acceptsMagnifierInput: Bool {
+        magnifierMode != .hidden && selection == nil && !showsRegionToolbar && !isSelectionSizeDisabled
+            && previewImage == nil && selectedWindowRects.isEmpty && windowSelectionMessage == nil
+            && !waitingForPin && scrollCapture == nil
+    }
+
+    var isWaitingForCapture: Bool { magnifierVisible && acceptsMagnifierInput }
+
+    var magnifierColorHex: String? { isWaitingForCapture ? magnifierSample?.colorHex : nil }
+
+    func updateWaitingState(hasSelection: Bool, selectingMultiple: Bool) {
+        if hasSelection || windowSelectionMessage != nil {
+            magnifierMode = .hidden
+        } else {
+            magnifierMode = selectingMultiple ? .emptyShift : .visible
+        }
+        showsWaitingHint = magnifierVisible
+    }
+
+    static func refreshMagnifier(in targets: [(SelectionOverlayView, CGPoint)]) -> SelectionOverlayView? {
+        var active: SelectionOverlayView?
+        for (view, point) in targets {
+            // Shift hides the lens before the plus key arrives. Route that
+            // zoom to the pointer display without revealing or sampling it.
+            if view.magnifierMode == .emptyShift {
+                if view.acceptsMagnifierInput && NSMouseInRect(point, view.bounds, view.isFlipped) { active = view }
+            } else if view.updateMagnifier(at: point) {
+                active = view
+            }
+        }
+        return active
+    }
+
+    private static var hintSize: CGSize {
+        let chinese = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
+        return CGSize(width: chinese ? 200 : 312, height: 96)
+    }
+
+    static func shortcutHintLayout(bounds: CGRect, avoiding lens: CGRect? = nil) -> ShortcutHintLayout? {
+        let area = bounds.insetBy(dx: 14, dy: 14)
+        let scale = min(1, area.width / hintSize.width, area.height / hintSize.height)
+        guard scale >= 0.65 else { return nil }
+        let size = CGSize(width: hintSize.width * scale, height: hintSize.height * scale)
+        let frames = [area.minY, area.maxY - size.height].flatMap { y in
+            [area.minX, area.maxX - size.width].map { x in CGRect(origin: CGPoint(x: x, y: y), size: size) }
+        }
+        guard let frame = frames.first(where: { !$0.intersects(lens ?? .null) }) else { return nil }
+        return ShortcutHintLayout(textRect: frame.insetBy(dx: 10 * scale, dy: 10 * scale), backgroundRect: frame)
+    }
+
+    private func drawShortcutHint() {
+        guard let layout = Self.shortcutHintLayout(bounds: bounds, avoiding: magnifierPlacement?.frame) else { return }
+        let scale = layout.backgroundRect.height / Self.hintSize.height
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: layout.backgroundRect, xRadius: 3 * scale, yRadius: 3 * scale).fill()
+        let lines = String(localized: "capture.shortcut.hint").components(separatedBy: "\n")
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 16 * scale),
+            .foregroundColor: NSColor(white: 245 / 255, alpha: 1)
+        ]
+        for (index, line) in lines.enumerated() {
+            let row = CGRect(x: layout.textRect.minX, y: layout.textRect.maxY - CGFloat(index + 1) * 19 * scale,
+                             width: layout.textRect.width, height: 19 * scale)
+            (line as NSString).draw(in: row, withAttributes: attributes)
+        }
+    }
+
+    private func drawMagnifier(_ sample: MagnifierSampler.Sample, placement: MagnifierPlacement) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.clip(to: placement.frame)
+        let lens = placement.lens
+        let blue = NSColor(srgbRed: 0, green: 119 / 255, blue: 246 / 255, alpha: 1)
+        let dark = NSColor(white: 34 / 255, alpha: 1)
+        c.setFillColor(dark.cgColor)
+        c.fill(lens)
+        c.interpolationQuality = .none
+        c.draw(sample.patch, in: sample.patchFrame(in: lens, zoom: magnifierZoom))
+        c.setStrokeColor(blue.cgColor)
+        c.stroke(lens.insetBy(dx: 1, dy: 1), width: 2)
+        let center = CGRect(x: lens.midX - 2, y: lens.midY - 2, width: 4, height: 4)
+        c.setFillColor(blue.withAlphaComponent(0.12).cgColor)
+        for edge in [lens.minX + 1, center.maxX] {
+            c.fill(CGRect(x: edge, y: center.minY, width: 61, height: 4))
+        }
+        for edge in [lens.minY + 1, center.maxY] {
+            c.fill(CGRect(x: center.minX, y: edge, width: 4, height: 61))
+        }
+        c.stroke(center.insetBy(dx: 0.25, dy: 0.25), width: 0.5)
+        guard let hex = sample.colorHex else { return }
+        let label = "\(hex.prefix(3)) \(hex.dropFirst(3).prefix(2)) \(hex.suffix(2))" as NSString
+        let badge = CGRect(x: lens.minX + 1, y: lens.minY + 1, width: 50, height: 14)
+        c.setFillColor(dark.cgColor)
+        c.fill(badge)
+        c.stroke(badge.insetBy(dx: 0.5, dy: 0.5), width: 1)
+        let font = NSFont.systemFont(ofSize: 10)
+        let size = label.size(withAttributes: [.font: font])
+        let factor = min(1, 48 / size.width, 12 / size.height)
+        let origin = CGPoint(x: badge.midX - size.width * factor / 2, y: badge.midY - size.height * factor / 2)
+        label.draw(at: origin, withAttributes: [.font: NSFont.systemFont(ofSize: 10 * factor), .foregroundColor: NSColor.white])
     }
 
 #if DEBUG
     static func validateShortcutHintLayout() {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        assert(shortcutHintLayout(text: "Press F for full screen · R to restore last region",
-                                  bounds: CGRect(x: 0, y: 0, width: 25, height: 29),
-                                  attributes: attributes) == nil)
-        assert(shortcutHintLayout(text: String(localized: "capture.shortcut.hint"),
-                                  bounds: CGRect(x: 0, y: 0, width: 240, height: 180),
-                                  attributes: attributes) != nil)
+        assert(shortcutHintLayout(bounds: CGRect(x: 0, y: 0, width: 25, height: 29)) == nil)
+        assert(shortcutHintLayout(bounds: CGRect(x: 0, y: 0, width: 240, height: 180)) != nil)
     }
 #endif
 
     // Both field edits and handle drags preserve an existing annotation canvas.
-    var onAdjustSelection: ((CGRect) -> Void)?
+    // Adjustments keep the toolbar and live crop visible before mouse-up.
+    enum SelectionUpdate { case dragPreview, adjustmentPreview, committed }
+
+    var onAdjustSelection: ((CGRect, SelectionUpdate) -> Void)?
     private var applyingSize = false
     private var adjustment: SelectionSize.Adjustment?
     var adjustingSelection: Bool { applyingSize || adjustment != nil }
 
+    private func drawSelectionBorder(in rect: CGRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        sizeControl.drawOutline(in: rect, context: context)
+        guard showsRegionToolbar, selectedPixels != nil else { return }
+        sizeControl.drawHandles(in: rect, context: context)
+    }
+
+    // The overlay already painted the corners below the canvas. Repaint
+    // over committed marks, never over a moving preview or a control ring.
     func drawSelectionHandles(in rect: CGRect) {
-        guard showsRegionToolbar, selectedPixels != nil, let context = NSGraphicsContext.current?.cgContext else { return }
-        sizeControl.drawHandles(in: rect, context: context) { annotationHandle(at: $0, in: rect) }
+        guard showsRegionToolbar, selectedPixels != nil, let canvas, !canvas.drawing,
+              let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if let document = canvas.document, let selected = document.markup.selected,
+           !document.markup.marks[selected].hiddenByCrop(document.size), let viewport = canvas.viewport {
+            // Protect the full six-point hit area plus the fringe of an
+            // antialiased device pixel, independent of the annotation style.
+            let hitRadius: CGFloat = 6
+            let pixel = context.convertToUserSpace(CGSize(width: 1, height: 1))
+            let radius = hitRadius + hypot(pixel.width, pixel.height)
+            let visible = rect.intersection(viewport.frame)
+            context.clip(to: rect)
+            for (point, _) in document.markup.marks[selected].handles {
+                let center = CGPoint(x: viewport.frame.minX + point.x * viewport.scale,
+                                     y: viewport.frame.maxY - point.y * viewport.scale)
+                let dx = max(0, visible.minX - center.x, center.x - visible.maxX)
+                let dy = max(0, visible.minY - center.y, center.y - visible.maxY)
+                guard hypot(dx, dy) < hitRadius else { continue }
+                let disk = CGRect(origin: center, size: .zero).insetBy(dx: -radius, dy: -radius)
+                guard disk.intersects(rect), !rect.insetBy(dx: 2, dy: 2).contains(disk) else { continue }
+                // Intersect holes one at a time so overlapping circles stay excluded.
+                context.addRect(rect)
+                context.addEllipse(in: disk)
+                context.clip(using: .evenOdd)
+            }
+        }
+        sizeControl.drawHandles(in: rect, context: context)
     }
 
     private func annotationHandle(at point: CGPoint, in rect: CGRect) -> Bool {
@@ -629,10 +699,10 @@ final class SelectionOverlayView: NSView {
         return annotationHandle(at: local, in: selection) ? canvas : self
     }
 
-    private func adjust(to point: CGPoint) {
+    private func adjust(to point: CGPoint, update: SelectionUpdate) {
         guard let adjustment,
               let next = sizeControl.state.adjusted(adjustment, to: point, in: bounds, image: imageSize) else { return }
-        onAdjustSelection?(next)
+        onAdjustSelection?(next, update)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -654,14 +724,17 @@ final class SelectionOverlayView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard !isSelectionSizeDisabled else { return }
-        if adjustingSelection { adjust(to: convert(event.locationInWindow, from: nil)); return }
+        if adjustingSelection {
+            adjust(to: convert(event.locationInWindow, from: nil), update: .adjustmentPreview)
+            return
+        }
         onPointerMove(convert(event.locationInWindow, from: nil))
     }
 
     override func mouseUp(with event: NSEvent) {
         guard !isSelectionSizeDisabled else { return }
         if adjustingSelection {
-            adjust(to: convert(event.locationInWindow, from: nil))
+            adjust(to: convert(event.locationInWindow, from: nil), update: .committed)
             adjustment = nil
             updateToolbar()
             window?.makeFirstResponder(canvas ?? self)
@@ -720,7 +793,7 @@ final class SelectionOverlayView: NSView {
         }
         if let adjustment {
             if event.keyCode == 53 {
-                onAdjustSelection?(adjustment.selection)
+                onAdjustSelection?(adjustment.selection, .adjustmentPreview)
                 self.adjustment = nil
                 updateToolbar()
                 window?.makeFirstResponder(canvas ?? self)
@@ -744,11 +817,11 @@ final class SelectionOverlayView: NSView {
         case 15 where modifiers.isEmpty:
             onRestore(event)
         case 24 where modifiers.isEmpty || modifiers == .shift:
-            onZoomIn()
+            if isWaitingForCapture || (modifiers == .shift && acceptsMagnifierInput) { onZoomIn() }
         case 27 where modifiers.isEmpty:
-            onZoomOut()
+            if isWaitingForCapture { onZoomOut() }
         case 8 where modifiers.isEmpty:
-            onCopyColor()
+            if isWaitingForCapture { onCopyColor() }
         case 36, 76:
             onOutput(.copy)
         case 8 where modifiers == .command:
@@ -762,13 +835,16 @@ final class SelectionOverlayView: NSView {
         }
     }
 
-    func updateMagnifier(at point: CGPoint) {
-        guard magnifierVisible, let magnifierSampler else { return }
+    @discardableResult
+    func updateMagnifier(at point: CGPoint) -> Bool {
+        guard isWaitingForCapture, let magnifierSampler else { return false }
         magnifierSample = magnifierSampler.sample(at: point, in: bounds, zoom: magnifierZoom)
+        magnifierPointer = magnifierSample == nil ? nil : point
         magnifierPlacement = magnifierSample.flatMap { _ in
             MagnifierPlacement(pointer: point, canvas: bounds, selection: selection)
         }
         needsDisplay = true
+        return magnifierSample != nil
     }
 
 #if DEBUG
@@ -794,21 +870,15 @@ final class SelectionOverlayView: NSView {
 
     func changeMagnifierZoom(increasing: Bool) {
         magnifierZoom = increasing ? magnifierZoom.zoomIn() : magnifierZoom.zoomOut()
-        if let eventPoint = window?.mouseLocationOutsideOfEventStream {
-            updateMagnifier(at: convert(eventPoint, from: nil))
-        }
+        if let magnifierPointer { updateMagnifier(at: magnifierPointer) }
     }
 
     func setMagnifierVisible(_ visible: Bool) {
-        magnifierVisible = visible
-        if !visible {
-            magnifierSample = nil
-            magnifierPlacement = nil
-        }
+        magnifierMode = visible ? .visible : .hidden
     }
 
     @MainActor
     func copyMagnifierColor(to pasteboard: NSPasteboard) -> Bool {
-        MagnifierSampler.copyColor(magnifierSample?.colorHex, to: pasteboard)
+        MagnifierSampler.copyColor(magnifierColorHex, to: pasteboard)
     }
 }
