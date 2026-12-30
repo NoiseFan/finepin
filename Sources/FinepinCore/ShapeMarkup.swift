@@ -2,7 +2,9 @@ import CoreGraphics
 import Foundation
 
 struct ShapeStyle: Codable, Equatable {
-    static let palette = [0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x007AFF, 0xAF52DE, 0x000000, 0xFFFFFF]
+    static let palette = [0xFF4A4D, 0xFF9349, 0xFFD64B, 0x1DCF69, 0x008EF7, 0xDD3AE8, 0x000000, 0xFFFFFF]
+    // Old histories used this tint for missing tool styles and for colorless mosaic payloads.
+    static let legacyRed = 0xFF3B30
     var rgb = palette[0]
     var width = 4
     var valid: Bool { (0...0xFFFFFF).contains(rgb) && (1...9999).contains(width) }
@@ -35,7 +37,7 @@ struct ShapeMark: Codable, Equatable {
 
     init(mosaic rect: CGRect, block: Int) {
         geometry = .mosaic(rect)
-        style = ShapeStyle(width: block)
+        style = ShapeStyle(rgb: ShapeStyle.legacyRed, width: block)
     }
 
     init(arrow: ArrowGeometry, style: ShapeStyle) {
@@ -203,7 +205,7 @@ struct ShapeMarkup {
             switch tool {
             case .arrow: arrowStyle
             case .text: textStyle
-            case .mosaic: ShapeStyle(width: mosaicBlock)
+            case .mosaic: ShapeStyle(rgb: ShapeStyle.legacyRed, width: mosaicBlock)
             default: rectangleStyle
             }
         }
@@ -228,6 +230,9 @@ struct ShapeMarkup {
         let invalid = AnnotationHandoff.ValidationError.invalidHistory
         guard let rgb = Int(tint.dropFirst(), radix: 16) else { throw invalid }
         style.rgb = rgb
+        // The original empty and CGRect-only formats also lack these two fields.
+        arrowStyle.rgb = ShapeStyle.legacyRed
+        textStyle.rgb = ShapeStyle.legacyRed
         let data = history.encodedAnnotations
         if data.isEmpty {
             guard history.undoCount == 0, history.redoCount == 0 else { throw invalid }
@@ -245,8 +250,8 @@ struct ShapeMarkup {
             let payload = try decoder.decode(Payload.self, from: data)
             changes = payload.changes
             rectangleStyle = payload.style
-            arrowStyle = payload.arrowStyle ?? ShapeStyle()
-            textStyle = payload.textStyle ?? ShapeStyle(width: 24)
+            if let arrow = payload.arrowStyle { arrowStyle = arrow }
+            if let text = payload.textStyle { textStyle = text }
             mosaicBlock = payload.mosaicBlock ?? MosaicSource.initialSize
             tool = payload.tool ?? .rectangle
             guard rectangleStyle.valid, arrowStyle.valid, textStyle.valid, (8...144).contains(textStyle.width),

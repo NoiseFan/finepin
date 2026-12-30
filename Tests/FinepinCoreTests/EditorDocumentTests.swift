@@ -66,9 +66,10 @@ struct EditorDocumentTests {
                                             draft: nil, style: .init(tool: .rectangle, colorHex: "#FF3B30", fontSize: 16),
                                             focus: .canvas)
         var doc = try EditorDocument(source: input, accepted: handoff)
-        try check(doc, first: true, second: false)
+        let legacyRed: [UInt8] = [255, 59, 48, 255]
+        try check(doc, first: true, second: false, ink: legacyRed)
         doc.redo()
-        try check(doc, first: true, second: true)
+        try check(doc, first: true, second: true, ink: legacyRed)
     }
 
     @Test func aspectFitMapsBottomLeftViewToTopLeftPixels() {
@@ -79,17 +80,18 @@ struct EditorDocumentTests {
         #expect(viewport.pixel(at: CGPoint(x: -1, y: 50)) == CGPoint(x: 0, y: 400))
     }
 
-    private func check(_ doc: EditorDocument, first: Bool, second: Bool) throws {
+    private func check(_ doc: EditorDocument, first: Bool, second: Bool, ink: [UInt8] = [255, 74, 77, 255]) throws {
         let image = try #require(doc.renderedImage())
         let provider = try #require(image.dataProvider)
         let data = try #require(provider.data) as Data
         #expect(image.width == 180 && image.height == 112)
-        func marked(_ x: Int, _ y: Int) -> Bool {
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] {
             let offset = y * image.bytesPerRow + x * 4
-            return data[offset] == 255 && data[offset + 1] == 59 && data[offset + 2] == 48 && data[offset + 3] == 255
+            return Array(data[offset..<(offset + 4)])
         }
-        #expect(marked(30, 8) == first)
-        #expect(marked(90, 64) == second)
-        #expect(!marked(30, 18))
+        let paper: [UInt8] = [255, 255, 255, 255]
+        #expect(pixel(30, 8) == (first ? ink : paper))
+        #expect(pixel(90, 64) == (second ? ink : paper))
+        #expect(pixel(30, 18) == paper)
     }
 }

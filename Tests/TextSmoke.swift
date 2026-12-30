@@ -20,14 +20,14 @@ extension RegionToolbarSmoke {
         input.insertText(value, replacementRange: input.selectedRange())
         input.setSelectedRange(NSRange(location: 1, length: 2))
         let stylePanel = quick.subviews.compactMap { $0 as? ShapeStyleControls }.first!
-        let blue = stylePanel.subviews.compactMap { $0 as? NSButton }.first { $0.tag == 0x007AFF }!
+        let blue = stylePanel.subviews.compactMap { $0 as? NSButton }.first { $0.tag == 0x008EF7 }!
         blue.performClick(nil)
         guard let dial = stylePanel.subviews.first(where: { $0.accessibilityIdentifier() == "text.width" }) else {
             throw Failure("no text size dial")
         }
         _ = dial.accessibilityPerformIncrement()
         _ = dial.accessibilityPerformIncrement()
-        guard input.style == ShapeStyle(rgb: 0x007AFF, width: 26), input.window?.firstResponder === input,
+        guard input.style == ShapeStyle(rgb: 0x008EF7, width: 26), input.window?.firstResponder === input,
               input.selectedRange() == NSRange(location: 1, length: 2) else { throw Failure("style lost text selection") }
         try capturePreview(quick, key: "FINEPIN_TEXT_PREVIEW")
         if interactive {
