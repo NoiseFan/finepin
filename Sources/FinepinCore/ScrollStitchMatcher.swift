@@ -93,16 +93,51 @@ enum ScrollStitchMatcher {
         let body = top..<(current.height - bottom)
         guard body.count >= max(16, current.height / 3) else { return nil }
 
-        // Accept at most half a body of motion. Shorter matches still veto
-        // ambiguous or reverse movement, even outside the acceptance window.
+        // An upward scroll can expose a short matching suffix even when a
+        // repeated section offers a much longer downward alignment.
         guard let forward = alignments(current, after: previous, body: body),
               forward.count == 1, let shift = forward.first, shift * 2 <= body.count,
-              alignments(previous, after: current, body: body)?.isEmpty == true else { return nil }
+              !hasReverseOverlap(previous, current, body: body) else { return nil }
         let overlap = top..<(body.upperBound - shift)
         let band = overlap.count * 2 / 5
         guard hasMotion(previous, current, in: overlap.prefix(band)),
               hasMotion(previous, current, in: overlap.suffix(band)) else { return nil }
         return Match(displacement: shift, overlap: overlap)
+    }
+
+    /// Equal edges may contain both fixed bars and repeated body rows. Search
+    /// the whole viewport for reverse shifts. For each shift, compare every
+    /// row that must overlap even with both edges trimmed. Extend that interval
+    /// into the equal edges as needed to include two distinct moving rows from
+    /// either end. This also covers a real bar hidden inside a longer equal edge.
+    private static func hasReverseOverlap(_ old: ScrollStitchFrame, _ new: ScrollStitchFrame,
+                                          body: Range<Int>) -> Bool {
+        let start = body.lowerBound
+        let last = body.upperBound - 1
+        let leading = body.first { old.rows[$0] != new.rows[$0] && old.rows[$0] != old.rows[start] }
+        let trailing = body.last { old.rows[$0] != new.rows[$0] && new.rows[$0] != new.rows[last] }
+
+        func agrees(_ range: Range<Int>, probe: Int, shift: Int) -> Bool {
+            // Test a varying row before scanning potentially long blank margins.
+            old.agreeingRows(with: new, in: probe..<(probe + 1), shift: shift) == 1 &&
+                old.agreeingRows(with: new, in: range, shift: shift) == range.count
+        }
+
+        for shift in 1..<old.height {
+            // Old row y maps to new row y + shift. The smallest possible
+            // overlap in old coordinates starts at start and ends before end.
+            let end = body.upperBound - shift
+            if let leading, leading + shift < old.height {
+                let range = start..<max(end, leading + 1)
+                if agrees(range, probe: leading, shift: shift) { return true }
+                if leading < end { continue } // Any longer overlap contains this failed span.
+            }
+            if let trailing, trailing >= shift {
+                let probe = trailing - shift
+                if agrees(min(start, probe)..<end, probe: probe, shift: shift) { return true }
+            }
+        }
+        return false
     }
 
     private static func hasMotion(_ old: ScrollStitchFrame, _ new: ScrollStitchFrame, in band: Range<Int>) -> Bool {

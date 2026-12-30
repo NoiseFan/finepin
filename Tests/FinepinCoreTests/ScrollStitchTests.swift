@@ -300,4 +300,69 @@ struct ScrollStitchTests {
         await reject(periodic(0), after: first)
         try await check(first, equals: periodic(36))
     }
+
+    private func checkReverse(_ previous: CGImage, _ incoming: CGImage) async throws {
+        let snapshot = try await accept(previous)
+        let result = await stitcher.match(incoming, against: snapshot)
+        switch result {
+        case .rejected: break
+        case .accepted(let candidate):
+            Issue.record("An upward scroll was appended as +\(candidate.height - snapshot.height) rows")
+        default: Issue.record("An upward scroll should be rejected")
+        }
+        try await check(snapshot, equals: previous)
+        guard case .unchanged = await stitcher.match(previous, against: snapshot) else {
+            Issue.record("The accepted reference must survive a reverse candidate")
+            return
+        }
+    }
+
+    @Test(arguments: [100, 120])
+    func reverseOverlapJustUnderOneThirdVetoesPeriodicAppend(period: Int) async throws {
+        func periodic(_ offset: Int) -> CGImage {
+            page { y, row in
+                row.initialize(repeating: 0xFFEE0000 + UInt32((y + offset) % period))
+            }
+        }
+        // -97 has 47 matching rows, with a misleading +3 or +23 alternative.
+        try await checkReverse(periodic(97), periodic(0))
+    }
+
+    @Test func stationaryTailCannotHideAnUpwardScroll() async throws {
+        func image(_ values: [Int]) -> CGImage {
+            page { y, row in row.initialize(repeating: 0xFFEE0000 + UInt32(values[y])) }
+        }
+        let tail = Array(0...53) + Array(0...17)
+        let previous = Array(54...71) + Array(0...53) + tail
+        let incoming = Array(0...71) + tail
+        // The full -54 overlap has 90 rows. Trimming 72 equal rows from the
+        // bottom before looking for the reverse leaves a misleading +18.
+        try await checkReverse(image(previous), image(incoming))
+    }
+
+    @Test(arguments: [0, 12])
+    func repeatedContentCanTouchARealFixedBar(footer: Int) async throws {
+        // Up 71 in the moving page. Only one row of reverse overlap survives
+        // if all 72 equal rows are treated as a footer. Down 18 is a decoy.
+        func image(_ prefix: [Int], mirrored: Bool = false) -> CGImage {
+            page(header: mirrored ? footer : 0, footer: mirrored ? 0 : footer) { y, row in
+                let index = mirrored ? 143 - y : y
+                if index >= 144 - footer { return }
+                let value = index < 72 ? prefix[index] : (index - 72) % 71 + 1
+                row.initialize(repeating: 0xFFEE0000 + UInt32(value))
+            }
+        }
+        let previous = Array(0...71)
+        let incoming = Array(18...71) + Array(100...116) + [0]
+        try await checkReverse(image(previous), image(incoming))
+        try await checkReverse(image(incoming, mirrored: true), image(previous, mirrored: true))
+    }
+
+    @Test func twoFixedBarsSupportSmallAutomaticSteps() async throws {
+        var snapshot = try await accept(page(header: 24, footer: 24))
+        for offset in [28, 56, 84] {
+            snapshot = try await accept(page(offset: offset, header: 24, footer: 24), after: snapshot)
+            try await check(snapshot, equals: page(height: 144 + offset, header: 24, footer: 24))
+        }
+    }
 }
