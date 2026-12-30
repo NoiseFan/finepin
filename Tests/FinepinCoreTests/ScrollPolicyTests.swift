@@ -18,7 +18,7 @@ struct ScrollPolicyTests {
                            position: Position? = nil) throws -> Duration {
         var total = 0
         var tick = start
-        while total < 11 {
+        while total < 6 {
             let due = policy.nextWheel(at: tick, targetIsCurrent: true, position: position)
             let wheel = try #require(due)
             try #require(wheel.points > 0)
@@ -26,7 +26,7 @@ struct ScrollPolicyTests {
             total += wheel.points
             tick += .milliseconds(17)
         }
-        try #require(total == 11)
+        try #require(total == 6)
         return tick - .milliseconds(17)
     }
 
@@ -92,7 +92,7 @@ struct ScrollPolicyTests {
     @Test(arguments: [(32.0, 80.0), (401.0, 240.6), (1_500.0, 480.0)])
     func speedCapAndBatchBudgetUsePoints(height: Double, speed: Double) throws {
         var policy = start(height: height)
-        let limit = Int(height * 0.35)
+        let limit = Int(height * 0.20)
         var total = 0
         var count = 0
         var now = Duration.zero
@@ -111,6 +111,25 @@ struct ScrollPolicyTests {
         }
         #expect(total == limit)
         #expect(policy.nextWheel(at: now, targetIsCurrent: true, position: nil) == nil)
+    }
+
+    @Test func fixedBarsLeaveAtLeastHalfOfTheMovingBodyForOverlap() throws {
+        // 1x selection, 24 px fixed header and footer. A 35% batch would
+        // be 50 pt and exceed the 48 px displacement accepted by the body.
+        var policy = start(height: 144)
+        let bodyHeight = 144 - 24 - 24
+        var total = 0
+        for frame in 0..<60 {
+            let tick = Duration.milliseconds(frame * 17)
+            guard let wheel = policy.nextWheel(at: tick, targetIsCurrent: true, position: nil) else { break }
+            total += wheel.points
+            policy.didPost(wheel, at: tick)
+        }
+        #expect(total == 28)
+        #expect(total <= bodyHeight / 2)
+        #expect(policy.automaticObservationAfter != nil)
+        try observe(&policy, .appended, at: .seconds(1))
+        #expect(policy.nextWheel(at: .seconds(1), targetIsCurrent: true, position: nil) != nil)
     }
 
     @Test func requireFreshObservationAndNeverCatchUpAfterSlowMatch() throws {
@@ -171,6 +190,19 @@ struct ScrollPolicyTests {
         #expect(!policy.menuOpen)
         #expect(policy.forwardManualWheel(insideSelection: true, vertical: true, at: .seconds(1)) == false)
         #expect(policy.beginOutput(.copy) == true)
+    }
+
+    @Test func movementDuringFinalMatchInvalidatesPriorBottomConfirmation() throws {
+        var policy = start()
+        #expect(policy.nextWheel(at: .zero, targetIsCurrent: true, position: bottom) == nil)
+        try observe(&policy, .unchanged, at: .seconds(1), position: bottom)
+        let ticket = policy.beginMatch(observedAt: .seconds(2), now: .seconds(2), position: bottom)
+        let match = try #require(ticket)
+        let moved = Position(value: 0.5, maximum: 1)
+        #expect(policy.nextWheel(at: .milliseconds(2_100), targetIsCurrent: true, position: moved) == nil)
+        policy.resolve(.unchanged, for: match, at: .milliseconds(2_200))
+        #expect(policy.phase == .capturing)
+        #expect(policy.nextWheel(at: .milliseconds(2_300), targetIsCurrent: true, position: moved) != nil)
     }
 
     @Test func bottomWaitsForRecoveryThenStableTailAndTakesPriorityOverStall() throws {
@@ -262,7 +294,7 @@ extension ScrollPolicyTests {
     }
 
     @Test func sixtyHertzTimerWithJitterDoesNotLoseEveryOtherTick() throws {
-        var policy = start(height: 2_000)
+        var policy = start(height: 2_400)
         var distance = 0
         for frame in 0..<60 {
             let tick = Duration.nanoseconds(16_666_667 * frame) + .milliseconds(frame % 2 * 2)
@@ -323,14 +355,36 @@ extension ScrollPolicyTests {
         #expect(recovered.forwardManualWheel(insideSelection: true, vertical: true, at: .seconds(11)) == true)
     }
 
-    @Test func manualRejectionPreservesReferenceAndAllowsOutputWhilePaused() throws {
-        var policy = start(.manual)
-        let changed = try observe(&policy, .rejected, at: .seconds(1))
-        #expect(!changed && policy.needsRollback && policy.canOutput && !policy.canToggle)
-        let accepted = try observe(&policy, .appended, at: .seconds(2))
-        #expect(accepted && !policy.needsRollback)
-        try observe(&policy, .rejected, at: .seconds(3))
-        #expect(policy.beginOutput(.editor) == true)
+    // SCROLL-05, 15, 17
+    @Test(arguments: ScrollMode.allCases,
+          [ScrollPolicy.Stitch.appended, .appendedAtLimit, .imageLimit, .rejected])
+    func rollbackRequiresTheReliableReferenceBeforeAcceptingNewContent(
+        initial: ScrollMode, candidate: ScrollPolicy.Stitch
+    ) throws {
+        var policy = start(initial)
+        if initial == .automatic {
+            try batch(&policy, .rejected, at: .seconds(1))
+            for second in 2...4 { try observe(&policy, .rejected, at: .seconds(second)) }
+        } else {
+            let changed = try observe(&policy, .rejected, at: .seconds(4))
+            #expect(!changed)
+        }
+        try #require(policy.mode == .manual && policy.needsRollback)
+        #expect(policy.forwardManualWheel(insideSelection: true, vertical: true, at: .seconds(5)) == true)
+        let committed = try observe(&policy, candidate, at: .seconds(6), position: bottom)
+        #expect(!committed)
+        #expect(policy.phase == .capturing && policy.needsRollback)
+        #expect(policy.canOutput && !policy.canToggle)
+        var output = policy
+        #expect(output.beginOutput(.editor) == true)
+        var cancelled = policy
+        cancelled.cancel()
+        #expect(cancelled.phase == .cancelled && !cancelled.canOutput)
+        try #require(policy.isCapturing)
+        let returned = try observe(&policy, .unchanged, at: .seconds(7))
+        #expect(!returned && !policy.needsRollback && policy.canToggle)
+        let accepted = try observe(&policy, .appended, at: .seconds(8))
+        #expect(accepted)
     }
 }
 
@@ -513,6 +567,31 @@ extension ScrollPolicyTests {
         try observe(&policy, .unchanged, at: .seconds(20), position: Position(value: 13, maximum: 20))
         #expect(policy.mode == .automatic)
         #expect(policy.takeNotice() == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func movementWhileWaitingOrMatchingSurvivesUnreadableFramePosition(duringMatch: Bool) throws {
+        var policy = start()
+        let initial = Position(value: 0, maximum: 1)
+        for index in 1...3 { try batch(&policy, .unchanged, at: .seconds(index), position: initial) }
+        _ = try postBatch(&policy, at: .milliseconds(3_800), position: initial)
+        let moved = Position(value: 0.5, maximum: 1)
+        if !duringMatch {
+            #expect(policy.nextWheel(at: .milliseconds(3_990), targetIsCurrent: true, position: moved) == nil)
+        }
+        let ticket = policy.beginMatch(observedAt: .seconds(4), now: .seconds(4), position: nil)
+        let match = try #require(ticket)
+        if duringMatch {
+            #expect(policy.nextWheel(at: .milliseconds(4_010), targetIsCurrent: true, position: moved) == nil)
+        }
+        policy.resolve(.unchanged, for: match, at: .milliseconds(4_020))
+        #expect(policy.mode == .automatic)
+        #expect(policy.takeNotice() == nil)
+        try #require(policy.mode == .automatic)
+        for index in 5...7 { try batch(&policy, .unchanged, at: .seconds(index)) }
+        #expect(policy.mode == .automatic)
+        try batch(&policy, .unchanged, at: .seconds(8))
+        #expect(policy.takeNotice() == .stalled)
     }
 
     @Test func proposedInputAndInPlaceRecoveryDoNotStartStallTimer() throws {
