@@ -89,19 +89,41 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
         return isDisabled || hit === unit ? self : hit
     }
 
-    func drawHandles(in rect: CGRect, context: CGContext, obscured: (CGPoint) -> Bool = { _ in false }) {
+    private static let outlineColor = NSColor(srgbRed: 0, green: 119 / 255, blue: 246 / 255, alpha: 1).cgColor
+
+    func drawOutline(in rect: CGRect, context: CGContext) {
+        guard !rect.isEmpty else { return }
         context.saveGState()
         defer { context.restoreGState() }
-        context.setFillColor(gray: 1, alpha: 1)
-        context.setStrokeColor(gray: 0, alpha: 0.6)
-        context.setLineWidth(1)
-        for handle in state.handles {
-            let center = handle.point(in: rect)
-            if obscured(center) { continue }
-            let circle = CGRect(origin: center, size: .zero).insetBy(dx: -4, dy: -4)
-            context.fillEllipse(in: circle)
-            context.strokeEllipse(in: circle)
+        context.setStrokeColor(Self.outlineColor)
+        context.setLineJoin(.miter)
+        context.stroke(rect, width: 1)
+    }
+
+    // Visual corners scale independently on each axis. All eight resize
+    // targets, including the four unmarked midpoints, stay in SelectionSize.
+    func drawHandles(in rect: CGRect, context: CGContext, obscured: (CGPoint) -> Bool = { _ in false }) {
+        guard !isDisabled, !rect.isEmpty else { return }
+        let horizontal = min(25, rect.width / 2)
+        let vertical = min(25, rect.height / 2)
+        let corners = CGMutablePath()
+        for x in [rect.minX, rect.maxX] {
+            for y in [rect.minY, rect.maxY] {
+                let corner = CGPoint(x: x, y: y)
+                if obscured(corner) { continue }
+                corners.move(to: CGPoint(x: x == rect.minX ? x + horizontal : x - horizontal, y: y))
+                corners.addLine(to: corner)
+                corners.addLine(to: CGPoint(x: x, y: y == rect.minY ? y + vertical : y - vertical))
+            }
         }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setStrokeColor(Self.outlineColor)
+        context.setLineWidth(4)
+        context.setLineCap(.butt)
+        context.setLineJoin(.miter)
+        context.addPath(corners)
+        context.strokePath()
     }
 
     // Swallow clicks in the static label and gaps instead of starting a drag.

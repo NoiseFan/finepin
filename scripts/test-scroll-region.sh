@@ -47,7 +47,7 @@ xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx13.0" -parse-as-l
     Sources/FinepinCore/{ScrollStreamFeed,ScrollWheelRouting}.swift \
     Sources/{EditorCanvas+Text,PinControls,ScrollPreviewView,ScrollRegionPNG,SelectionSizeControl}.swift \
     Sources/{ShapeStyleControls,ShotIcons,ShotToolbar}.swift "$temp"/*.swift \
-    Tests/Showcase/{LakeScene,ScrollRegionAlbum}.swift Tests/ScrollRegionSmoke.swift \
+    Tests/Showcase/{LakeScene,ScrollRegionAlbum,SelectionOutlineChecks}.swift Tests/ScrollRegionSmoke.swift \
     -o "$app/MacOS/ScrollRegionSmoke"
 
 for language in en zh-Hans; do
