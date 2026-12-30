@@ -31,6 +31,7 @@ final class RegionCaptureController: NSObject {
     private var editor: ScreenshotEditor?
     private var pins: [ObjectIdentifier: PinWindow] = [:]
     private weak var openingPin: PinWindow?
+    private let stylePreferences: CaptureStylePreferences
     private let pinPreferences: PinPreferences
     private let makeStream: (PinSource) -> PinVideoStream
     private var sessionMode = PinMode.still
@@ -44,10 +45,12 @@ final class RegionCaptureController: NSObject {
 
     init(outputDirectory: URL = .desktopDirectory, regionClipboard: NSPasteboard = .general,
          pinPreferences: PinPreferences = PinPreferences(),
+         stylePreferences: CaptureStylePreferences = CaptureStylePreferences(),
          scrollEnvironment: ScrollRegionEnvironment = ScrollRegionEnvironment(),
          makeStream: @escaping (PinSource) -> PinVideoStream = { DisplayPinStream(source: $0) }) {
         self.scrollEnvironment = scrollEnvironment
         self.pinPreferences = pinPreferences
+        self.stylePreferences = stylePreferences
         self.makeStream = makeStream
         self.outputDirectory = outputDirectory
         self.regionClipboard = regionClipboard
@@ -171,6 +174,7 @@ final class RegionCaptureController: NSObject {
         if let firstDisplay = captured.first.flatMap({ displaySnapshots[$0.id] }) {
             captureSession.begin(display: firstDisplay)
         }
+        let styles = stylePreferences.snapshot()
         panels = captured.map { screen in
             let panel = SelectionOverlayPanel(frame: screen.frame)
             let view = SelectionOverlayView(image: screen.image,
@@ -236,6 +240,7 @@ final class RegionCaptureController: NSObject {
                     self.startScroll(on: panel)
                 }
             }
+            view.initialStyles = styles
             view.pinMode = sessionMode
             view.onPin = { [weak self, weak panel] in
                 guard let self, let panel, self.isCurrentSession(token) else { return }
@@ -917,15 +922,17 @@ final class RegionCaptureController: NSObject {
         let source: EditorSource
         do {
             if let longImage {
-                source = try EditorSource(sessionID: sessionToken, image: longImage, scale: view.pixelScale)
+                source = try EditorSource(sessionID: sessionToken, image: longImage, markup: view.currentStyles,
+                                          scale: view.pixelScale)
             } else if let bitmap = pendingWindowCapture {
-                source = try EditorSource(sessionID: sessionToken, image: bitmap.image, scale: bitmap.outputScale)
+                source = try EditorSource(sessionID: sessionToken, image: bitmap.image, markup: view.currentStyles,
+                                          scale: bitmap.outputScale)
             } else {
                 guard let selection = selectedRect, let rect = pixelRect(for: selection, in: view.bounds) else {
                     throw AnnotationHandoff.ValidationError.invalidSelection
                 }
                 source = try EditorSource(sessionID: sessionToken, image: view.image, selection: rect,
-                                          markup: view.canvas?.document?.markup ?? ShapeMarkup(),
+                                          markup: view.canvas?.document?.markup ?? view.initialStyles,
                                           scale: view.pixelScale, draft: view.canvas?.pendingText,
                                           mosaic: view.canvas?.document?.mosaic)
             }
@@ -1165,8 +1172,10 @@ extension RegionCaptureController {
             document = current
         } else {
             guard let crop = view.image.cropping(to: pixels) else { return }
-            document = EditorDocument(crop: crop, scale: view.pixelScale,
-                                      mosaic: MosaicSource(image: view.image), offset: pixels.origin)
+            var fresh = EditorDocument(crop: crop, scale: view.pixelScale,
+                                       mosaic: MosaicSource(image: view.image), offset: pixels.origin)
+            fresh.markup = view.initialStyles
+            document = fresh
         }
         let placement = PinPlacement(selection: panel.convertToScreen(area), visible: screen.visibleFrame)
         guard let source = PinSource(displayID: view.displayID, displaySize: view.bounds.size,

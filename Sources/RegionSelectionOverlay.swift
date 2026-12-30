@@ -111,6 +111,8 @@ final class SelectionOverlayView: NSView {
     }
     private lazy var styles = ShapeStyleControls(compact: true) { [weak self] in self?.canvas?.setStyle($0) }
     private(set) var canvas: EditorCanvas?
+    var initialStyles = ShapeMarkup()
+    var currentStyles: ShapeMarkup { canvas?.document?.markup.stylesOnly ?? initialStyles }
     var selectedPixels: CGRect? {
         didSet {
             if let selectedPixels {
@@ -230,6 +232,7 @@ final class SelectionOverlayView: NSView {
                 canvas.embedded = true
                 canvas.document = EditorDocument(crop: crop, scale: pixelScale,
                                                  mosaic: MosaicSource(image: image), offset: selectedPixels.origin)
+                canvas.document?.markup = initialStyles
                 canvas.textBoard = board
                 if tool != .rectangle { canvas.select(tool) }
                 styles.tracking = { [weak canvas] in canvas?.styleTracking($0) }
@@ -308,6 +311,7 @@ final class SelectionOverlayView: NSView {
             needsDisplay = true
             if oldValue != selection, scrollMessage != nil { showScrollMessage(nil) }
             if oldValue != selection, !adjustingSelection, let canvas {
+                initialStyles = currentStyles
                 canvas.removeFromSuperview()
                 styles.removeFromSuperview()
                 self.canvas = nil

@@ -1,0 +1,139 @@
+import AppKit
+
+/// A private, unordered AppKit window. Send edits directly to its NSTextView.
+/// No activation, global input or screen access. The pasteboard is private.
+@main
+@MainActor
+struct NumberInputTest {
+    struct Failure: Error { let line: Int }
+    static func check(_ value: Bool, line: Int = #line) throws {
+        if !value { throw Failure(line: line) }
+    }
+
+    static func main() async {
+        do { try await verify() } catch {
+            print("FAIL NumberInputTest.swift \(error)")
+            exit(1)
+        }
+    }
+
+    static func verify() async throws {
+        _ = NSApplication.shared
+        let suite = "dev.finepin.test.number.\(UUID())"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(line: #line) }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = CaptureStylePreferences(defaults)
+        let view = CaptureSettingsView(pinMenu: PinModeMenu(preferences: PinPreferences(defaults)),
+                                       scroll: ScrollPreferences(defaults), styles: preferences)
+        let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = view
+        defer { window.contentView = nil }
+        func find<T: NSView>(_ type: T.Type, _ id: String) throws -> T {
+            func search(_ root: NSView) -> T? {
+                if let candidate = root as? T, candidate.accessibilityIdentifier() == id { return candidate }
+                for child in root.subviews {
+                    if let found = search(child) { return found }
+                }
+                return nil
+            }
+            guard let result = search(view) else { throw Failure(line: #line) }
+            return result
+        }
+        func focus(_ field: NumberInput) throws -> NSTextView {
+            try check(window.makeFirstResponder(field))
+            guard let editor = field.currentEditor() as? NSTextView else { throw Failure(line: #line) }
+            try check(window.firstResponder === editor && !window.isVisible)
+            return editor
+        }
+        func input(_ text: String, into editor: NSTextView) {
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+        }
+        func command(_ selector: Selector, _ editor: NSTextView) {
+            editor.doCommand(by: selector)
+        }
+
+        let field = try find(NumberInput.self, "settings.rectangle.width")
+        let editor = try focus(field)
+        try check(editor.string == "4")
+        for invalid in ["12px", "-12", "1.2.3", " 5"] {
+            input(invalid, into: editor)
+            try check(editor.string == "4" && editor.selectedRange() == NSRange(location: 0, length: 1))
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        try check(board.setString("12px", forType: .string))
+        _ = editor.readSelection(from: board, type: .string)
+        try check(editor.string == "4" && editor.selectedRange() == NSRange(location: 0, length: 1))
+        board.clearContents()
+        try check(board.setString("００１２", forType: .string))
+        try check(editor.readSelection(from: board, type: .string))
+        try check(editor.string == "0012")
+        editor.selectAll(nil)
+        board.clearContents()
+        let copied = editor.writeSelection(to: board, types: editor.writablePasteboardTypes)
+        try check(copied && board.string(forType: .string) == "0012")
+        input("1", into: editor)
+        try await Task.sleep(for: .milliseconds(150))
+        input("0012.987", into: editor)
+        try await Task.sleep(for: .milliseconds(300))
+        try check(preferences.width(.rectangle) == 4)
+        try await Task.sleep(for: .milliseconds(200))
+        try check(preferences.width(.rectangle) == 12 && editor.string == "12" && window.firstResponder === editor)
+        editor.selectAll(nil)
+        editor.setMarkedText("xia", selectedRange: NSRange(location: 3, length: 0),
+                             replacementRange: editor.selectedRange())
+        editor.insertText("xx", replacementRange: editor.markedRange())
+        try check(editor.string == "12" && editor.selectedRange() == NSRange(location: 0, length: 2))
+        input("17", into: editor)
+        command(#selector(NSResponder.insertNewline(_:)), editor)
+        try check(preferences.width(.rectangle) == 17)
+        input("20", into: editor)
+        command(#selector(NSResponder.cancelOperation(_:)), editor)
+        try await Task.sleep(for: .milliseconds(450))
+        try check(field.stringValue == "17" && preferences.width(.rectangle) == 17)
+        print("PASS draft rejection and selection, debounce, truncation, Return and Escape")
+
+        let block = try find(NumberInput.self, "settings.mosaic.width")
+        let error = try find(NSTextField.self, "settings.mosaic.error")
+        let number = try focus(block)
+        input("2", into: number)
+        command(#selector(NSResponder.moveUpAndModifySelection(_:)), number)
+        try check(number.string == "12" && preferences.width(.mosaic) == 12)
+        command(#selector(NSResponder.moveUp(_:)), number)
+        try check(number.string == "13" && preferences.width(.mosaic) == 13)
+        input("65", into: number)
+        try check(window.makeFirstResponder(nil))
+        try check(error.stringValue.contains("64 px") && block.stringValue == "65" && preferences.width(.mosaic) == 13)
+        let correcting = try focus(block)
+        input("64", into: correcting)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        try check(preferences.width(.mosaic) == 64 && error.stringValue.isEmpty)
+        input("54", into: correcting)
+        view.reload()
+        try check(correcting.string == "54")
+        preferences.setWidth(32, for: .mosaic)
+        view.reload()
+        try await Task.sleep(for: .milliseconds(450))
+        try check(block.stringValue == "32" && preferences.width(.mosaic) == 32)
+        print("PASS immediate steps, invalid blur, window blur, unchanged reload and external replacement")
+
+        let arrow = try find(NumberInput.self, "settings.arrow.width")
+        let composing = try focus(arrow)
+        input("8", into: composing)
+        composing.selectAll(nil)
+        composing.setMarkedText("shi", selectedRange: NSRange(location: 3, length: 0),
+                                replacementRange: composing.selectedRange())
+        try check(composing.hasMarkedText())
+        try await Task.sleep(for: .milliseconds(450))
+        try check(preferences.width(.arrow) == 4)
+        composing.insertText("１９", replacementRange: composing.markedRange())
+        try check(composing.string == "19" && preferences.width(.arrow) == 4)
+        let green = try find(NSButton.self, "settings.arrow.green")
+        green.performClick(nil)
+        try check(arrow.currentEditor() == nil && preferences.width(.arrow) == 19 && preferences.color(.arrow) == 3)
+        try await Task.sleep(for: .milliseconds(450))
+        try check(preferences.width(.arrow) == 19 && preferences.color(.arrow) == 3 && !window.isVisible)
+        print("PASS marked input, full-width confirmation and palette focus transfer")
+    }
+}

@@ -3,3 +3,7 @@
 "settings.capture" = "Capture";
 "settings.scroll.manual" = "Manual scrolling";
 "settings.scroll.automatic" = "Automatic scrolling";
+"settings.styles" = "Default styles";
+"settings.integer.required" = "Enter an integer.";
+"settings.integer.overflow" = "The integer is too large.";
+"settings.integer.range" = "Enter an integer from %ld to %ld %@.";
