@@ -40,7 +40,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$module_cache"
 # interrupted codesign cannot leave a stale CodeResources manifest behind.
 rm -rf "$app/Contents/_CodeSignature"
 find "$app/Contents" -name '*.cstemp' -type f -delete
-xcrun swiftc -swift-version 6 -module-cache-path "$module_cache" \
+xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx13.0" -module-cache-path "$module_cache" \
     Sources/FinepinCore/*.swift Sources/*.swift \
     -o "$app/Contents/MacOS/Finepin"
 cp Info.plist "$app/Contents/"
