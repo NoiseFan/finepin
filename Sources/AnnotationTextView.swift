@@ -14,6 +14,7 @@ final class AnnotationTextView: NSTextView {
     private let storage = NSTextStorage()
     private var beforeComposition: (String, NSRange)?
     private var cancellingComposition = false
+    private(set) var guideFrame = CGRect.zero
 
     init(draft: PendingText) {
         originalID = draft.originalID
@@ -34,7 +35,6 @@ final class AnnotationTextView: NSTextView {
         drawsBackground = false
         isHorizontallyResizable = false
         isVerticallyResizable = false
-        textContainerInset = .zero
         textContainer?.lineFragmentPadding = 0
         textContainer?.widthTracksTextView = false
         textContainer?.heightTracksTextView = false
@@ -46,6 +46,31 @@ final class AnnotationTextView: NSTextView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func place(in guide: CGRect, padding: CGSize, clippedTo viewport: CGRect) {
+        let visible = guide.intersection(viewport)
+        let clipped = visible.isNull ? .zero : visible
+        guard guideFrame != guide || frame != clipped else { return }
+        guideFrame = guide
+        if textContainerInset != padding { textContainerInset = padding }
+        if frame != clipped { frame = clipped }
+        invalidateTextContainerOrigin()
+        needsDisplay = true
+    }
+
+    override var textContainerOrigin: NSPoint {
+        guard !guideFrame.isEmpty else { return super.textContainerOrigin }
+        // NSTextView rounds fractional insets. Offset the unclipped content
+        // origin in flipped view coordinates so recropping cannot shift it.
+        return CGPoint(x: textContainerInset.width + guideFrame.minX - frame.minX,
+                       y: textContainerInset.height + frame.maxY - guideFrame.maxY)
+    }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        var caret = rect
+        caret.size.width = 1
+        super.drawInsertionPoint(in: caret, color: color, turnedOn: flag)
+    }
 
     var confirmed: PendingText {
         let (text, selected) = hasMarkedText() ? beforeComposition ?? (string, selectedRange()) : (string, selectedRange())

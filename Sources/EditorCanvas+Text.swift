@@ -1,4 +1,31 @@
 import AppKit
+import CoreText
+
+private struct TextGuide {
+    static let padding = CGSize(width: 11, height: 6)
+    let frame: CGRect
+
+    init(origin: CGPoint, content: String, style: ShapeStyle, scale: CGFloat, viewport: EditorViewport) {
+        // The system font uses optical sizes. Allow for both the on-screen
+        // glyph advance and the scaled original without changing either.
+        let zoom = viewport.scale * scale
+        let layout = TextLayout(content: content, style: style, captureScale: zoom)
+        func advance(_ layout: TextLayout) -> CGFloat {
+            layout.lines.reduce(0) { max($0, CTLineGetTypographicBounds($1, nil, nil, nil)) }
+        }
+        var width = advance(layout)
+        var height = max(layout.size.height, CGFloat(layout.lines.count * style.width) * zoom * 1.2)
+        if viewport.scale != 1 {
+            let original = TextLayout(content: content, style: style, captureScale: scale)
+            width = max(width, advance(original) * viewport.scale)
+            height = max(height, original.size.height * viewport.scale)
+        }
+        let x = viewport.frame.minX + origin.x * viewport.scale
+        let top = viewport.frame.maxY - origin.y * viewport.scale
+        frame = CGRect(x: x, y: top - height, width: max(1, ceil(width)), height: height)
+            .insetBy(dx: -Self.padding.width, dy: -Self.padding.height)
+    }
+}
 
 extension EditorCanvas {
     var inputTarget: NSView { textInput ?? self }
@@ -50,14 +77,34 @@ extension EditorCanvas {
     func layoutText() {
         guard let input = textInput, let viewport, let document else { return }
         input.configure(scale: viewport.scale * document.scale)
-        let size = TextLayout(content: input.string, style: input.style, captureScale: document.scale).size
-        let x = viewport.frame.minX + input.anchor.x * viewport.scale
-        let top = viewport.frame.maxY - input.anchor.y * viewport.scale
-        let width = min(viewport.frame.maxX - x, size.width * viewport.scale)
-        let height = min(top - viewport.frame.minY, size.height * viewport.scale)
-        let frame = CGRect(x: x, y: top - height, width: width, height: height)
-        if input.frame != frame { input.frame = frame }
+        let guide = TextGuide(origin: input.anchor, content: input.string, style: input.style,
+                              scale: document.scale, viewport: viewport)
+        input.place(in: guide.frame, padding: TextGuide.padding, clippedTo: viewport.frame)
         needsDisplay = true
+    }
+
+    func drawTextGuide(in context: CGContext, viewport: EditorViewport) {
+        let frame: CGRect
+        let style: ShapeStyle
+        if let input = textInput {
+            frame = input.guideFrame
+            style = input.style
+        } else if let selected = document?.markup.selectedText, let text = selected.text {
+            style = textPreview ?? selected.style
+            frame = TextGuide(origin: text.origin, content: text.content, style: style,
+                              scale: text.scale, viewport: viewport).frame
+        } else { return }
+        guard !frame.isEmpty else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: viewport.frame)
+        context.setStrokeColor(style.color)
+        context.setAlpha(0.5)
+        context.setLineWidth(2)
+        context.setLineDash(phase: 0, lengths: [1, 2])
+        context.addPath(CGPath(roundedRect: frame.insetBy(dx: 1, dy: 1),
+                               cornerWidth: 2, cornerHeight: 2, transform: nil))
+        context.strokePath()
     }
 
     @discardableResult
