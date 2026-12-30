@@ -187,6 +187,42 @@ extension RestoreSelectionSmoke {
                 }
             }
             print("PASS region mask, window transitions, 1 pt borders, four directions, zero extents, move, resize, Escape, reopen and private copy", scale)
+            let annotated = try open()
+            try drag(annotated, from: crop.origin, to: CGPoint(x: crop.maxX, y: crop.maxY))
+            try click("tool.regionHighlight", in: annotated)
+            annotated.layout()
+            let canvas = try require(annotated.canvas, "region canvas")
+            canvas.setStyle(ShapeStyle(width: 0))
+            func event(_ kind: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+                let host = try require(annotated.window, "region window")
+                let location = canvas.convert(CGPoint(x: x, y: canvas.bounds.height - y), to: nil)
+                return try require(NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [], timestamp: 0,
+                                                      windowNumber: host.windowNumber, context: nil, eventNumber: 0,
+                                                      clickCount: 1, pressure: 1), "canvas event")
+            }
+            canvas.mouseDown(with: try event(.leftMouseDown, 40, 30))
+            canvas.mouseDragged(with: try event(.leftMouseDragged, 200, 170))
+            canvas.mouseUp(with: try event(.leftMouseUp, 200, 170))
+            try check(canvas.document?.markup.selectedHighlight?.style.width == 0)
+            try click("output.copy", in: annotated)
+            let output = try require(board.data(forType: .png), "highlight copy")
+            let pixels = try require(NSBitmapImageRep(data: output), "highlight pixels")
+            try check(controller.fixtureClosed && pixels.pixelsWide == decoded.pixelsWide && pixels.pixelsHigh == decoded.pixelsHigh)
+            try check(pixels.samplesPerPixel == 4 && pixels.bitsPerSample == 8)
+            var actual = [Int](repeating: 0, count: 4)
+            for y in 0..<pixels.pixelsHigh {
+                for x in 0..<pixels.pixelsWide {
+                    decoded.getPixel(&sample, atX: x, y: y)
+                    pixels.getPixel(&actual, atX: x, y: y)
+                    let lit = (Int(40 * scale)..<Int(200 * scale)).contains(x)
+                        && (Int(30 * scale)..<Int(170 * scale)).contains(y)
+                    for channel in 0..<3 {
+                        let expected = lit ? sample[channel] : Int((Double(sample[channel]) * 0.4).rounded())
+                        try check(abs(actual[channel] - expected) <= 1, "highlight copy mismatch \(x),\(y) \(channel)")
+                    }
+                }
+            }
+            print("PASS zero-width region highlight private Copy matches independently cropped pixels", scale)
         }
     }
 }

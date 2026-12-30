@@ -166,6 +166,27 @@ struct NumberInputTest {
         try check(preferences.width(.arrow) == 19 && preferences.color(.arrow) == 3 && !window.isVisible)
         print("PASS line width bounds, Return, invalid input and independent color")
 
+        let highlight = try find(NumberInput.self, "settings.regionHighlight.width")
+        let highlightError = try find(NSTextField.self, "settings.regionHighlight.error")
+        let highlightEditor = try focus(highlight)
+        try check(highlightEditor.string == "0")
+        for value in [6, 9999, 0, 10000] {
+            input(String(value), into: highlightEditor)
+            command(#selector(NSResponder.insertNewline(_:)), highlightEditor)
+            if value <= 9999 {
+                try check(preferences.width(.regionHighlight) == value && highlightError.stringValue.isEmpty)
+            } else {
+                try check(preferences.width(.regionHighlight) == 0 && highlightError.stringValue.contains("9999 px"))
+            }
+        }
+        command(#selector(NSResponder.cancelOperation(_:)), highlightEditor)
+        try check(highlight.stringValue == "0")
+        input("6", into: try focus(highlight))
+        try find(NSButton.self, "settings.regionHighlight.blue").performClick(nil)
+        try check(preferences.width(.regionHighlight) == 6 && preferences.color(.regionHighlight) == 4)
+        try check(preferences.width(.line) == 8 && preferences.width(.arrow) == 19)
+        print("PASS highlight zero, upper bound, rejected overflow, Escape, blur and independent color")
+
         let text = try find(NumberInput.self, "settings.text.width")
         let issue = try find(NSTextField.self, "settings.text.error")
         let textEditor = try focus(text)

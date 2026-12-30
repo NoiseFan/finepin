@@ -17,7 +17,7 @@ final class CaptureSettingsView: NSView {
         self.pinMenu = pinMenu
         self.scroll = scroll
         let height = CGFloat(CaptureStylePreferences.Tool.allCases.count) * StyleSettingRow.height
-        super.init(frame: NSRect(x: 0, y: 0, width: 456, height: 308 + height))
+        super.init(frame: NSRect(x: 0, y: 0, width: 474, height: 308 + height))
 
         let heading = NSTextField(labelWithString: String(localized: "settings.capture", table: "CaptureSettings"))
         heading.font = .systemFont(ofSize: 14, weight: .semibold)
@@ -33,8 +33,8 @@ final class CaptureSettingsView: NSView {
             button.font = .systemFont(ofSize: 12)
             button.setAccessibilityIdentifier("settings.capture.\(kind.rawValue)")
             button.identifier = NSUserInterfaceItemIdentifier(kind.rawValue)
-            let width: CGFloat = kind == .fullScreen ? 140 : 122
-            button.frame = CGRect(x: 10 + CGFloat(index) * 128, y: 153, width: width, height: 30)
+            let width: CGFloat = kind == .fullScreen ? 146 : 128
+            button.frame = CGRect(x: 10 + CGFloat(index) * 134, y: 153, width: width, height: 30)
             rows.addSubview(button)
         }
         for mode in ManualCapture.Destination.allCases {
@@ -151,7 +151,7 @@ final class CaptureSettingsView: NSView {
 
 @MainActor
 private final class StyleSettingRow: NSView {
-    static let height: CGFloat = 58
+    static let height: CGFloat = 54
     private let tool: CaptureStylePreferences.Tool
     private let preferences: CaptureStylePreferences
     private let input: NumberInput
@@ -176,7 +176,7 @@ private final class StyleSettingRow: NSView {
         icon.contentTintColor = .secondaryLabelColor
         addSubview(icon)
         let label = NSTextField(labelWithString: title)
-        label.frame = CGRect(x: 39, y: 24, width: 88, height: 18)
+        label.frame = CGRect(x: 39, y: 24, width: 100, height: 18)
         addSubview(label)
 
         if tool != .mosaic {

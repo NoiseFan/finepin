@@ -321,5 +321,6 @@ struct WindowActionsHost {
         receiver.onClose?()
         print("PASS unmodified single-window copy, draft content and annotation input selection")
         try await CaptureEntryChecks.run(defaults: defaults, board: board, image: single, folder: folder)
+        try RegionHighlightChecks.run(preferences: preferences, image: single, album: album)
     }
 }

@@ -11,6 +11,7 @@ final class EditorCanvas: NSView {
     var beforeTextCommit: (() -> Void)?
     var textBoard = NSPasteboard.general
     var textPreview: ShapeStyle?
+    var highlightPreview: ShapeStyle?
     var adjustingStyle = false
     private var pendingTextTap: Int?
 
@@ -18,6 +19,7 @@ final class EditorCanvas: NSView {
         guard toolActive, let document else { return nil }
         switch document.markup.tool {
         case .mosaic: return .mosaic
+        case .regionHighlight: return .regionHighlight
         case .text: return .text
         case .line: return .line
         case .arrow: return .arrow
@@ -26,7 +28,7 @@ final class EditorCanvas: NSView {
     }
 
     func select(_ tool: ShotToolbarTool) {
-        guard [.rectangle, .line, .arrow, .text, .mosaic].contains(tool),
+        guard [.rectangle, .line, .arrow, .text, .mosaic, .regionHighlight].contains(tool),
               let selected = AnnotationHandoff.Tool(rawValue: tool.rawValue), finishText() else { return }
         cancelStroke()
         toolActive = tool != selectedTool
@@ -104,8 +106,9 @@ final class EditorCanvas: NSView {
         context.scaleBy(x: viewport.scale, y: viewport.scale)
         // The canvas draws the same padded guide for selected and editable text.
         let shapeScale = document?.markup.selectedText == nil ? viewport.scale : nil
+        let border = document?.markup.selectedHighlight == nil ? nil : highlightPreview
         document?.draw(in: context, gesture: gesture, selectionScale: shapeScale, includeImage: !embedded,
-                       editingID: textInput?.originalID, stylePreview: textPreview)
+                       editingID: textInput?.originalID, stylePreview: textPreview ?? border)
         context.restoreGState()
         drawTextGuide(in: context, viewport: viewport)
         if embedded, let overlay = superview as? SelectionOverlayView {
@@ -175,6 +178,7 @@ final class EditorCanvas: NSView {
 
     func cancelStroke() {
         gesture = nil
+        highlightPreview = nil
         pendingTextTap = nil
         needsDisplay = true
         onChange?()
@@ -190,6 +194,16 @@ final class EditorCanvas: NSView {
         guard !drawing, window?.attachedSheet == nil else { return }
         if selectedTool == .text {
             setTextStyle(style)
+        } else if selectedTool == .regionHighlight {
+            guard style.validHighlight else { return }
+            if adjustingStyle {
+                highlightPreview = style
+                needsDisplay = true
+            } else {
+                document?.markup.setHighlightStyle(style)
+            }
+            window?.makeFirstResponder(self)
+            onChange?()
         } else {
             document?.markup.style = style
             window?.makeFirstResponder(self)

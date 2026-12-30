@@ -130,7 +130,8 @@ extension WindowFixture {
 
     /// Render the controller's own hidden panel content into an offscreen bitmap.
     @MainActor
-    static func savePreview(_ actions: WindowActionsView, in directory: URL) throws {
+    static func savePreview(_ actions: WindowActionsView, in directory: URL,
+                            tool: ShotToolbarTool = .rectangle, name: String = "window.png") throws {
         let window = try require(actions.window)
         try check(!window.isVisible && window.contentView === actions)
         actions.layoutSubtreeIfNeeded()
@@ -150,7 +151,7 @@ extension WindowFixture {
         }
         let toolbar = try require(actions.subviews.compactMap { $0 as? ShotToolbar }.first)
         let palette = try require(actions.subviews.compactMap { $0 as? ShapeStyleControls }.first)
-        let anchor = toolbar.frame.minX + (try require(toolbar.centerX(for: .rectangle)))
+        let anchor = toolbar.frame.minX + (try require(toolbar.centerX(for: tool)))
         try check(!palette.isHidden && actions.bounds.contains(palette.frame))
         try checkEqual(palette.frame.size, CGSize(width: 160, height: 52))
         try checkEqual(palette.frame.minX + 25, anchor)
@@ -161,6 +162,6 @@ extension WindowFixture {
         try check((0..<bitmap.pixelsWide).contains(x) && (0..<bitmap.pixelsHigh).contains(y))
         try check(bitmap.colorAt(x: x, y: y)?.alphaComponent == 1, "toolbar missing from preview")
         let png = try require(bitmap.representation(using: .png, properties: [:]))
-        try require(ScreenshotFile.rasterOnlyPNG(png)).write(to: directory.appendingPathComponent("window.png"))
+        try require(ScreenshotFile.rasterOnlyPNG(png)).write(to: directory.appendingPathComponent(name))
     }
 }

@@ -21,6 +21,7 @@ public struct AnnotationHandoff: Codable, Equatable, Sendable {
         case rectangle
         case ellipse
         case mosaic
+        case regionHighlight
         case stepNumber
     }
 

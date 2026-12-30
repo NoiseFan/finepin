@@ -79,7 +79,7 @@ struct LineSmoke {
         select(screen)
         try render("hidden")
         select(crop)
-        for tool in ["rectangle", "line", "arrow", "mosaic", "text"] {
+        for tool in ["rectangle", "line", "arrow", "mosaic", "regionHighlight", "text"] {
             try button(region, "tool." + tool).performClick(nil)
             try check(region.state.selectedTool?.rawValue == tool)
             try render(tool)
@@ -258,10 +258,10 @@ struct LineSmoke {
             region.layout()
             try check(overlay.bounds.contains(region.frame) && !panel.isHidden)
             print("Region toolbar", width, region.frame, region.bounds)
-            try check(abs(region.bounds.width - 510) < 0.01 && abs(region.bounds.height - 44) < 0.01)
-            let ratio = min(1, width / 510)
-            try check(abs(region.frame.width - min(width, 510)) < 0.01)
-            for (key, x) in [("tool.rectangle", 26), ("tool.line", 62), ("output.copy", 484)] {
+            try check(abs(region.bounds.width - 546) < 0.01 && abs(region.bounds.height - 44) < 0.01)
+            let ratio = min(1, width / 546)
+            try check(abs(region.frame.width - min(width, 546)) < 0.01)
+            for (key, x) in [("tool.rectangle", 26), ("tool.line", 62), ("tool.regionHighlight", 170), ("output.copy", 520)] {
                 let b = try button(region, key)
                 let center = overlay.convert(CGPoint(x: b.bounds.midX, y: b.bounds.midY), from: b)
                 try check(abs(center.x - region.frame.minX - CGFloat(x) * ratio) < 0.01)

@@ -36,6 +36,9 @@ extension EditorCanvas {
     }
     var currentStyle: ShapeStyle {
         guard let markup = document?.markup else { return ShapeStyle() }
+        if selectedTool == .regionHighlight {
+            return highlightPreview ?? markup.selectedHighlight?.style ?? markup.style
+        }
         guard selectedTool == .text else { return markup.style }
         return textPreview ?? textInput?.style ?? markup.selectedText?.style ?? markup.style
     }
@@ -145,6 +148,10 @@ extension EditorCanvas {
 
     func styleTracking(_ tracking: Bool) {
         adjustingStyle = tracking
+        if !tracking, let style = highlightPreview {
+            highlightPreview = nil
+            if selectedTool == .regionHighlight { setStyle(style) }
+        }
         if !tracking, let style = textPreview {
             textPreview = nil
             setTextStyle(style)

@@ -57,7 +57,7 @@
 "mosaic.size" = "像素块大小";
 "mosaic.size.drag" = "向右或向下拖动增大像素块，向左或向上拖动减小像素块。";
 "mosaic.render.failure" = "马赛克应用失败，请重新绘制。";
-"toolbar.tool.regionHighlight" = "区域高亮";
+"toolbar.tool.regionHighlight" = "高亮选区";
 "toolbar.tool.text" = "文字";
 "toolbar.tool.number" = "编号";
 "shape.color.red" = "红色";

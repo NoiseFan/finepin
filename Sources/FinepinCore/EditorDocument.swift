@@ -90,7 +90,8 @@ struct EditorDocument {
     init(source: EditorSource, accepted handoff: AnnotationHandoff) throws {
         guard source.surface == handoff.source, handoff.destination == .editor,
               source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
-              source.selection == handoff.selection, [.rectangle, .line, .arrow, .text, .mosaic].contains(handoff.style.tool),
+              source.selection == handoff.selection,
+              [.rectangle, .line, .arrow, .text, .mosaic, .regionHighlight].contains(handoff.style.tool),
               handoff.draft == (try source.draft?.payload()) else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
@@ -123,10 +124,22 @@ struct EditorDocument {
         defer { context.restoreGState() }
         let bounds = CGRect(origin: .zero, size: size)
         context.clip(to: bounds)
+        var stack = markup.marks
+        if let preview = gesture?.preview {
+            if let index = gesture?.target.index { stack[index] = preview }
+            else { stack.append(preview) }
+        } else if let index = markup.selected, let stylePreview {
+            if let text = stack[index].text { stack[index] = ShapeMark(text: text, style: stylePreview) }
+            if let rect = stack[index].highlight { stack[index] = ShapeMark(highlight: rect, style: stylePreview) }
+        }
+        let highlights = stack.compactMap { mark -> CGRect? in
+            guard let rect = mark.highlight, !rect.intersection(bounds).isEmpty else { return nil }
+            return rect
+        }
         // Only a new stroke can be painted over the complete committed stack.
         // Exports, in-place edits, and drafts must replay the actual layers.
         let usePreview = gesture?.target == .create && editingID == nil && stylePreview == nil
-            && markup.hasMosaic
+            && highlights.isEmpty && markup.hasMosaic
         let committed = usePreview ? mosaic.committedPreview(for: self) : nil
         if let committed {
             context.draw(committed, in: bounds)
@@ -144,19 +157,33 @@ struct EditorDocument {
             case .text(let text):
                 if editingID != text.id { text.layout(style: mark.style).draw(at: text.origin, in: context) }
             case .rectangle(let rect): context.stroke(rect)
+            case .regionHighlight(let rect):
+                if mark.style.width > 0 && !rect.intersection(bounds).isEmpty { context.stroke(rect) }
             case .line(let line): line.stroke(in: context)
             case .arrow(let arrow): arrow.stroke(in: context)
             }
         }
-        if committed == nil {
-            for (index, mark) in markup.marks.enumerated() {
-                if index == markup.selected, let text = mark.text, let stylePreview {
-                    drawMark(ShapeMark(text: text, style: stylePreview))
-                } else if gesture?.target.index == index, let preview = gesture?.preview { drawMark(preview) }
-                else { drawMark(mark) }
+        if committed != nil {
+            if let preview = gesture?.preview { drawMark(preview) }
+        } else if highlights.isEmpty {
+            // Preserve chronological mosaic overpainting on ordinary captures.
+            for mark in stack { drawMark(mark) }
+        } else {
+            for mark in stack where mark.isMosaic { drawMark(mark) }
+            context.saveGState()
+            context.setShouldAntialias(false)
+            // Intersect each rectangle's complement separately. A single
+            // even-odd path with multiple holes would darken overlaps.
+            for rect in highlights {
+                context.addRect(bounds)
+                context.addRect(rect)
+                context.clip(using: .evenOdd)
             }
+            context.setFillColor(gray: 0, alpha: 0.6)
+            context.fill(bounds)
+            context.restoreGState()
+            for mark in stack where !mark.isMosaic { drawMark(mark) }
         }
-        if gesture?.target == .create, let preview = gesture?.preview { drawMark(preview) }
         if let scale = selectionScale, scale.isFinite, scale > 0, let index = markup.selected {
             let selected = gesture?.preview ?? markup.marks[index]
             if selected.hiddenByCrop(size) { return success }
@@ -176,7 +203,7 @@ struct EditorDocument {
 
     private func drawControls(for selected: ShapeMark, scale: CGFloat, in context: CGContext) {
         let unit = 1 / scale
-        context.setStrokeColor(markup.style.color)
+        context.setStrokeColor((markup.selectedHighlight?.style ?? markup.style).color)
         if let rect = selected.rect {
             context.setLineWidth(unit)
             context.setLineDash(phase: 0, lengths: [3 * unit, 2 * unit])

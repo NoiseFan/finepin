@@ -161,7 +161,7 @@ struct RegionToolbarSmoke {
         guard let toolbar = view.subviews.compactMap({ $0 as? ShotToolbar }).first,
               !toolbar.isHidden, view.bounds.contains(toolbar.frame) else { throw Failure("toolbar missing or clipped") }
         let controls = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(controls.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.line", "tool.arrow", "tool.mosaic", "tool.text", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
+        precondition(controls.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.line", "tool.arrow", "tool.mosaic", "tool.regionHighlight", "tool.text", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
         let label = String(localized: "toolbar.tool.rectangle")
         precondition(label != "toolbar.tool.rectangle" && controls.first?.accessibilityLabel() == label)
         for name in ["line", "arrow"] {
@@ -170,7 +170,7 @@ struct RegionToolbarSmoke {
             guard label != key, controls.first(where: { $0.accessibilityIdentifier() == "tool." + name })?.accessibilityLabel() == label
             else { throw Failure("missing localized " + name + " button") }
         }
-        let buttons = Array(controls.dropFirst(7))
+        let buttons = Array(controls.dropFirst(8))
         let gap = view.convert(CGPoint(x: buttons[0].frame.minX - 3, y: toolbar.bounds.midY), from: toolbar)
         precondition(view.hitTest(gap) === toolbar)
         for button in buttons {
