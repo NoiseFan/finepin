@@ -3,21 +3,23 @@ import AppKit
 import UniformTypeIdentifiers
 
 @MainActor
-private final class RestoreSavePanel {
+final class RestoreSavePanel {
     static var cancellations = 0
     var title = ""
     var nameFieldStringValue = ""
     var allowedContentTypes: [UTType] = []
     var canCreateDirectories = false
-    var url: URL? { nil }
+    static var destination: URL?
+    var url: URL? { Self.destination }
+    func cancel(_ sender: Any?) {}
     func orderOut(_ sender: Any?) {}
     func begin(_ reply: (NSApplication.ModalResponse) -> Void) {
         RestoreSelectionSmoke.unexpected("window capture requested")
         reply(.cancel)
     }
     func beginSheetModal(for window: NSWindow, completionHandler: (NSApplication.ModalResponse) -> Void) {
-        Self.cancellations += 1
-        completionHandler(.cancel)
+        if url == nil { Self.cancellations += 1 }
+        completionHandler(url == nil ? .cancel : .OK)
     }
 }
 
@@ -263,13 +265,15 @@ struct RestoreSelectionSmoke {
 
         let album = try require(arguments.dropFirst().first, "region album directory")
         try checkRegionMask(controller, album: URL(fileURLWithPath: album))
+        try checkSteps(controller, folder: folder, album: URL(fileURLWithPath: album))
         try FileManager.default.removeItem(at: folder)
         try Data([42]).write(to: folder)
+        let previousFailures = failures
         let failed = try open()
         try key(3, in: failed)
         try check(failed.selection == failed.bounds)
         try click("output.save", in: failed)
-        try check(failures == 1 && controller.fixtureClosed)
+        try check(failures == previousFailures + 1 && controller.fixtureClosed)
         let full = try restore(failed.bounds)
         try key(53, in: full)
         let original = try Data(contentsOf: folder)

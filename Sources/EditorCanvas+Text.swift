@@ -36,6 +36,7 @@ extension EditorCanvas {
     }
     var currentStyle: ShapeStyle {
         guard let markup = document?.markup else { return ShapeStyle() }
+        if selectedTool == .number { return markup.selectedStep?.style ?? markup.style }
         if selectedTool == .regionHighlight {
             return highlightPreview ?? markup.selectedHighlight?.style ?? markup.style
         }
@@ -60,6 +61,16 @@ extension EditorCanvas {
         onChange?()
     }
 
+    func beginStep() {
+        guard let mark = document?.markup.selectedStep, let step = mark.step else { return }
+        toolActive = true
+        document?.markup.tool = .stepNumber
+        window?.invalidateCursorRects(for: self)
+        beginText(PendingText(originalID: step.id, origin: step.center, content: step.comment,
+                              selection: NSRange(location: step.comment.utf16.count, length: 0),
+                              style: mark.style, isStep: true))
+    }
+
     func beginText(_ draft: PendingText) {
         let input = AnnotationTextView(draft: draft)
         input.board = textBoard
@@ -70,15 +81,27 @@ extension EditorCanvas {
         input.onFinish = { [weak self] in self?.finishText() }
         input.onHistory = { [weak self] in self?.onAction?($0) }
         textInput = input
-        addSubview(input)
+        if input.isStep {
+            let bubble = StepBubble(input: input)
+            stepBubble = bubble
+            addSubview(bubble)
+        } else {
+            addSubview(input)
+        }
         layoutText()
         window?.makeFirstResponder(input)
         input.setSelectedRange(draft.selection)
+        if input.isStep { input.scrollRangeToVisible(draft.selection) }
         onChange?()
     }
 
     func layoutText() {
         guard let input = textInput, let viewport, let document else { return }
+        if let bubble = stepBubble, let step = document.markup.selectedStep?.step {
+            let visible = visibleRect.intersection(viewport.frame)
+            bubble.position(around: step, viewport: viewport, visible: visible.isEmpty ? viewport.frame : visible)
+            return
+        }
         input.configure(scale: viewport.scale * document.scale)
         let guide = TextGuide(origin: input.anchor, content: input.string, style: input.style,
                               scale: document.scale, viewport: viewport)
@@ -90,6 +113,7 @@ extension EditorCanvas {
         let frame: CGRect
         let style: ShapeStyle
         if let input = textInput {
+            guard !input.isStep else { return }
             frame = input.guideFrame
             style = input.style
         } else if let selected = document?.markup.selectedText, let text = selected.text {
@@ -125,6 +149,8 @@ extension EditorCanvas {
         beforeTextCommit?()
         let draft = input.confirmed
         textInput = nil
+        stepBubble?.removeFromSuperview()
+        stepBubble = nil
         input.removeFromSuperview()
         document?.markup.commitText(draft, scale: scale)
         window?.makeFirstResponder(self)

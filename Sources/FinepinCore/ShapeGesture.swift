@@ -69,15 +69,18 @@ struct ShapeGesture {
     let scale: CGFloat
     let imageWidth: CGFloat
     private let bounds: CGRect?
+    private var placement: ShapeMark?
+    private let movingStep: Bool
+    var placesStep: Bool { placement != nil }
     private let mosaicBlock: Int?
     private let stroke: (tool: AnnotationHandoff.Tool, style: ShapeStyle)?
     private var freehand: FreehandGeometry?
-    var needsUnclampedPointer: Bool { stroke != nil || freehand != nil }
+    var needsUnclampedPointer: Bool { stroke != nil || freehand != nil || movingStep }
     private(set) var last: CGPoint
     private(set) var preview: ShapeMark?
 
     init?(at start: CGPoint, scale: CGFloat, markup: inout ShapeMarkup, canCreate: Bool,
-          imageSize: CGSize? = nil, overText: Bool = false, toolActive: Bool = true) {
+          imageSize: CGSize? = nil, overText: Bool = false, toolActive: Bool = true, captureScale: CGFloat = 1) {
         let hit = overText ? nil : markup.hit(at: start, scale: scale, imageSize: imageSize, toolActive: toolActive)
         markup.selected = hit?.index
         if toolActive { markup.beginHighlightEdit() }
@@ -88,6 +91,17 @@ struct ShapeGesture {
         imageWidth = imageSize?.width ?? 0
         bounds = imageSize.map { CGRect(origin: .zero, size: $0) }
         target = hit ?? .create
+        movingStep = hit?.index.flatMap { markup.marks[$0].step } != nil
+        if canCreate, markup.tool == .stepNumber, !movingStep, let number = markup.nextStepNumber {
+            // A click on an ordinary shape places a badge. Dragging that shape
+            // or using one of its handles always edits the existing geometry.
+            switch target {
+            case .resize: break
+            case .move, .create:
+                let step = StepAnnotation(number: number, center: start, scale: captureScale)
+                placement = ShapeMark(step: step, style: markup.style)
+            }
+        }
         stroke = hit == nil && (markup.tool == .line || markup.tool == .arrow) ? (markup.tool, markup.style) : nil
         if hit == nil, let kind = FreehandGeometry.Kind(rawValue: markup.tool.rawValue) {
             freehand = FreehandGeometry(kind, at: start)
@@ -125,6 +139,10 @@ struct ShapeGesture {
             return
         }
         let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
+        if placement != nil {
+            guard target != .create, hypot(delta.width, delta.height) * scale >= 2 else { return }
+            placement = nil
+        }
         if let mosaicBlock {
             let rect = CGRect(origin: start, size: delta).standardized
             let clipped = bounds.map { $0.intersection(rect) } ?? rect
@@ -145,7 +163,12 @@ struct ShapeGesture {
             default: ShapeMark(rect: rect, style: markup.style)
             }
         case .move(let index):
-            preview = markup.marks[index].offset(by: delta)
+            let mark = markup.marks[index]
+            if let step = mark.step, let bounds {
+                preview = ShapeMark(step: step.moved(by: delta, in: bounds), style: mark.style)
+            } else {
+                preview = mark.offset(by: delta)
+            }
         case .resize(let index, let handle):
             let mark = markup.marks[index]
             switch (mark.geometry, handle) {
@@ -171,6 +194,10 @@ struct ShapeGesture {
 
     @discardableResult
     func commit(to markup: inout ShapeMarkup, source: MosaicSource? = nil) -> Bool {
+        if let placement {
+            markup.commit(placement, replacing: nil)
+            return true
+        }
         guard let preview else { return true }
         if case .mosaic = preview.geometry, source?.grid(for: preview.style.width) == nil { return false }
         markup.commit(preview, replacing: target.index)

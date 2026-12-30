@@ -91,7 +91,7 @@ struct LineSmoke {
         select(screen)
         try render("hidden")
         select(crop)
-        for tool in ["rectangle", "circle", "line", "arrow", "pen", "highlighter", "mosaic", "regionHighlight", "text"] {
+        for tool in ["rectangle", "circle", "line", "arrow", "pen", "highlighter", "mosaic", "regionHighlight", "text", "number"] {
             try button(region, "tool." + tool).performClick(nil)
             try check(region.state.selectedTool?.rawValue == tool)
             try render(tool)
@@ -270,15 +270,18 @@ struct LineSmoke {
             region.layout()
             try check(overlay.bounds.contains(region.frame) && !panel.isHidden)
             print("Region toolbar", width, region.frame, region.bounds)
-            try check(abs(region.bounds.width - 654) < 0.01 && abs(region.bounds.height - 44) < 0.01)
-            let ratio = min(1, width / 654)
-            try check(abs(region.frame.width - min(width, 654)) < 0.01)
+            try check(abs(region.bounds.width - 690) < 0.01 && abs(region.bounds.height - 44) < 0.01)
+            let ratio = min(1, width / 690)
+            try check(abs(region.frame.width - min(width, 690)) < 0.01)
             for (key, x) in [("tool.rectangle", 26), ("tool.circle", 62), ("tool.line", 98), ("tool.pen", 170), ("tool.highlighter", 206),
-                             ("tool.regionHighlight", 278), ("output.saveAs", 592), ("output.copy", 628)] {
+                             ("tool.regionHighlight", 278), ("tool.number", 350), ("output.saveAs", 628), ("output.copy", 664)] {
                 let b = try button(region, key)
                 let center = overlay.convert(CGPoint(x: b.bounds.midX, y: b.bounds.midY), from: b)
                 try check(abs(center.x - region.frame.minX - CGFloat(x) * ratio) < 0.01)
-                try check(overlay.hitTest(center) === b)
+                let rect = overlay.convert(b.bounds, from: b)
+                for x in [rect.minX + 1, rect.midX, rect.maxX - 1] {
+                    try check(overlay.hitTest(CGPoint(x: x, y: center.y)) === b)
+                }
                 if key == "tool.line" { try check(abs(panel.frame.minX + 25 - center.x) < 0.01) }
             }
         }
@@ -294,7 +297,7 @@ struct LineSmoke {
             fixed.layout()
             fixedBar.layout()
             try check(fixed.bounds.contains(fixedBar.frame) && fixed.bounds.contains(fixedPanel.frame))
-            for id in ["tool.rectangle", "tool.pen", "tool.highlighter", "output.saveAs", "output.copy"] {
+            for id in ["tool.rectangle", "tool.pen", "tool.highlighter", "tool.number", "output.saveAs", "output.copy"] {
                 let control = try button(fixedBar, id)
                 let rect = fixed.convert(control.bounds, from: control)
                 try check(fixed.bounds.contains(rect) && !control.isHidden)

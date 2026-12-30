@@ -91,7 +91,7 @@ struct EditorDocument {
         guard source.surface == handoff.source, handoff.destination == .editor,
               source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
               source.selection == handoff.selection,
-              [.rectangle, .ellipse, .line, .arrow, .pen, .highlighter, .text, .mosaic, .regionHighlight].contains(handoff.style.tool),
+              [.rectangle, .ellipse, .line, .arrow, .pen, .highlighter, .text, .mosaic, .regionHighlight, .stepNumber].contains(handoff.style.tool),
               handoff.draft == (try source.draft?.payload()) else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
@@ -102,6 +102,12 @@ struct EditorDocument {
         offset = CGPoint(x: source.selection.x, y: source.selection.y)
         markup = try ShapeMarkup(history: handoff.history, tint: handoff.style.colorHex)
         markup.clearHiddenSelection(in: size)
+        if let draft = handoff.draft, draft.style.tool == .stepNumber {
+            guard markup.tool == .stepNumber, let selected = markup.selectedStep,
+                  selected.step?.id == draft.annotationID, selected.style.hex == draft.style.colorHex else {
+                throw AnnotationHandoff.ValidationError.invalidDraftSelection
+            }
+        }
         guard markup.tool == handoff.style.tool,
               markup.tool != .text || Double(markup.style.width) == handoff.style.fontSize else {
             throw AnnotationHandoff.ValidationError.invalidHistory
@@ -167,6 +173,8 @@ struct EditorDocument {
                 // Mosaic replaces the entire rect from the original grid,
                 // including alpha. Shade only those freshly replaced pixels.
                 shade(rect)
+            case .step(let step):
+                StepBadge.draw(step.number, style: mark.style, at: step.center, scale: step.scale, in: context)
             case .text(let text):
                 if editingID != text.id { text.layout(style: mark.style).draw(at: text.origin, in: context) }
             case .rectangle(let rect): context.stroke(rect)
@@ -206,6 +214,13 @@ struct EditorDocument {
 
     private func drawControls(for selected: ShapeMark, scale: CGFloat, in context: CGContext) {
         let unit = 1 / scale
+        if let step = selected.step {
+            context.addPath(StepBadge.path(in: step.bounds.insetBy(dx: -2 * unit, dy: -2 * unit)))
+            context.setStrokeColor(selected.style.color)
+            context.setLineWidth(1.5 * unit)
+            context.strokePath()
+            return
+        }
         context.setStrokeColor((markup.selectedHighlight?.style ?? markup.style).color)
         if let rect = selected.rect {
             context.setLineWidth(unit)

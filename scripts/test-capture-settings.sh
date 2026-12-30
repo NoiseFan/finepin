@@ -17,7 +17,7 @@ done
 # Allow only the detached controls, their value types and drawing dependencies.
 # Never link the app delegate, settings window, capture host or input adapters.
 xcrun swiftc -swift-version 6 -parse-as-library \
-    Sources/FinepinCore/{AnnotationHandoff,ArrowGeometry,EllipseGeometry,FreehandGeometry,EditorDocument,LivePin,MosaicSource,PinStreamOwner}.swift \
+    Sources/FinepinCore/{AnnotationHandoff,ArrowGeometry,EllipseGeometry,StepAnnotation,StepBadge,StepLegend,FreehandGeometry,EditorDocument,LivePin,MosaicSource,PinStreamOwner}.swift \
     Sources/FinepinCore/{ScreenshotFile,ScrollPolicy,ScrollPolicyMotion,ShapeGesture,ShapeMarkup,TextAnnotation}.swift \
     Sources/FinepinCore/{CaptureStylePreferences,ManualCapture,NumberDraft,ShotToolbarModel}.swift \
     Sources/{CaptureSettingsView,NumberInput,PinModeMenu,ShapeStyleControls,ShotIcons}.swift Tests/Showcase/CaptureSettingsTest.swift \

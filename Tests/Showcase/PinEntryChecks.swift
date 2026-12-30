@@ -82,7 +82,7 @@ extension ShotToolbarLayoutSmoke {
                                  context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!
             }
             precondition(pin.frame == CGRect(x: 508, y: 268, width: 32, height: 32))
-            let scaledHeight = 44 * screen.width / 618
+            let scaledHeight = 44 * screen.width / 654
             precondition(abs(bar.frame.minX) < 0.01 && abs(bar.frame.width - screen.width) < 0.01)
             precondition(abs(bar.frame.maxY - 260) < 0.01 && abs(bar.frame.height - scaledHeight) < 0.01)
             try check("fullscreen")

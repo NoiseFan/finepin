@@ -145,9 +145,11 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     private func updateToolbar() {
         guard let document = canvas.document else { return }
         let composing = canvas.textInput?.hasMarkedText() == true
-        styles.update(canvas.currentStyle, tool: document.markup.tool)
+        let nextStep = document.markup.nextStepNumber ?? Int.max
+        styles.update(canvas.currentStyle, tool: document.markup.tool,
+                      number: document.markup.selectedStep?.step?.number ?? nextStep)
         styles.isHidden = !canvas.toolActive
-        toolbar.update(state: ShotToolbarState(selectedTool: canvas.selectedTool,
+        toolbar.update(state: ShotToolbarState(selectedTool: canvas.selectedTool, nextStep: nextStep,
                                                canUndo: !composing && (canvas.dirtyText || document.canUndo),
                                                canRedo: !composing && !canvas.dirtyText && document.canRedo,
                                                canOutput: !canvas.drawing && !composing))

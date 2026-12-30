@@ -21,17 +21,20 @@ public enum ShotToolbarAction: Equatable, Hashable, Sendable {
 
 public struct ShotToolbarState: Equatable, Sendable {
     public var selectedTool: ShotToolbarTool?
+    public var nextStep: Int
     public var canUndo: Bool
     public var canRedo: Bool
     public var canScroll: Bool
     public var canOutput: Bool
 
     public init(selectedTool: ShotToolbarTool? = nil,
+                nextStep: Int = 1,
                 canUndo: Bool = false,
                 canRedo: Bool = false,
                 canScroll: Bool = false,
                 canOutput: Bool = false) {
         self.selectedTool = selectedTool
+        self.nextStep = nextStep
         self.canUndo = canUndo
         self.canRedo = canRedo
         self.canScroll = canScroll
