@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-struct RectangleStyle: Codable, Equatable {
+struct ShapeStyle: Codable, Equatable {
     static let palette = [0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x007AFF, 0xAF52DE, 0x000000, 0xFFFFFF]
     var rgb = palette[0]
     var width = 4
@@ -17,16 +17,84 @@ struct RectangleStyle: Codable, Equatable {
     }
 }
 
-struct RectangleMark: Codable, Equatable {
-    var rect: CGRect
-    let style: RectangleStyle
+struct ShapeMark: Codable, Equatable {
+    enum Geometry: Equatable {
+        case rectangle(CGRect)
+        case arrow(ArrowGeometry)
+    }
+
+    let geometry: Geometry
+    let style: ShapeStyle
+
+    init(rect: CGRect, style: ShapeStyle) {
+        self.geometry = .rectangle(rect)
+        self.style = style
+    }
+
+    init(arrow: ArrowGeometry, style: ShapeStyle) {
+        self.geometry = .arrow(arrow)
+        self.style = style
+    }
+
+    // Keep the existing rectangle history encoding readable without fabricating
+    // a bounding rectangle for a directed segment.
+    private enum CodingKeys: CodingKey { case rect, arrow, style }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        style = try container.decode(ShapeStyle.self, forKey: .style)
+        if container.contains(.arrow) {
+            guard !container.contains(.rect) else { throw AnnotationHandoff.ValidationError.invalidHistory }
+            geometry = try .arrow(container.decode(ArrowGeometry.self, forKey: .arrow))
+        } else {
+            geometry = try .rectangle(container.decode(CGRect.self, forKey: .rect))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(style, forKey: .style)
+        switch geometry {
+        case .rectangle(let rect): try container.encode(rect, forKey: .rect)
+        case .arrow(let arrow): try container.encode(arrow, forKey: .arrow)
+        }
+    }
+
+    var rect: CGRect? {
+        if case .rectangle(let rect) = geometry { return rect }
+        return nil
+    }
+
+    var handles: [(CGPoint, ShapeGesture.Handle)] {
+        switch geometry {
+        case .rectangle(let rect):
+            RectangleHandle.allCases.map { ($0.point(in: rect), .rectangle($0)) }
+        case .arrow(let arrow):
+            [(arrow.start, .arrow(.start)), (arrow.end, .arrow(.end))]
+        }
+    }
+
+    func offset(by delta: CGSize) -> Self {
+        switch geometry {
+        case .rectangle(let rect): Self(rect: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
+        case .arrow(let arrow): Self(arrow: arrow.offset(by: delta), style: style)
+        }
+    }
+
     var valid: Bool {
-        style.valid && rect.width > 0 && rect.height > 0 && rect == rect.standardized
-            && [rect.minX, rect.maxX, rect.minY, rect.maxY].allSatisfy(\.isFinite)
+        guard style.valid else { return false }
+        switch geometry {
+        case .arrow(let arrow): return arrow.valid
+        case .rectangle(let rect):
+            return rect.width > 0 && rect.height > 0 && rect == rect.standardized
+                && [rect.minX, rect.maxX, rect.minY, rect.maxY].allSatisfy(\.isFinite)
+        }
     }
 
     func hits(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         let radius = max(CGFloat(style.width) / 2, tolerance)
+        if case .arrow(let arrow) = geometry { return arrow.hits(point, radius: radius) }
+        guard case .rectangle(let rect) = geometry else { return false }
         let dx = min(abs(point.x - rect.minX), abs(point.x - rect.maxX))
         let dy = min(abs(point.y - rect.minY), abs(point.y - rect.maxY))
         return point.x >= rect.minX - radius && point.x <= rect.maxX + radius
@@ -35,26 +103,36 @@ struct RectangleMark: Codable, Equatable {
     }
 }
 
-struct RectangleMarkup {
+struct ShapeMarkup {
     /// Indices are stable during a gesture. A command stores only the changed
     /// mark and its stack position, including both sides of an edit.
     private struct Change: Codable {
         let index: Int
-        let before: RectangleMark?
-        let after: RectangleMark?
+        let before: ShapeMark?
+        let after: ShapeMark?
     }
 
     private struct Payload: Codable {
         let changes: [Change]
-        let style: RectangleStyle
+        let style: ShapeStyle
+        let arrowStyle: ShapeStyle?
+        let tool: AnnotationHandoff.Tool?
         let selected: Int?
     }
 
     private var changes: [Change] = []
     private var cursor = 0
-    private(set) var marks: [RectangleMark] = []
+    private(set) var marks: [ShapeMark] = []
     var selected: Int?
-    var style = RectangleStyle()
+    private var rectangleStyle = ShapeStyle()
+    private var arrowStyle = ShapeStyle()
+    var tool: AnnotationHandoff.Tool = .rectangle
+    var style: ShapeStyle {
+        get { tool == .arrow ? arrowStyle : rectangleStyle }
+        set {
+            if tool == .arrow { arrowStyle = newValue } else { rectangleStyle = newValue }
+        }
+    }
     var canUndo: Bool { cursor > 0 }
     var canRedo: Bool { cursor < changes.count }
 
@@ -75,13 +153,16 @@ struct RectangleMarkup {
             // Original editor payloads contained only creation operations.
             style.width = 3
             for (index, rect) in oldRects.enumerated() {
-                changes.append(Change(index: index, before: nil, after: RectangleMark(rect: rect, style: style)))
+                changes.append(Change(index: index, before: nil, after: ShapeMark(rect: rect, style: style)))
             }
         } else {
             let payload = try decoder.decode(Payload.self, from: data)
-            guard payload.style.valid, payload.style.rgb == rgb else { throw invalid }
             changes = payload.changes
-            style = payload.style
+            rectangleStyle = payload.style
+            arrowStyle = payload.arrowStyle ?? ShapeStyle()
+            tool = payload.tool ?? .rectangle
+            guard rectangleStyle.valid, arrowStyle.valid, tool == .rectangle || tool == .arrow,
+                  style.rgb == rgb else { throw invalid }
             selection = payload.selected
         }
         guard history.undoCount <= changes.count, changes.count - history.undoCount == history.redoCount else { throw invalid }
@@ -99,12 +180,13 @@ struct RectangleMarkup {
     }
 
     func history() throws -> AnnotationHandoff.History {
-        let payload = Payload(changes: changes, style: style, selected: selected)
+        let payload = Payload(changes: changes, style: rectangleStyle, arrowStyle: arrowStyle,
+                              tool: tool, selected: selected)
         return try .init(revision: UInt64(changes.count), undoCount: cursor, redoCount: changes.count - cursor,
                          encodedAnnotations: JSONEncoder().encode(payload))
     }
 
-    mutating func commit(_ mark: RectangleMark?, replacing index: Int?) {
+    mutating func commit(_ mark: ShapeMark?, replacing index: Int?) {
         guard mark?.valid != false else { return }
         let previous = index.map { marks[$0] }
         guard previous != mark else { return }
@@ -131,7 +213,7 @@ struct RectangleMarkup {
         cursor += 1
     }
 
-    private mutating func apply(_ mark: RectangleMark?, at index: Int, insert: Bool) {
+    private mutating func apply(_ mark: ShapeMark?, at index: Int, insert: Bool) {
         if let mark {
             if insert { marks.insert(mark, at: index) } else { marks[index] = mark }
             selected = index
@@ -141,14 +223,13 @@ struct RectangleMarkup {
         }
     }
 
-    func hit(at point: CGPoint, scale: CGFloat, imageSize: CGSize? = nil) -> RectangleGesture.Target? {
+    func hit(at point: CGPoint, scale: CGFloat, imageSize: CGSize? = nil) -> ShapeGesture.Target? {
         if let selected {
             // Small rectangles have overlapping targets. Prefer the closest
             // visible center and retain the first handle only for exact ties.
-            var nearest: RectangleHandle?
+            var nearest: ShapeGesture.Handle?
             var best = CGFloat.infinity
-            for handle in RectangleHandle.allCases {
-                let anchor = handle.point(in: marks[selected].rect)
+            for (anchor, handle) in marks[selected].handles {
                 if let imageSize {
                     let circle = CGRect(origin: anchor, size: .zero).insetBy(dx: -4 / scale, dy: -4 / scale)
                     guard circle.intersects(CGRect(origin: .zero, size: imageSize)) else { continue }

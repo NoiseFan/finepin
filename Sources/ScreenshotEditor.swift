@@ -11,7 +11,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     private lazy var toolbar = ShotToolbar(contents: .editorActions) { [weak self] action in
         self?.perform(action)
     }
-    private lazy var styles = RectangleStyleControls(compact: false) { [weak self] in self?.canvas.setStyle($0) }
+    private lazy var styles = ShapeStyleControls(compact: false) { [weak self] in self?.canvas.setStyle($0) }
     private let window: NSWindow
     private var coordinator = EditorHandoffCoordinator()
     private var closed = false
@@ -32,7 +32,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         window.delegate = self
         window.identifier = NSUserInterfaceItemIdentifier("screenshot.editor")
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 360, height: 240)
+        window.contentMinSize = NSSize(width: 380, height: 240)
         window.title = String(localized: "editor.title") + " · \(source.crop.width) × \(source.crop.height) px"
         window.initialFirstResponder = canvas
         canvas.setAccessibilityElement(true)
@@ -83,9 +83,9 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
 
     private func updateToolbar() {
         guard let document = canvas.document else { return }
-        styles.update(document.markup.style)
+        styles.update(document.markup.style, tool: document.markup.tool)
         styles.isHidden = !canvas.toolActive
-        toolbar.update(state: ShotToolbarState(selectedTool: canvas.toolActive ? .rectangle : nil,
+        toolbar.update(state: ShotToolbarState(selectedTool: canvas.selectedTool,
                                                canUndo: document.canUndo,
                                                canRedo: document.canRedo,
                                                canOutput: !canvas.drawing))
@@ -100,7 +100,7 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         guard canvas.document != nil else { return }
         window.makeFirstResponder(canvas)
         switch action {
-        case .tool(.rectangle): canvas.toolActive.toggle()
+        case .tool(let tool): canvas.select(tool)
         case .undo:
             canvas.cancelStroke()
             canvas.document?.undo()

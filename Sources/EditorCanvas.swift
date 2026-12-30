@@ -6,14 +6,23 @@ final class EditorCanvas: NSView {
     var onChange: (() -> Void)?
     var document: EditorDocument? { didSet { needsDisplay = true } }
     var embedded = false
-    var toolActive = true {
-        didSet {
-            cancelStroke()
-            if !toolActive { document?.markup.selected = nil }
-            window?.invalidateCursorRects(for: self)
-        }
+    private(set) var toolActive = true
+    var selectedTool: ShotToolbarTool? {
+        guard toolActive, let document else { return nil }
+        return document.markup.tool == .arrow ? .arrow : .rectangle
     }
-    private var gesture: RectangleGesture?
+
+    func select(_ tool: ShotToolbarTool) {
+        guard tool == .rectangle || tool == .arrow else { return }
+        cancelStroke()
+        toolActive = tool != selectedTool
+        document?.markup.tool = tool == .arrow ? .arrow : .rectangle
+        document?.markup.selected = nil
+        window?.invalidateCursorRects(for: self)
+        onChange?()
+    }
+
+    private var gesture: ShapeGesture?
     var drawing: Bool { gesture != nil }
     override var acceptsFirstResponder: Bool { true }
 
@@ -46,8 +55,8 @@ final class EditorCanvas: NSView {
         guard viewport.frame.contains(point) else { return }
         switch document?.markup.hit(at: viewport.pixel(at: point), scale: viewport.scale, imageSize: document?.size) {
         case .move: NSCursor.openHand.set()
-        case .resize(_, .left), .resize(_, .right): NSCursor.resizeLeftRight.set()
-        case .resize(_, .top), .resize(_, .bottom): NSCursor.resizeUpDown.set()
+        case .resize(_, .rectangle(.left)), .resize(_, .rectangle(.right)): NSCursor.resizeLeftRight.set()
+        case .resize(_, .rectangle(.top)), .resize(_, .rectangle(.bottom)): NSCursor.resizeUpDown.set()
         case .resize: NSCursor.crosshair.set()
         default: (toolActive ? NSCursor.crosshair : NSCursor.arrow).set()
         }
@@ -81,7 +90,7 @@ final class EditorCanvas: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard viewport.frame.contains(point) else { return }
         let size = document!.size
-        gesture = RectangleGesture(at: viewport.pixel(at: point), scale: viewport.scale,
+        gesture = ShapeGesture(at: viewport.pixel(at: point), scale: viewport.scale,
                                    markup: &document!.markup, canCreate: toolActive, imageSize: size)
         onChange?()
     }
@@ -118,7 +127,7 @@ final class EditorCanvas: NSView {
         onChange?()
     }
 
-    func setStyle(_ style: RectangleStyle) {
+    func setStyle(_ style: ShapeStyle) {
         guard !drawing, window?.attachedSheet == nil else { return }
         document?.markup.style = style
         window?.makeFirstResponder(self)

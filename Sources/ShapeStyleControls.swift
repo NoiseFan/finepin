@@ -1,19 +1,20 @@
 import AppKit
 
 @MainActor
-final class RectangleStyleControls: NSView {
+final class ShapeStyleControls: NSView {
     private let compact: Bool
-    private let change: (RectangleStyle) -> Void
+    private let change: (ShapeStyle) -> Void
     private let widthLabel = NSTextField(labelWithString: "")
     private let slider = NSSlider(value: log(4.0), minValue: 0, maxValue: log(9999.0), target: nil, action: nil)
     private let dial = WidthDial()
     private var swatches: [Swatch] = []
-    private var style = RectangleStyle()
+    private let names = ["red", "orange", "yellow", "green", "blue", "purple", "black", "white"]
+    private var style = ShapeStyle()
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { compact ? NSSize(width: 166, height: 56) : NSSize(width: 334, height: 34) }
 
-    init(compact: Bool, change: @escaping (RectangleStyle) -> Void) {
+    init(compact: Bool, change: @escaping (ShapeStyle) -> Void) {
         self.compact = compact
         self.change = change
         super.init(frame: .zero)
@@ -22,14 +23,12 @@ final class RectangleStyleControls: NSView {
         layer?.cornerRadius = 12
         layer?.borderWidth = 1
         layer?.borderColor = NSColor.white.withAlphaComponent(0.13).cgColor
-        let names = ["red", "orange", "yellow", "green", "blue", "purple", "black", "white"]
-        for (i, rgb) in RectangleStyle.palette.enumerated() {
+        for (i, rgb) in ShapeStyle.palette.enumerated() {
             let button = Swatch()
-            let name = String(localized: .init("rectangle.color.\(names[i])"))
+            let name = String(localized: .init("shape.color.\(names[i])"))
             button.title = name
             button.toolTip = name
             button.setAccessibilityLabel(name)
-            button.setAccessibilityIdentifier("rectangle.\(names[i])")
             button.tag = rgb
             button.target = self
             button.action = #selector(choose(_:))
@@ -50,8 +49,7 @@ final class RectangleStyleControls: NSView {
             slider.frame = NSRect(x: 244, y: 6, width: 80, height: 22)
             slider.target = self
             slider.action = #selector(slide(_:))
-            slider.setAccessibilityLabel(String(localized: "rectangle.width"))
-            slider.setAccessibilityIdentifier("rectangle.width")
+            slider.setAccessibilityLabel(String(localized: "shape.width"))
             addSubview(widthLabel)
             addSubview(slider)
         }
@@ -64,9 +62,12 @@ final class RectangleStyleControls: NSView {
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {}
 
-    func update(_ style: RectangleStyle) {
+    func update(_ style: ShapeStyle, tool: AnnotationHandoff.Tool = .rectangle) {
         self.style = style
-        for swatch in swatches {
+        slider.setAccessibilityIdentifier("\(tool.rawValue).width")
+        dial.setAccessibilityIdentifier("\(tool.rawValue).width")
+        for (i, swatch) in swatches.enumerated() {
+            swatch.setAccessibilityIdentifier("\(tool.rawValue).\(names[i])")
             swatch.chosen = swatch.tag == style.rgb
             swatch.setAccessibilityValue(swatch.chosen ? String(localized: "toolbar.selected") : nil)
         }
@@ -77,13 +78,13 @@ final class RectangleStyleControls: NSView {
     }
 
     @objc private func choose(_ button: NSButton) {
-        change(RectangleStyle(rgb: button.tag, width: style.width))
+        change(ShapeStyle(rgb: button.tag, width: style.width))
     }
 
     @objc private func slide(_ slider: NSSlider) {
         setWidth(min(9999, max(1, Int(exp(slider.doubleValue).rounded()))))
     }
-    private func setWidth(_ width: Int) { change(RectangleStyle(rgb: style.rgb, width: width)) }
+    private func setWidth(_ width: Int) { change(ShapeStyle(rgb: style.rgb, width: width)) }
 }
 
 private final class Swatch: NSButton {
@@ -99,7 +100,7 @@ private final class Swatch: NSButton {
             NSColor.black.setFill()
             NSBezierPath(ovalIn: bounds.insetBy(dx: 3.5, dy: 3.5)).fill()
         }
-        NSColor(cgColor: RectangleStyle(rgb: tag).color)?.setFill()
+        NSColor(cgColor: ShapeStyle(rgb: tag).color)?.setFill()
         NSBezierPath(ovalIn: bounds.insetBy(dx: gap, dy: gap)).fill()
     }
 }
@@ -114,11 +115,10 @@ private final class WidthDial: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        toolTip = String(localized: "rectangle.width.drag")
+        toolTip = String(localized: "shape.width.drag")
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
-        setAccessibilityLabel(String(localized: "rectangle.width"))
-        setAccessibilityIdentifier("rectangle.width")
+        setAccessibilityLabel(String(localized: "shape.width"))
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self))
     }
@@ -134,7 +134,7 @@ private final class WidthDial: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let start else { return }
         let point = event.locationInWindow
-        change?(RectangleStyle.draggedWidth(from: start.width, dx: point.x - start.point.x, dy: start.point.y - point.y))
+        change?(ShapeStyle.draggedWidth(from: start.width, dx: point.x - start.point.x, dy: start.point.y - point.y))
     }
     override func mouseUp(with event: NSEvent) { start = nil }
 

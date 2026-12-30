@@ -42,11 +42,16 @@ enum RectangleHandle: CaseIterable {
 
 /// Coordinates are always top-left crop pixels. Hit radii and minimum pointer
 /// travel are measured in points, independent of editor or display zoom.
-struct RectangleGesture {
+struct ShapeGesture {
+    enum Handle: Equatable {
+        case rectangle(RectangleHandle)
+        case arrow(ArrowGeometry.Endpoint)
+    }
+
     enum Target: Equatable {
         case create
         case move(Int)
-        case resize(Int, RectangleHandle)
+        case resize(Int, Handle)
         var index: Int? {
             switch self {
             case .create: nil
@@ -58,10 +63,11 @@ struct RectangleGesture {
     let target: Target
     let start: CGPoint
     let scale: CGFloat
+    let imageWidth: CGFloat
     private(set) var last: CGPoint
-    private(set) var preview: RectangleMark?
+    private(set) var preview: ShapeMark?
 
-    init?(at start: CGPoint, scale: CGFloat, markup: inout RectangleMarkup, canCreate: Bool,
+    init?(at start: CGPoint, scale: CGFloat, markup: inout ShapeMarkup, canCreate: Bool,
           imageSize: CGSize? = nil) {
         let hit = markup.hit(at: start, scale: scale, imageSize: imageSize)
         markup.selected = hit?.index
@@ -69,32 +75,42 @@ struct RectangleGesture {
         self.start = start
         last = start
         self.scale = scale
+        imageWidth = imageSize?.width ?? 0
         target = hit ?? .create
     }
 
-    mutating func update(to point: CGPoint, shift: Bool, markup: RectangleMarkup) {
+    mutating func update(to point: CGPoint, shift: Bool, markup: ShapeMarkup) {
         last = point
         let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
         guard hypot(delta.width, delta.height) * scale >= 2 else { preview = nil; return }
         switch target {
         case .create:
+            if markup.tool == .arrow {
+                let arrow = ArrowGeometry(start: start, end: point, width: markup.style.width, imageWidth: imageWidth)
+                preview = ShapeMark(arrow: arrow, style: markup.style)
+                return
+            }
             let side = max(abs(delta.width), abs(delta.height))
             let dx = shift ? (delta.width < 0 ? -side : side) : delta.width
             let dy = shift ? (delta.height < 0 ? -side : side) : delta.height
             let rect = CGRect(x: start.x, y: start.y, width: dx, height: dy).standardized
-            preview = rect.isEmpty ? nil : RectangleMark(rect: rect, style: markup.style)
+            preview = rect.isEmpty ? nil : ShapeMark(rect: rect, style: markup.style)
         case .move(let index):
-            var mark = markup.marks[index]
-            mark.rect = mark.rect.offsetBy(dx: delta.width, dy: delta.height)
-            preview = mark
+            preview = markup.marks[index].offset(by: delta)
         case .resize(let index, let handle):
-            var mark = markup.marks[index]
-            mark.rect = handle.resized(mark.rect, delta: delta, constrained: shift)
-            preview = mark
+            let mark = markup.marks[index]
+            switch (mark.geometry, handle) {
+            case (.rectangle(let rect), .rectangle(let point)):
+                preview = ShapeMark(rect: point.resized(rect, delta: delta, constrained: shift), style: mark.style)
+            case (.arrow(let arrow), .arrow(let endpoint)):
+                let moved = arrow.moving(endpoint, by: delta)
+                preview = moved.valid ? ShapeMark(arrow: moved, style: mark.style) : nil
+            default: preview = nil
+            }
         }
     }
 
-    func commit(to markup: inout RectangleMarkup) {
+    func commit(to markup: inout ShapeMarkup) {
         if let preview { markup.commit(preview, replacing: target.index) }
     }
 }

@@ -27,7 +27,8 @@ struct RegionToolbarSmoke {
         let interactive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_SAVE_AS"] == "1"
         let editorInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_EDITOR"] == "1"
         let rectangleInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_RECTANGLE"] == "1"
-        app.setActivationPolicy(interactive || editorInteractive || rectangleInteractive ? .regular : .accessory)
+        let arrowInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_ARROW"] == "1"
+        app.setActivationPolicy(interactive || editorInteractive || rectangleInteractive || arrowInteractive ? .regular : .accessory)
         app.finishLaunching()
 
         let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -94,10 +95,9 @@ struct RegionToolbarSmoke {
 
         for round in 1...2 {
             let view = try selectedOverlay(controller, reversed: round == 2)
-            let before = board.changeCount
-            try controls(view)[4].performClick(nil)
-            precondition(view.window?.isVisible != true && board.changeCount > before)
-            guard let png = board.data(forType: .png) else { throw Failure("no clipboard PNG") }
+            let png = try freshCopy(on: board, from: view.window) {
+                try controls(view)[4].performClick(nil)
+            }
             try checkPNG(png, reversed: round == 2)
             print("PASS copy round=\(round)")
         }
@@ -118,6 +118,7 @@ struct RegionToolbarSmoke {
         print("PASS failed save retained crop, offered Save As and preserved existing file")
         try exerciseEditor(controller, board: board, folder: folder, badFolder: badFolder, interactive: editorInteractive)
         try exerciseRectangle(controller, board: board, folder: folder, interactive: rectangleInteractive)
+        try exerciseArrow(controller, board: board, folder: folder, interactive: arrowInteractive)
     }
 
     static func selectedOverlay(_ controller: RegionCaptureController, reversed: Bool = false, select: Bool = true) throws -> SelectionOverlayView {
@@ -153,10 +154,12 @@ struct RegionToolbarSmoke {
         guard let toolbar = view.subviews.compactMap({ $0 as? ShotToolbar }).first,
               !toolbar.isHidden, view.bounds.contains(toolbar.frame) else { throw Failure("toolbar missing or clipped") }
         let controls = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(controls.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
+        precondition(controls.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.arrow", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
         let label = String(localized: "toolbar.tool.rectangle")
         precondition(label != "toolbar.tool.rectangle" && controls.first?.accessibilityLabel() == label)
-        let buttons = Array(controls.dropFirst(3))
+        let arrow = String(localized: "toolbar.tool.arrow")
+        precondition(arrow != "toolbar.tool.arrow" && controls[1].accessibilityLabel() == arrow)
+        let buttons = Array(controls.dropFirst(4))
         let gap = view.convert(CGPoint(x: buttons[0].frame.maxX + 2, y: toolbar.bounds.midY), from: toolbar)
         precondition(view.hitTest(gap) === toolbar)
         for button in buttons {
@@ -187,6 +190,26 @@ struct RegionToolbarSmoke {
                       bytes[offset + 3] == 255 else { throw Failure("unexpected pixel at (\(x), \(y))") }
             }
         }
+    }
+
+    static func freshCopy(on board: NSPasteboard, from window: NSWindow?,
+                          perform: () throws -> Void) throws -> Data {
+        guard let window, window.isVisible else { throw Failure("missing source window before copy") }
+        let sentinel = UUID().uuidString
+        board.clearContents()
+        guard board.setString(sentinel, forType: .string),
+              board.string(forType: .string) == sentinel, board.data(forType: .png) == nil else {
+            throw Failure("could not seed a fresh clipboard sentinel")
+        }
+        let before = board.changeCount
+        try perform()
+        guard board.changeCount > before, board.string(forType: .string) == nil,
+              let png = board.data(forType: .png), !png.isEmpty else {
+            throw Failure("missing fresh PNG after copy")
+        }
+        guard !window.isVisible else { throw Failure("source window did not close after copy") }
+        print("PASS fresh PNG changeCount=\(before)->\(board.changeCount), source closed")
+        return png
     }
 
     static func files(in folder: URL) throws -> [URL] {

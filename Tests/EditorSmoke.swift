@@ -60,8 +60,8 @@ extension RegionToolbarSmoke {
         sheet.cancel(nil)
         try wait("cancel editor save panel") { !sheet.isVisible && window.firstResponder === canvas }
         precondition(canvas.document!.renderedImage()!.screenshotPNG() == branched)
-        buttons[5].performClick(nil)
-        precondition(board.data(forType: .png) == branched && !window.isVisible)
+        let copy = try freshCopy(on: board, from: window) { buttons[5].performClick(nil) }
+        precondition(copy == branched)
         print("PASS reentry restored editor, sheet cancelled without history loss, copy matched annotations")
 
         let region = try selectedOverlay(controller)
@@ -112,8 +112,8 @@ extension RegionToolbarSmoke {
         preview.keyDown(with: command(31, on: preview.window!))
         let full = try focusedCanvas()
         precondition(full.document?.image === combined)
-        try editorButtons(full)[5].performClick(nil)
-        precondition(board.data(forType: .png) == combined.screenshotPNG())
+        let windowCopy = try freshCopy(on: board, from: full.window) { try editorButtons(full)[5].performClick(nil) }
+        precondition(windowCopy == combined.screenshotPNG())
         print("PASS Cmd+O complete 801x243 window composition, white surround and shadow marker")
 
         let next = try selectedOverlay(controller)
@@ -145,8 +145,8 @@ extension RegionToolbarSmoke {
             throw Failure("missing editor toolbar")
         }
         let buttons = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "undo", "redo", "cancel", "output.save", "output.saveAs", "output.copy"])
-        return Array(buttons.dropFirst())
+        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.arrow", "undo", "redo", "cancel", "output.save", "output.saveAs", "output.copy"])
+        return Array(buttons.dropFirst(2))
     }
 
     static func draw(_ canvas: EditorCanvas, from: CGPoint, to: CGPoint) throws {
