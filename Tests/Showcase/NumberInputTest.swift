@@ -35,11 +35,11 @@ struct NumberInputTest {
         guard let defaults = CountingDefaults(suiteName: suite) else { throw Failure(line: #line) }
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = CaptureStylePreferences(defaults)
-        let view = CaptureSettingsView(pinMenu: PinModeMenu(preferences: PinPreferences(defaults)),
-                                       scroll: ScrollPreferences(defaults), styles: preferences)
-        let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: true)
-        window.contentView = view
-        defer { window.contentView = nil }
+        let settings = CaptureSettingsWindow(pinMenu: PinModeMenu(preferences: PinPreferences(defaults)), defaults: defaults)
+        settings.show()
+        let window = settings.fixtureWindow
+        defer { window.close() }
+        guard let view = window.contentView as? CaptureSettingsView else { throw Failure(line: #line) }
         func find<T: NSView>(_ type: T.Type, _ id: String) throws -> T {
             func search(_ root: NSView) -> T? {
                 if let candidate = root as? T, candidate.accessibilityIdentifier() == id { return candidate }
@@ -201,5 +201,27 @@ struct NumberInputTest {
         try await Task.sleep(for: .milliseconds(450))
         try check(submissions == [12] && defaults.writes == [144, 8, 30, 12] && !window.isVisible)
         print("PASS one timed submission, one defaults write and no duplicate after Tab")
+
+        let beforeClose = try focus(text)
+        input("144", into: beforeClose)
+        command(#selector(NSResponder.insertNewline(_:)), beforeClose)
+        input("145", into: beforeClose)
+        command(#selector(NSResponder.insertNewline(_:)), beforeClose)
+        try check(window.makeFirstResponder(nil))
+        view.reload()
+        try check(text.stringValue == "145" && issue.stringValue.contains("144 pt") && preferences.width(.text) == 144)
+        window.close()
+        settings.show()
+        try check(settings.fixtureWindow === window && window.contentView === view && !window.isVisible)
+        print("T13 reopened", text.stringValue, "error", issue.stringValue, "saved", preferences.width(.text))
+        try check(text.stringValue == "144" && issue.stringValue.isEmpty && preferences.color(.text) == 5)
+        let pending = try focus(text)
+        input("31", into: pending)
+        window.close()
+        settings.show()
+        try await Task.sleep(for: .milliseconds(450))
+        try check(text.stringValue == "31" && preferences.width(.text) == 31 && issue.stringValue.isEmpty)
+        try check(defaults.writes.suffix(2) == [144, 31] && !window.isVisible)
+        print("PASS invalid blur persists until close, same-window reopen restores saved size and a pending edit saves once")
     }
 }

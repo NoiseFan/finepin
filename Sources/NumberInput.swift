@@ -128,16 +128,29 @@ final class NumberInput: NSTextField, NSTextFieldDelegate {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let window {
             NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
         }
         super.viewWillMove(toWindow: newWindow)
         if let newWindow {
             NotificationCenter.default.addObserver(self, selector: #selector(windowBlur),
                                                    name: NSWindow.didResignKeyNotification, object: newWindow)
+            NotificationCenter.default.addObserver(self, selector: #selector(windowClosing),
+                                                   name: NSWindow.willCloseNotification, object: newWindow)
         }
     }
 
     @objc private func windowBlur() {
         if let editor = currentEditor() as? NSTextView, !editor.hasMarkedText() { confirm() }
+    }
+
+    // Closing ends the draft lifetime even though AppKit retains this window.
+    // An ordinary blur keeps an invalid draft available for correction.
+    @objc private func windowClosing() {
+        windowBlur()
+        stopTimer()
+        abortEditing()
+        draft.cancel()
+        refresh()
     }
 
     func reload(_ value: Int) {
