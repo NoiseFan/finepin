@@ -176,27 +176,12 @@ struct EditorDocument {
     private func drawControls(for selected: ShapeMark, scale: CGFloat, in context: CGContext) {
         let unit = 1 / scale
         context.setStrokeColor(markup.style.color)
-        context.setLineWidth(unit)
-        context.setLineDash(phase: 0, lengths: [3 * unit, 2 * unit])
         if let rect = selected.rect {
+            context.setLineWidth(unit)
+            context.setLineDash(phase: 0, lengths: [3 * unit, 2 * unit])
             let radius = min(2 * unit, rect.width / 2, rect.height / 2)
             context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             context.strokePath()
-        } else if case .arrow(let arrow) = selected.geometry {
-            // Start the dash pattern 3 pt inside the shaft at either orientation.
-            // If the insets meet, draw only the two endpoint handles.
-            let inset = 3 * unit
-            let dx = arrow.end.x - arrow.start.x
-            let dy = arrow.end.y - arrow.start.y
-            let length = hypot(dx, dy)
-            if length > 2 * inset {
-                let x = dx / length * inset
-                let y = dy / length * inset
-                context.strokeLineSegments(between: [
-                    CGPoint(x: arrow.start.x + x, y: arrow.start.y + y),
-                    CGPoint(x: arrow.end.x - x, y: arrow.end.y - y)
-                ])
-            }
         }
 
         // Core Graphics centers the stroke. Inset by half its width to keep
@@ -210,6 +195,29 @@ struct EditorDocument {
             context.fillEllipse(in: circle)
             context.strokeEllipse(in: circle)
         }
+
+        // The guide sits above the handles and extends 1 pt into each white core.
+        guard case .arrow(let arrow) = selected.geometry else { return }
+        let inset = 3 * unit
+        let dx = arrow.end.x - arrow.start.x
+        let dy = arrow.end.y - arrow.start.y
+        let length = hypot(dx, dy)
+        let span = length - 2 * inset
+        guard span > 0, span.isFinite else { return }
+        let x = dx / length * inset
+        let y = dy / length * inset
+
+        // Fit whole periods near 5 pt, retaining the 3:2 ratio and half a
+        // dash at both ends. This keeps the pattern symmetric after a flip.
+        let periods = max(1, (span / (5 * unit)).rounded())
+        let period = span / periods
+        let dash = period * 0.6
+        context.setLineWidth(unit)
+        context.setLineDash(phase: dash / 2, lengths: [dash, period - dash])
+        context.strokeLineSegments(between: [
+            CGPoint(x: arrow.start.x + x, y: arrow.start.y + y),
+            CGPoint(x: arrow.end.x - x, y: arrow.end.y - y)
+        ])
     }
 
     func renderedImage() -> CGImage? {

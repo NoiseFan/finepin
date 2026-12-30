@@ -15,7 +15,7 @@ struct ShapeControlShowcase {
     static let scratch = URL(fileURLWithPath: CommandLine.arguments[2])
     static let image = LakeScene(night: false, scale: 1).draw()
         .cropping(to: CGRect(x: 160, y: 140, width: 960, height: 520))!
-    static let blue = ShapeStyle(rgb: 0x007AFF, width: 8)
+    static let blue = ShapeStyle(rgb: ShapeStyle.palette[4], width: 8)
     static let thin = CGRect(x: 136, y: 82, width: 272, height: 240)
     static let thick = CGRect(x: 550, y: 158, width: 244, height: 216)
 

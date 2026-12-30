@@ -4,8 +4,9 @@ import Testing
 @testable import FinepinCore
 
 struct ShapeControlTests {
+    // Simulate a saved stroke whose RGB predates the current presets.
     private let ink = ShapeStyle(rgb: 0xFF3B30, width: 4)
-    private let blue = ShapeStyle(rgb: 0x007AFF, width: 7)
+    private let blue = ShapeStyle(rgb: ShapeStyle.palette[4], width: 7)
     private let rect = CGRect(x: 40, y: 40, width: 160, height: 80)
 
     // Inspect the top-left raster at 2x backing resolution. The viewport
@@ -34,6 +35,7 @@ struct ShapeControlTests {
             for mark in [ShapeMark(rect: rect, style: style), ShapeMark(arrow: arrow, style: style)] {
                 doc.markup = ShapeMarkup()
                 doc.markup.commit(mark, replacing: nil)
+                let current = doc.markup.style
                 let before = try render(doc, at: scale)
                 doc.markup.style = blue
                 let after = try render(doc, at: scale)
@@ -41,7 +43,7 @@ struct ShapeControlTests {
                 #expect(try doc.markup.history().undoCount == 1)
                 let x = Int(start.x * scale * 2)
                 let y = Int(start.y * scale * 2)
-                #expect(rgb(before, x + 9, y) == ink.rgb)
+                #expect(rgb(before, x + 9, y) == current.rgb)
                 for (point, _) in mark.handles {
                     let cx = Int(point.x * scale * 2)
                     let cy = Int(point.y * scale * 2)
@@ -54,8 +56,11 @@ struct ShapeControlTests {
                     #expect(rgb(after, cx, cy - 13) != blue.rgb)
                 }
 
-                // Three on, two off along the centerline. Gaps reveal the
-                // original ink, including when the selected arrow is thick.
+                // The shaft guide fits whole periods to its length. Only
+                // rectangular guides have a fixed 3 pt / 2 pt pattern.
+                #expect(rgb(after, x + 20, y - 2) == ink.rgb)
+                #expect(rgb(after, x + 20, y + 1) == ink.rgb)
+                guard mark.rect != nil else { continue }
                 let segment = (x + 16..<x + 36).map { rgb(after, $0, y) }
                 // The rounded corner shifts the phase by a fraction of a
                 // pixel. Integrate red coverage across two complete periods.
@@ -64,37 +69,59 @@ struct ShapeControlTests {
                 #expect(segment.filter { $0 == blue.rgb }.count >= 10)
                 #expect(segment.filter { $0 == ink.rgb }.count >= 6)
                 #expect(segment.prefix(10).elementsEqual(segment.suffix(10)))
-                #expect(rgb(after, x + 20, y - 2) == ink.rgb)
-                #expect(rgb(after, x + 20, y + 1) == ink.rgb)
             }
         }
     }
 
     @Test(arguments: [CGFloat(0.5), 1, 1.5, 2])
-    func arrowGuideStartsThreePointsInsideEachEndpoint(scale: CGFloat) throws {
-        let origin = CGPoint(x: 10, y: 20)
-        let image = MosaicReference.pattern(180, 160)
-        for tip in [CGPoint(x: 139, y: 20), CGPoint(x: 10, y: 140), CGPoint(x: 106, y: 116)] {
+    func arrowGuideMatchesTheReferenceAtBothEndsAndMidshaft(scale: CGFloat) throws {
+        let origin = CGPoint(x: 20, y: 20)
+        let image = MosaicReference.pattern(360, 360)
+        // The reference has 129 pt between handles and a 123 pt guide.
+        // Each run starts at the indicated column of the isolated 1x guide.
+        let reference = [
+            (3, [128, 255, 255, 95, 0, 160, 255, 255, 95, 0, 191, 255]),
+            (25, [255, 31, 0, 255, 255, 255, 0, 0]),
+            (55, [159, 0, 96, 255, 255, 127, 0, 128, 255, 255, 95, 0, 160]),
+            (90, [0, 0, 255, 255, 255, 0, 32, 255]),
+            (108, [255, 191, 0, 96, 255, 255, 159, 0, 96, 255, 255, 127])
+        ]
+        for tip in [CGPoint(x: 149, y: 20), CGPoint(x: 20, y: 149), CGPoint(x: 97.4, y: 123.2)] {
             for (start, end) in [(origin, tip), (tip, origin)] {
                 var doc = EditorDocument(crop: image)
-                let arrow = ArrowGeometry(start: start, end: end, width: ink.width, imageWidth: doc.size.width)
-                doc.markup.commit(ShapeMark(arrow: arrow, style: ink), replacing: nil)
+                let arrow = ArrowGeometry(start: CGPoint(x: start.x / scale, y: start.y / scale),
+                                          end: CGPoint(x: end.x / scale, y: end.y / scale),
+                                          width: ink.width, imageWidth: doc.size.width)
+                let mark = ShapeMark(arrow: arrow, style: ink)
+                doc.markup.commit(mark, replacing: nil)
                 doc.markup.style = blue
                 let target = try render(doc, at: scale)
-                let dx = end.x - start.x
-                let dy = end.y - start.y
-                let length = hypot(dx, dy)
-                func sample(_ distance: CGFloat) -> Int {
-                    let x = start.x * scale + distance * dx / length
-                    let y = start.y * scale + distance * dy / length
-                    return rgb(target, Int(2 * x), Int(2 * y))
+                let dx = (end.x - start.x) / 129
+                let dy = (end.y - start.y) / 129
+                func coverage(_ distance: CGFloat) -> Int {
+                    let x = Int(2 * (start.x + distance * dx))
+                    let y = Int(2 * (start.y + distance * dy))
+                    // Red is 255 in both the saved ink and white core, and
+                    // zero in the selected blue. Its loss measures coverage.
+                    return 255 - (rgb(target, x, y) >> 16)
                 }
-                // The first dash at [3, 6) lies under the start handle.
-                // The first visible gap is [6, 8), then a dash at [8, 11).
-                #expect(sample(6.75) == ink.rgb)
-                #expect(sample(8.75) == blue.rgb)
-                #expect(sample(11.75) == ink.rgb)
-                #expect(sample(13.75) == blue.rgb)
+                for d: CGFloat in [3.5, 7.5, 32.5, 62, 67, 96.5, 121.5, 125.5] {
+                    #expect(coverage(d) > 140)
+                }
+                for d: CGFloat in [2, 10.5, 35, 64.5, 94, 118.5, 127] {
+                    #expect(coverage(d) < 40)
+                }
+                if dy == 0 {
+                    for (offset, run) in reference {
+                        let measured = run.indices.map { column in
+                            let distance = CGFloat(3 + offset + column)
+                            return (coverage(distance + 0.25) + coverage(distance + 0.75)) / 2
+                        }
+                        // Allow one 1/8-pixel antialiasing step between rasterizers.
+                        #expect(zip(measured, run).allSatisfy { abs($0 - $1) <= 32 })
+                    }
+                }
+                #expect(doc.markup.marks == [mark])
             }
         }
     }
