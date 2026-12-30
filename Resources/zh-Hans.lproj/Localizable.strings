@@ -3,7 +3,7 @@
 "menu.quit" = "退出 Finepin";
 "capture.save.title" = "保存截图";
 "capture.permission.title" = "需要屏幕录制权限";
-"capture.permission.message" = "Finepin 需要屏幕录制权限才能截取区域。请在系统设置中开启权限后重试。";
+"capture.permission.message" = "Finepin 需要屏幕录制权限才能截图。请在系统设置中开启权限后重试。";
 "capture.permission.openSettings" = "打开系统设置";
 "capture.permission.cancel" = "取消";
 "capture.shortcut.hint" = "按住 Shift 截取多个窗口\n单击 F 全屏截图\n单击 C 复制颜色\n单击 R 复用上次选择区域";

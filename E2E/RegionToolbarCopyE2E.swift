@@ -102,7 +102,9 @@ private final class CopyDesktopSession {
         cursorDisplayHeight = screen.frame.maxY
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = ["-g", "-a", appURL.path]
+        // Override only this launch via NSArgumentDomain. An editor preference
+        // must not route the copy fixture into the native region picker.
+        open.arguments = ["-g", "-n", "-a", appURL.path, "--args", "-capture.destination", "quickActions"]
         try open.run()
         open.waitUntilExit()
         guard open.terminationStatus == 0 else {

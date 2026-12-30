@@ -19,7 +19,7 @@ done
 xcrun swiftc -swift-version 6 -parse-as-library \
     Sources/FinepinCore/{AnnotationHandoff,ArrowGeometry,EditorDocument,LivePin,MosaicSource,PinStreamOwner}.swift \
     Sources/FinepinCore/{ScreenshotFile,ScrollPolicy,ScrollPolicyMotion,ShapeGesture,ShapeMarkup,TextAnnotation}.swift \
-    Sources/FinepinCore/{CaptureStylePreferences,NumberDraft,ShotToolbarModel}.swift \
+    Sources/FinepinCore/{CaptureStylePreferences,ManualCapture,NumberDraft,ShotToolbarModel}.swift \
     Sources/{CaptureSettingsView,NumberInput,PinModeMenu,ShapeStyleControls,ShotIcons}.swift Tests/Showcase/CaptureSettingsTest.swift \
     -o "$app/MacOS/CaptureSettingsTest"
 

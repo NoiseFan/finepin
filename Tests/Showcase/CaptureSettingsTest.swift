@@ -31,7 +31,9 @@ struct CaptureSettingsTest {
         let pin = PinPreferences(defaults)
         let scroll = ScrollPreferences(defaults)
         let menu = PinModeMenu(preferences: pin)
-        let view = CaptureSettingsView(pinMenu: menu, scroll: scroll, styles: CaptureStylePreferences(defaults))
+        let destination = CaptureDestinationPreferences(defaults)
+        let view = CaptureSettingsView(pinMenu: menu, scroll: scroll, styles: CaptureStylePreferences(defaults),
+                                       destination: destination)
         view.appearance = NSAppearance(named: .aqua)
         view.layoutSubtreeIfNeeded()
         let cards = view.subviews.compactMap { $0 as? NSBox }
@@ -40,7 +42,19 @@ struct CaptureSettingsTest {
         let buttons = rows.subviews.compactMap { $0 as? NSPopUpButton }
         let labels = rows.subviews.compactMap { $0 as? NSTextField }
         let chinese = lang == "zh-Hans"
-        let names = chinese ? ["置顶截图", "滚动截图"] : ["Pin screenshots", "Scrolling capture"]
+        let names = chinese ? ["截图后", "置顶截图", "滚动截图"] : ["After capture", "Pin screenshots", "Scrolling capture"]
+        let modesAfter = chinese ? ["快捷操作", "打开编辑器"] : ["Quick Actions", "Open in Editor"]
+        let actions = rows.subviews.compactMap { $0 as? NSButton }.filter { !($0 is NSPopUpButton) }
+        let titles = chinese ? ["区域截图", "窗口截图", "全屏截图"] : ["Capture Region", "Capture Window", "Capture Full Screen"]
+        try check(actions.map(\.title) == titles)
+        var selections = [ManualCapture]()
+        view.onCapture = { selections.append($0) }
+        for action in actions {
+            try check(action.isEnabled && rows.bounds.contains(action.frame))
+            try check(action.intrinsicContentSize.width <= action.frame.width, "clipped \(action.title) \(action.intrinsicContentSize)")
+            try send(action.action, to: action.target, from: action)
+        }
+        try check(selections == ManualCapture.allCases)
         let pins = chinese ? ["静态", "动态"] : ["Static", "Live"]
         let modes = chinese ? ["手动滚动", "自动滚动"] : ["Manual scrolling", "Automatic scrolling"]
         let heading = chinese ? "截图" : "Capture"
@@ -48,8 +62,9 @@ struct CaptureSettingsTest {
         try check(String(localized: "settings.title", table: "CaptureSettings") == (chinese ? "设置" : "Settings"))
         try check(card.accessibilityLabel() == heading)
         try check(view.subviews.compactMap { ($0 as? NSTextField)?.stringValue } == [heading, chinese ? "默认样式" : "Default styles"])
-        try check(labels.map(\.stringValue) == names && buttons.count == 2)
-        let pinButton = buttons[0], scrollButton = buttons[1]
+        try check(labels.map(\.stringValue) == names && buttons.count == 3)
+        let after = buttons[0], pinButton = buttons[1], scrollButton = buttons[2]
+        try check(after.itemTitles == modesAfter && after.frame.minY > pinButton.frame.maxY)
         try check(pinButton.itemTitles == pins && scrollButton.itemTitles == modes)
         try check(menu.item.submenu?.items.map(\.title) == pins)
         try check(pinButton.frame.minY > scrollButton.frame.maxY)
@@ -99,7 +114,7 @@ struct CaptureSettingsTest {
             try check(fields.map(\.stringValue) == ["4", "4", "4", "24", "16"] && palettes.prefix(4).allSatisfy { chosen($0[0]) })
             try check(pin.mode == .still && scroll.mode == .manual)
             try check(pinButton.title == pins[0] && scrollButton.title == modes[0])
-            try render(view, buttons, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-manual.png"))
+            try render(view, buttons + actions, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-manual.png"))
             for row in palettes.prefix(4) {
                 for button in row {
                     try send(button.action, to: button.target, from: button)
@@ -117,6 +132,9 @@ struct CaptureSettingsTest {
             preferences.setWidth(32, for: .mosaic)
             view.reload()
             try check(fields.map(\.stringValue) == ["27", "8", "9", "30", "32"])
+            try check(after.title == modesAfter[0] && destination.destination == .quickActions)
+            try choose(1, in: after)
+            try check(destination.destination == .editor)
             try choose(1, in: scrollButton)
             try check(scroll.mode == .automatic && scrollButton.title == modes[1] && pin.mode == .still)
             try choose(1, in: pinButton)
@@ -129,6 +147,7 @@ struct CaptureSettingsTest {
         } else {
             try check(fields.map(\.stringValue) == ["27", "8", "9", "30", "32"])
             try check(chosen(palettes[0][3]) && chosen(palettes[1][4]) && chosen(palettes[2][1]) && chosen(palettes[3][5]))
+            try check(after.title == modesAfter[1] && destination.destination == .editor)
             var nextCapture = preferences.snapshot()
             try check(nextCapture.style == ShapeStyle(rgb: ShapeStyle.palette[3], width: 27))
             nextCapture.tool = .line
@@ -141,7 +160,7 @@ struct CaptureSettingsTest {
             try check(nextCapture.style.width == 32)
             try check(scroll.mode == .automatic && scrollButton.title == modes[1])
             try check(pinButton.title == pins[0])
-            try render(view, buttons, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-automatic.png"))
+            try render(view, buttons + actions, to: URL(fileURLWithPath: args[1]).appendingPathComponent("\(lang)-automatic.png"))
             var session = ScrollPolicy(heightInPoints: 200, mode: scroll.mode)
             try check(session.target == nil && session.acceptFirstFrame(at: .zero))
             try check(session.target != nil)
@@ -171,7 +190,7 @@ struct CaptureSettingsTest {
         _ = target.perform(action, with: sender)
     }
 
-    static func render(_ view: CaptureSettingsView, _ buttons: [NSPopUpButton], to url: URL) throws {
+    static func render(_ view: CaptureSettingsView, _ buttons: [NSButton], to url: URL) throws {
         try check(view.window == nil && view.superview == nil)
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * 2,
                                       pixelsHigh: Int(view.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
@@ -186,7 +205,7 @@ struct CaptureSettingsTest {
             NSGraphicsContext.current = context
             NSColor.windowBackgroundColor.setFill()
             view.bounds.fill()
-            // Detached popups can omit their native cells during recursive display.
+            // Detached buttons can omit their native cells during recursive display.
             // Paint each cell exactly once in its own flipped coordinate system.
             buttons.forEach { $0.isHidden = true }
             view.displayIgnoringOpacity(view.bounds, in: context)
@@ -217,7 +236,7 @@ struct CaptureSettingsTest {
                     ink += 1
                 }
             }
-            try check(ink > 50, "Missing popup title in offscreen output")
+            try check(ink > 50, "Missing button title in offscreen output")
         }
         guard let data = bitmap.representation(using: .png, properties: [:]),
               let png = ScreenshotFile.rasterOnlyPNG(data) else { throw CocoaError(.fileWriteUnknown) }

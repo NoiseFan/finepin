@@ -7,3 +7,11 @@
 "settings.integer.required" = "Enter an integer.";
 "settings.integer.overflow" = "The integer is too large.";
 "settings.integer.range" = "Enter an integer from %ld to %ld %@.";
+"settings.capture.region" = "Capture Region";
+"settings.capture.window" = "Capture Window";
+"settings.capture.fullScreen" = "Capture Full Screen";
+"settings.destination" = "After capture";
+"settings.destination.quickActions" = "Quick Actions";
+"settings.destination.editor" = "Open in Editor";
+"capture.failed.title" = "Couldn’t Capture Screenshot";
+"capture.failed.message" = "Try again after checking Screen Recording permission.";

@@ -20,8 +20,24 @@ sources=()
 for source in Sources/*.swift; do
     case "$source" in
         Sources/main.swift) continue ;;
+        Sources/SystemCapturePicker.swift)
+            sed -e '/^@MainActor private final class PickerProcess/,$d' \
+                -e 's/launch: @escaping Launch = PickerProcess.launch/launch: @escaping Launch = { _, _ in throw CocoaError(.userCancelled) }/' \
+                "$source" > "$temp/SystemCapturePicker.swift"
+            ;;
         Sources/RegionCaptureController.swift)
             sed -e 's/panel.makeKeyAndOrderFront(nil)/_ = panel.makeFirstResponder(view)/' \
+                -e '/^    private func hasScreenRecordingAccess(/,/^    }$/c\
+    private func hasScreenRecordingAccess() -> Bool { RestoreSelectionSmoke.unexpected("unexpected capture entry"); return false }' \
+                -e '/^    private func captureWindowImage(/,/^    }$/c\
+    private func captureWindowImage(ids: Set<UInt32>, token: UUID) async -> WindowBitmap? { RestoreSelectionSmoke.unexpected("live window capture"); return nil }' \
+                -e '/^    private func captureSnapshots(/,/^    }$/c\
+    private func captureSnapshots(token: UUID) async { RestoreSelectionSmoke.unexpected("live display capture") }' \
+                -e '/settings?.orderFront(nil)/d' -e '/settings?.makeKey()/d' \
+                -e 's/let settings = self.originSettings/_ = self.originSettings/' \
+                -e 's/let settings = originSettings/_ = originSettings/' \
+                -e 's/NSWorkspace.shared.frontmostApplication/nil/g' \
+                -e '/panel.makeKey()/d' \
                 -e '/orderFrontRegardless()/d' \
                 -e '/NSApp.activate(/d' \
                 -e '/overlay.makeKey()/d' \
@@ -43,7 +59,7 @@ for source in Sources/*.swift; do
         *) sources+=("$source") ;;
     esac
 done
-if grep -Eq 'makeKeyAndOrderFront|orderFrontRegardless|NSSavePanel|NSApp\.activate|NSEvent\.(mouseLocation|pressedMouseButtons)|CGWindowListCopyWindowInfo|NSPasteboard\.general' "$temp"/*.swift; then
+if grep -Eq 'makeKeyAndOrderFront|orderFrontRegardless|\.orderFront\(|panel.makeKey\(|NSSavePanel|NSApp\.activate|NSWorkspace.shared.frontmostApplication|NSEvent\.(mouseLocation|pressedMouseButtons)|CGWindowListCopyWindowInfo|SCShareableContent|CGPreflightScreenCaptureAccess|/usr/sbin/screencapture|addGlobalMonitorForEvents|NSPasteboard\.general' "$temp"/*.swift; then
     printf 'Unexpected desktop interface in the fixture.\n' >&2
     exit 1
 fi

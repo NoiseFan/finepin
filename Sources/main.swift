@@ -4,7 +4,9 @@ import AppKit
 private final class FinepinAppDelegate: NSObject, NSApplicationDelegate {
     private let regionCapture = RegionCaptureController()
     private let pinMode = PinModeMenu()
-    private lazy var settings = CaptureSettingsWindow(pinMenu: pinMode)
+    private lazy var settings = CaptureSettingsWindow(pinMenu: pinMode) { [weak self] kind, window in
+        self?.regionCapture.capture(kind, from: window)
+    }
     private var statusItem: NSStatusItem!
     private let menuConfiguration = MenuBarConfiguration.default
 

@@ -320,5 +320,6 @@ struct WindowActionsHost {
         try checkEqual(receiver.document?.size, CGSize(width: 2240, height: 1344))
         receiver.onClose?()
         print("PASS unmodified single-window copy, draft content and annotation input selection")
+        try await CaptureEntryChecks.run(defaults: defaults, board: board, image: single, folder: folder)
     }
 }

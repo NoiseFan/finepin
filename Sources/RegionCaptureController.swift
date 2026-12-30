@@ -22,7 +22,16 @@ final class RegionCaptureController: NSObject {
     private var windowEntries: [FinepinWindowTargets.Entry] = []
     private var windowSelectionController: FinepinWindowSelectionController?
     private var originApplication: NSRunningApplication?
-    private var sessionActive: Bool { snapshotTask != nil || !panels.isEmpty }
+    private weak var originSettings: NSWindow?
+    private let destinationPreferences: CaptureDestinationPreferences
+    private let picker: SystemCapturePicker
+    private struct Request {
+        let destination: ManualCapture.Destination
+        let display: CGDirectDisplayID?
+        let styles: ShapeMarkup
+    }
+    private var request: Request?
+    private var sessionActive: Bool { request != nil || snapshotTask != nil || !panels.isEmpty }
     private var sessionToken = UUID()
     private var snapshotTask: Task<Void, Never>?
     private var windowCaptureTask: Task<Void, Never>?
@@ -43,10 +52,14 @@ final class RegionCaptureController: NSObject {
     private let regionClipboard: NSPasteboard
 
     init(outputDirectory: URL = .desktopDirectory, regionClipboard: NSPasteboard = .general,
+         destinationPreferences: CaptureDestinationPreferences = CaptureDestinationPreferences(),
+         picker: SystemCapturePicker = SystemCapturePicker(),
          pinPreferences: PinPreferences = PinPreferences(),
          stylePreferences: CaptureStylePreferences = CaptureStylePreferences(),
          scrollEnvironment: ScrollRegionEnvironment = ScrollRegionEnvironment(),
          makeStream: @escaping (PinSource) -> PinVideoStream = { DisplayPinStream(source: $0) }) {
+        self.destinationPreferences = destinationPreferences
+        self.picker = picker
         self.scrollEnvironment = scrollEnvironment
         self.pinPreferences = pinPreferences
         self.stylePreferences = stylePreferences
@@ -55,16 +68,50 @@ final class RegionCaptureController: NSObject {
         self.regionClipboard = regionClipboard
     }
 
-    @objc func captureRegion() {
+    @objc func captureRegion() { capture(.region) }
+
+    func capture(_ kind: ManualCapture, from settings: NSWindow? = nil) {
         if let editor {
             editor.bringForward()
             return
         }
         guard !sessionActive else { return }
+        // Snapshot the display at the button press, before ordering settings
+        // out or waiting for the system screen recording permission check.
+        let display = kind == .fullScreen ? CaptureDisplay.at(NSEvent.mouseLocation)?.id : nil
         guard hasScreenRecordingAccess() else { return }
-        sessionToken = UUID()
+        if kind == .fullScreen && display == nil { showCaptureFailure(); return }
+        let token = UUID()
+        sessionToken = token
         sessionMode = pinPreferences.mode
-        beginSession()
+        let destination = destinationPreferences.destination
+        request = Request(destination: destination, display: display, styles: stylePreferences.snapshot())
+        originApplication = NSWorkspace.shared.frontmostApplication
+        if let settings, settings.isVisible {
+            originSettings = settings
+            settings.orderOut(nil)
+        }
+        switch kind.route(to: destination) {
+        case .regionOverlay, .display:
+            snapshotTask = Task { @MainActor [weak self] in await self?.captureSnapshots(token: token) }
+        case .picker(let mode):
+            picker.start(mode) { [weak self] result in
+                guard let self, self.isCurrentSession(token), let request = self.request else { return }
+                switch result {
+                case .cancelled: self.cancelSession()
+                case .failed: self.captureFailed()
+                case let .selected(image, display, scale):
+                    if request.destination == .editor {
+                        self.openDirectEditor(image, scale: scale, display: display.id, styles: request.styles)
+                    } else {
+                        let panel = SelectionOverlayPanel(frame: display.frame)
+                        self.installWindowActions(image, outputScale: scale, styles: request.styles, on: panel)
+                        panel.orderFrontRegardless()
+                        panel.makeKey()
+                    }
+                }
+            }
+        }
     }
 
     private func hasScreenRecordingAccess() -> Bool {
@@ -83,10 +130,16 @@ final class RegionCaptureController: NSObject {
         return true
     }
 
-    private func beginSession() {
-        originApplication = NSWorkspace.shared.frontmostApplication
-        let token = sessionToken
-        snapshotTask = Task { @MainActor [weak self] in await self?.captureSnapshots(token: token) }
+    private func captureFailed() {
+        cancelSession()
+        showCaptureFailure()
+    }
+
+    private func showCaptureFailure() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "capture.failed.title", table: "CaptureSettings")
+        alert.informativeText = String(localized: "capture.failed.message", table: "CaptureSettings")
+        alert.runModal()
     }
 
     struct FrozenDisplay {
@@ -99,7 +152,8 @@ final class RegionCaptureController: NSObject {
 
     private func captureSnapshots(token: UUID) async {
         guard isCurrentSession(token) else { return }
-        let screens = NSScreen.screens
+        let target = request?.display
+        let screens = NSScreen.screens.filter { target == nil || displayID(for: $0) == target }
         let captured: [FrozenDisplay]
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -110,12 +164,12 @@ final class RegionCaptureController: NSObject {
                       let signature = PinScreenCapture.signature(for: displayID), signature.frame == screen.frame,
                       let display = content.displays.first(where: { $0.displayID == displayID }),
                       let pixels = signature.captureDimensions(width: display.width, height: display.height) else {
-                    cancelSession()
+                    captureFailed()
                     return
                 }
                 let ids = Set(pins.values.flatMap(\.captureWindowIDs))
                 guard let filter = PinScreenCapture.excludingOwnWindows(display, content: content, pins: ids) else {
-                    cancelSession()
+                    captureFailed()
                     return
                 }
                 let configuration = SCStreamConfiguration()
@@ -126,7 +180,7 @@ final class RegionCaptureController: NSObject {
                 guard isCurrentSession(token) else { return }
                 guard image.width == pixels.width, image.height == pixels.height,
                       PinScreenCapture.signature(for: displayID) == signature else {
-                    cancelSession()
+                    captureFailed()
                     return
                 }
                 result.append(FrozenDisplay(frame: screen.frame, scale: screen.backingScaleFactor,
@@ -135,17 +189,35 @@ final class RegionCaptureController: NSObject {
             captured = result
         } catch {
             NSLog("Finepin: failed to capture display snapshots: \(error)")
-            if isCurrentSession(token) { cancelSession() }
+            if isCurrentSession(token) { captureFailed() }
             return
         }
 
         guard isCurrentSession(token), !captured.isEmpty else {
-            if isCurrentSession(token) { cancelSession() }
+            if isCurrentSession(token) { captureFailed() }
             return
         }
 
-        presentSelection(for: captured)
-        snapshotTask = nil
+        showSnapshots(captured, token: token)
+    }
+
+    private func showSnapshots(_ captured: [FrozenDisplay], token: UUID) {
+        guard isCurrentSession(token), let request else { return }
+        defer { snapshotTask = nil }
+        guard let target = request.display else {
+            presentSelection(for: captured)
+            return
+        }
+        guard let display = captured.first(where: { $0.id == target }) else {
+            captureFailed()
+            return
+        }
+        if request.destination == .editor {
+            openDirectEditor(display.image, scale: display.scale, display: target, styles: request.styles)
+        } else {
+            presentSelection(for: [display], regionOnly: true)
+            selectFullScreen(on: panels.first)
+        }
     }
 
     /// A caller providing a bounded region can opt out of desktop window
@@ -173,7 +245,7 @@ final class RegionCaptureController: NSObject {
         if let firstDisplay = captured.first.flatMap({ displaySnapshots[$0.id] }) {
             captureSession.begin(display: firstDisplay)
         }
-        let styles = stylePreferences.snapshot()
+        let styles = request?.styles ?? stylePreferences.snapshot()
         panels = captured.map { screen in
             let panel = SelectionOverlayPanel(frame: screen.frame)
             let view = SelectionOverlayView(image: screen.image,
@@ -437,11 +509,16 @@ final class RegionCaptureController: NSObject {
             handleWindowCaptureFailure()
             return
         }
+        installWindowActions(image, outputScale: outputScale, styles: picker.currentStyles, on: panel)
+    }
+
+    private func installWindowActions(_ image: CGImage, outputScale: CGFloat, styles: ShapeMarkup,
+                                      on panel: SelectionOverlayPanel) {
         // Retire the picker's callbacks, including those on other displays.
         sessionToken = UUID()
         let token = sessionToken
         var document = EditorDocument(crop: image, scale: outputScale)
-        document.markup = picker.currentStyles
+        document.markup = styles
         let actions = WindowActionsView(document: document, clipboard: regionClipboard,
                                         onOutput: { [weak self, weak panel] output in
                                             guard let self, self.isCurrentSession(token) else { return }
@@ -541,21 +618,8 @@ final class RegionCaptureController: NSObject {
         }
 
         let pixelSize = plan.canvasPixelSize
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil,
-                                       width: pixelSize.width,
-                                       height: pixelSize.height,
-                                       bitsPerComponent: 8,
-                                       bytesPerRow: 0,
-                                       space: colorSpace,
-                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            return nil
-        }
-        context.setFillColor(CGColor(colorSpace: colorSpace,
-                                     components: [1, 1, 1, 1])!)
-        context.fill(CGRect(x: 0, y: 0,
-                            width: pixelSize.width,
-                            height: pixelSize.height))
+        guard let context = FinepinWindowCapturePlan.makeCanvas(width: pixelSize.width,
+                                                               height: pixelSize.height) else { return nil }
         for placement in plan.placements {
             guard let image = images[placement.id] else { return nil }
             context.draw(image, in: placement.pixelFrame)
@@ -910,8 +974,23 @@ final class RegionCaptureController: NSObject {
             return
         }
 
+        presentEditor(source, on: panel, screen: panel.screen, longImage: longImage != nil)
+    }
+
+    private func openDirectEditor(_ image: CGImage, scale: CGFloat, display: CGDirectDisplayID, styles: ShapeMarkup) {
+        do {
+            let source = try EditorSource(sessionID: sessionToken, image: image, markup: styles, scale: scale)
+            let screen = NSScreen.screens.first { displayID(for: $0) == display }
+            presentEditor(source, on: nil, screen: screen, longImage: false)
+        } catch {
+            captureFailed()
+        }
+    }
+
+    private func presentEditor(_ source: EditorSource, on panel: SelectionOverlayPanel?, screen: NSScreen?, longImage: Bool) {
+        let view = panel?.contentView as? SelectionOverlayView
         let candidate = ScreenshotEditor(source: source, directory: outputDirectory,
-                                         clipboard: regionClipboard, screen: panel.screen, longImage: longImage != nil)
+                                         clipboard: regionClipboard, screen: screen, longImage: longImage)
         editor = candidate
         candidate.onClose = { [weak self, weak candidate] in
             guard let self, let candidate, self.editor === candidate else { return }
@@ -940,6 +1019,10 @@ final class RegionCaptureController: NSObject {
                 NSLog("Finepin: editor handoff failed, restoring selection: \(error) \(candidate.focusState)")
                 candidate.discard()
                 self.editor = nil
+                guard let panel else {
+                    self.captureFailed()
+                    return
+                }
                 self.panels.forEach { $0.orderFrontRegardless() }
                 panel.makeKey()
                 if let scrolling = self.scrolling, let view {
@@ -952,11 +1035,14 @@ final class RegionCaptureController: NSObject {
                 }
                 return
             }
+            let settings = self.originSettings
             let originalApplication = self.clearSessionState()
             candidate.onClose = { [weak self, weak candidate] in
                 guard let self, let candidate, self.editor === candidate else { return }
                 self.editor = nil
                 originalApplication?.activate()
+                settings?.orderFront(nil)
+                settings?.makeKey()
             }
         }
     }
@@ -984,11 +1070,17 @@ final class RegionCaptureController: NSObject {
     }
 
     private func endSession() {
+        let settings = originSettings
         let application = clearSessionState()
         application?.activate()
+        settings?.orderFront(nil)
+        settings?.makeKey()
     }
 
     private func clearSessionState() -> NSRunningApplication? {
+        request = nil
+        originSettings = nil
+        picker.cancel()
         scrolling?.stop()
         scrolling = nil
         regionOnly = false
