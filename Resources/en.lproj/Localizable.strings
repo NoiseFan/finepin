@@ -26,6 +26,7 @@
 "toolbar.scroll" = "Scrolling capture";
 "toolbar.editor" = "Open in editor";
 "toolbar.save" = "Save to folder";
+"toolbar.save.desktop" = "Save to Desktop";
 "toolbar.saveAs" = "Save as";
 "toolbar.copy" = "Copy";
 "toolbar.tool.rectangle" = "Rectangle";

@@ -26,6 +26,7 @@
 "toolbar.scroll" = "滚动截图";
 "toolbar.editor" = "打开编辑器";
 "toolbar.save" = "保存到文件夹";
+"toolbar.save.desktop" = "保存到桌面";
 "toolbar.saveAs" = "另存为";
 "toolbar.copy" = "复制";
 "toolbar.tool.rectangle" = "矩形";
