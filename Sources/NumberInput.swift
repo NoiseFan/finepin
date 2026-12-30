@@ -118,7 +118,8 @@ final class NumberInput: NSTextField, NSTextFieldDelegate {
         alignment = .right
         font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         stringValue = draft.text
-        setAccessibilityLabel("\(label) (\(unit))")
+        setAccessibilityLabel(label)
+        setAccessibilityValueDescription("\(draft.text) \(unit)")
         delegate = self
     }
 
@@ -184,6 +185,7 @@ final class NumberInput: NSTextField, NSTextFieldDelegate {
             message = String(format: format, draft.range.lowerBound, draft.range.upperBound, unit)
         }
         errorLabel.stringValue = message
+        setAccessibilityValueDescription("\(draft.text) \(unit)")
         setAccessibilityHelp(message.isEmpty ? nil : message)
     }
 
