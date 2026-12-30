@@ -95,7 +95,8 @@ struct ShapeGesture {
         if let stroke {
             let raw = LineGeometry(start: start, end: point)
             guard raw.valid else { preview = nil; return }
-            let line = bounds.map { raw.clipped(to: $0) } ?? raw
+            let directed = shift && stroke.tool == .line ? raw.snappedTo15Degrees() : raw
+            let line = bounds.map { directed.clipped(to: $0) } ?? directed
             guard line.valid else { preview = nil; return }
             if stroke.tool == .arrow {
                 // Preserve the arrow's 2 pt threshold on the visible shaft.
