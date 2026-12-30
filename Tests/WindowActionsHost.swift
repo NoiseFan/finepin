@@ -322,5 +322,52 @@ struct WindowActionsHost {
         print("PASS unmodified single-window copy, draft content and annotation input selection")
         try await CaptureEntryChecks.run(defaults: defaults, board: board, image: single, folder: folder)
         try RegionHighlightChecks.run(preferences: preferences, image: single, album: album)
+        try await checkRedactions(controller, image: single, folder: folder)
+    }
+
+    private static func checkRedactions(_ controller: RegionCaptureController, image: CGImage, folder: URL) async throws {
+        let base = try require(image.cropping(to: CGRect(x: 48, y: 120, width: 640, height: 480)))
+        let hidden = TextAnnotation(id: UUID(), origin: CGPoint(x: 90, y: 92), content: "TOKEN", scale: 2)
+        let text = ShapeMark(text: hidden, style: ShapeStyle(width: 18))
+        let box = ShapeMark(rect: CGRect(x: 82, y: 72, width: 200, height: 100), style: ShapeStyle(width: 8))
+        let mosaic = ShapeMark(mosaic: CGRect(x: 40, y: 40, width: 300, height: 180), block: 24)
+        let second = ShapeMark(mosaic: CGRect(x: 170, y: 82, width: 300, height: 200), block: 8)
+        let highlight = ShapeMark(highlight: CGRect(x: 258, y: 118, width: 320, height: 200), style: ShapeStyle(width: 0))
+        var reference = EditorDocument(crop: base, scale: 2)
+        for mark in [mosaic, second, highlight] { reference.markup.commit(mark, replacing: nil) }
+        let expected = try require(reference.outputPNG())
+        func maskedWindow() async throws -> WindowActionsView {
+            let view = try require(await controller.fixture(base, shift: false))
+            try click("tool.regionHighlight", view)
+            for mark in [text, box, mosaic, second, highlight] {
+                view.canvas.document?.markup.commit(mark, replacing: nil)
+            }
+            let doc = try require(view.canvas.document)
+            try check(doc.outputPNG() == expected && doc.markup.selectedHighlight == highlight)
+            let pin = try require(PinFrame(doc))
+            try check(ScreenshotFile.rasterOnlyPNG(require(pin.preview.screenshotPNG())) == expected)
+            return view
+        }
+        let copy = try await maskedWindow()
+        let prior = board.changeCount
+        try click("output.copy", copy)
+        try check(controller.fixtureClosed && board.changeCount != prior && board.data(forType: .png) == expected)
+        func files() throws -> Set<URL> {
+            Set(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))
+        }
+        let existing = try files()
+        let save = try await maskedWindow()
+        try click("output.save", save)
+        let created = try files().subtracting(existing)
+        let file = try require(created.first)
+        try check(controller.fixtureClosed && created.count == 1 && Data(contentsOf: file) == expected)
+        try FileManager.default.removeItem(at: file)
+        let transfer = try await maskedWindow()
+        try click("output.editor", transfer)
+        for _ in 0..<100 where !controller.fixtureClosed { await Task.yield() }
+        let editor = try require(controller.fixtureEditor)
+        try check(controller.fixtureClosed && editor.document?.outputPNG() == expected)
+        editor.onClose?()
+        print("PASS masked annotations remain hidden in private Copy, file Save, static pin and editor handoff")
     }
 }

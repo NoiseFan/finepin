@@ -126,6 +126,168 @@ struct RegionHighlightTests {
         }
     }
 
+    @Test func distantHighlightCannotRevealEarlierTextAndRectangle() throws {
+        let image = Raster.pattern(224, 120)
+        var actual = EditorDocument(crop: image)
+        var reference = EditorDocument(crop: image)
+        let text = TextAnnotation(id: UUID(), origin: CGPoint(x: 24, y: 24), content: "TOKEN", scale: 1)
+        let rect = CGRect(x: 18, y: 16, width: 110, height: 58)
+        actual.markup.commit(ShapeMark(text: text, style: ShapeStyle(width: 20)), replacing: nil)
+        actual.markup.commit(ShapeMark(rect: rect, style: blue), replacing: nil)
+        let unmasked = try Raster.differences(output(actual), output(reference))
+        #expect(unmasked > 1000)
+        let mask = ShapeMark(mosaic: CGRect(x: 8, y: 8, width: 136, height: 80), block: 16)
+        actual.markup.commit(mask, replacing: nil)
+        reference.markup.commit(mask, replacing: nil)
+        let masked = try Raster.differences(output(actual), output(reference))
+        #expect(masked == 0)
+        let distant = ShapeMark(highlight: CGRect(x: 156, y: 50, width: 52, height: 52), style: clear)
+        actual.markup.commit(distant, replacing: nil)
+        reference.markup.commit(distant, replacing: nil)
+        let preview = try Raster.differences(pixels(actual), pixels(reference))
+        let png = try Raster.differences(output(actual), output(reference))
+        print("Earlier annotations changed \(unmasked) pixels, covered \(masked), with distant highlight preview \(preview), PNG \(png)")
+        #expect(preview == 0)
+        #expect(png == 0)
+        let clean = try output(reference)
+        for index in [0, 1] {
+            actual.markup.selected = index
+            #expect(try Raster.differences(pixels(actual, selection: 1), clean) == 0)
+        }
+        #expect(actual.markup.handle(at: rect.origin, scale: 1, imageSize: actual.size) == nil)
+        #expect(actual.markup.hit(at: rect.origin, scale: 1) == nil)
+        #expect(actual.markup.hit(at: CGPoint(x: 35, y: 35), scale: 1) == nil)
+        #expect(actual.markup.hit(at: CGPoint(x: 35, y: 35), scale: 1, toolActive: false) == .move(2))
+    }
+
+    @Test func redactionSurvivesPreviewHistoryCroppingHandoffAndStaticPin() throws {
+        let image = Raster.pattern(224, 120)
+        var doc = EditorDocument(crop: image)
+        var reference = EditorDocument(crop: image)
+        let mask = CGRect(x: 12, y: 12, width: 132, height: 88)
+        let secret = TextAnnotation(id: UUID(), origin: CGPoint(x: 24, y: 32), content: "PRIVATE", scale: 1)
+        doc.markup.commit(ShapeMark(text: secret, style: ShapeStyle(width: 16)), replacing: nil)
+        doc.markup.commit(ShapeMark(rect: CGRect(x: 30, y: 26, width: 88, height: 48), style: blue), replacing: nil)
+        let line = LineGeometry(start: CGPoint(x: 22, y: 80), end: CGPoint(x: 132, y: 80))
+        doc.markup.commit(ShapeMark(line: line, style: green), replacing: nil)
+        let mosaic = ShapeMark(mosaic: mask, block: 12)
+        doc.markup.commit(mosaic, replacing: nil)
+        reference.markup.commit(mosaic, replacing: nil)
+        doc.markup.tool = .regionHighlight
+        reference.markup.tool = .regionHighlight
+        try #require(doc.mosaic.committedPreview(for: doc) != nil)
+        var drag = try #require(ShapeGesture(at: CGPoint(x: 36, y: 36), scale: 1, markup: &doc.markup, canCreate: true))
+        try #require(drag.target == .create)
+        drag.update(to: CGPoint(x: 170, y: 64), shift: false, markup: doc.markup)
+        let draft = try pixels(doc, preview: drag)
+        let expectedDraft = try #require(drag.preview)
+        reference.markup.commit(expectedDraft, replacing: nil)
+        #expect(try Raster.differences(draft, output(reference)) == 0)
+        try #require(drag.commit(to: &doc.markup))
+        let hidden = try output(doc)
+        #expect(Raster.differences(draft, hidden) == 0)
+        doc.undo()
+        reference.undo()
+        #expect(try Raster.differences(output(doc), output(reference)) == 0)
+        doc.redo()
+        reference.redo()
+        #expect(try Raster.differences(output(doc), hidden) == 0)
+        // Clip through each edge, then through three sides at once and back.
+        for crop in [CGRect(x: 60, y: 0, width: 164, height: 120), CGRect(x: 0, y: 0, width: 82, height: 120),
+                     CGRect(x: 0, y: 40, width: 224, height: 80), CGRect(x: 0, y: 0, width: 224, height: 68),
+                     CGRect(x: 28, y: 40, width: 86, height: 80), CGRect(x: 0, y: 0, width: 224, height: 120)] {
+            try #require(doc.recrop(to: crop) == true)
+            try #require(reference.recrop(to: crop) == true)
+            let expected = try output(reference)
+            #expect(try Raster.differences(pixels(doc), expected) == 0)
+            #expect(try Raster.differences(output(doc), expected) == 0)
+            let pinned = try #require(PinFrame(doc))
+            #expect(Raster.differences(Raster.pixels(pinned.preview), expected) == 0)
+            for surface in [AnnotationHandoff.Surface.quickActions, .pin] {
+                let source = try EditorSource(sessionID: UUID(), image: image, selection: crop, markup: doc.markup,
+                                              mosaic: doc.mosaic, surface: surface)
+                let handoff = try source.handoff(sourceDismissed: true, destinationFocused: true)
+                let reopened = try EditorDocument(source: source, accepted: handoff)
+                #expect(try Raster.differences(output(reopened), expected) == 0)
+            }
+        }
+    }
+
+    @Test func overlappingMosaicsReplaceEarlierPixelsExactlyOnce() throws {
+        let image = Raster.pattern(144, 104)
+        let a = CGRect(x: 4, y: 6, width: 84, height: 84)
+        let b = CGRect(x: 60, y: 4, width: 72, height: 88)
+        for (back, front) in [((a, 16), (b, 4)), ((b, 4), (a, 16))] {
+            var doc = EditorDocument(crop: image)
+            doc.markup.commit(ShapeMark(mosaic: back.0, block: back.1), replacing: nil)
+            doc.markup.commit(ShapeMark(highlight: first, style: clear), replacing: nil)
+            doc.markup.commit(ShapeMark(highlight: second, style: clear), replacing: nil)
+            doc.markup.tool = .mosaic
+            doc.markup.style.width = front.1
+            // Start at the non-overlapping edge to avoid picking the earlier mark.
+            let start = CGPoint(x: front.0 == a ? a.minX : b.maxX, y: front.0.minY)
+            let end = CGPoint(x: front.0 == a ? a.maxX : b.minX, y: front.0.maxY)
+            var drag = try #require(ShapeGesture(at: start, scale: 1, markup: &doc.markup, canCreate: true))
+            try #require(drag.target == .create)
+            drag.update(to: end, shift: false, markup: doc.markup)
+            let draft = try pixels(doc, preview: drag)
+            try #require(drag.commit(to: &doc.markup, source: doc.mosaic))
+            try verify(doc, holes: [first, second], mosaics: [back, front])
+            let actual = try output(doc)
+            #expect(Raster.differences(actual, draft) == 0)
+            var lastOnly = EditorDocument(crop: image)
+            lastOnly.markup.commit(ShapeMark(highlight: first, style: clear), replacing: nil)
+            lastOnly.markup.commit(ShapeMark(highlight: second, style: clear), replacing: nil)
+            lastOnly.markup.commit(ShapeMark(mosaic: front.0, block: front.1), replacing: nil)
+            let expected = try output(lastOnly)
+            let overlap = a.intersection(b)
+            let mismatch = actual.indices.first { i in
+                overlap.contains(CGPoint(x: i % image.width, y: i / image.width)) && actual[i] != expected[i]
+            }
+            #expect(mismatch == nil)
+            doc.undo()
+            try verify(doc, holes: [first, second], mosaics: [back])
+            doc.redo()
+            #expect(try Raster.differences(output(doc), actual) == 0)
+        }
+    }
+
+    @Test func exposedTextAndFrontStrokesKeepTheirColorAcrossMaskEdges() throws {
+        let image = Raster.pattern(192, 104)
+        let text = TextAnnotation(id: UUID(), origin: CGPoint(x: 16, y: 28), content: "MMMMMMMM", scale: 1)
+        let character = ShapeMark(text: text, style: ShapeStyle(rgb: 0xFF0000, width: 22))
+        let area = CGRect(x: 46, y: 4, width: 68, height: 88)
+        let covered = ShapeMark(mosaic: area, block: 16)
+        let top = ShapeMark(line: LineGeometry(start: CGPoint(x: 12, y: 68), end: CGPoint(x: 174, y: 68)), style: green)
+        let border = ShapeMark(highlight: CGRect(x: 24, y: 20, width: 70, height: 48), style: blue)
+        var doc = EditorDocument(crop: image)
+        for mark in [character, border, covered, top] { doc.markup.commit(mark, replacing: nil) }
+        var without = EditorDocument(crop: image)
+        for mark in [ShapeMark(highlight: try #require(border.highlight), style: clear), covered, top] {
+            without.markup.commit(mark, replacing: nil)
+        }
+        var exposed = EditorDocument(crop: image)
+        for mark in [character, border, top] { exposed.markup.commit(mark, replacing: nil) }
+        let actual = try output(doc)
+        let outside = try output(exposed)
+        let inside = try output(without)
+        let mismatch = actual.indices.first { i in
+            let point = CGPoint(x: i % image.width, y: i / image.width)
+            return actual[i] != (area.contains(point) ? inside[i] : outside[i])
+        }
+        #expect(mismatch == nil)
+        #expect(actual[68 * image.width + 76] == 0xFF69CF1D)
+        #expect(actual[68 * image.width + 141] == 0xFF69CF1D)
+        #expect(actual.indices.contains { i in i % image.width < 20 && actual[i] == 0xFF0000FF })
+        #expect(actual.indices.contains { i in i % image.width > 115 && actual[i] == 0xFF0000FF })
+        doc.markup.selected = 1
+        #expect(doc.markup.hit(at: CGPoint(x: 94, y: 20), scale: 1) == nil)
+        #expect(doc.markup.hit(at: CGPoint(x: 24, y: 20), scale: 1) == .resize(1, .rectangle(.topLeft)))
+        #expect(doc.markup.hit(at: CGPoint(x: 74, y: 68), scale: 1) == .move(3))
+        #expect(doc.markup.hit(at: CGPoint(x: 74, y: 40), scale: 1) == nil)
+        #expect(doc.markup.hit(at: CGPoint(x: 74, y: 40), scale: 1, toolActive: false) == .move(2))
+    }
+
     @Test func bordersCrossInStackOrderAndControlsStayOffPNG() throws {
         var doc = EditorDocument(crop: Raster.pattern(128, 96))
         let ordinary = CGRect(x: 8, y: 8, width: 100, height: 80)
@@ -141,7 +303,8 @@ struct RegionHighlightTests {
             let value = Int(png[y * 128 + x])
             return (value & 255) << 16 | (value & 0xFF00) | ((value >> 16) & 255)
         }
-        #expect(rgb(9, 65) == red.rgb)
+        #expect(rgb(9, 65) != red.rgb)
+        #expect(rgb(7, 65) == red.rgb)
         #expect(rgb(64, 45) == blue.rgb)
         #expect(rgb(64, 32) == green.rgb)
         #expect(try pixels(doc, selection: 1) != png)
@@ -226,7 +389,7 @@ struct RegionHighlightTests {
         #expect(highlight.marks.first?.highlight == lit.preview?.highlight)
     }
 
-    @Test func visibleHighlightChangesStackOrderForHitsAndDrawing() throws {
+    @Test func activeToolCannotPickThroughMosaicWithOrWithoutHighlight() throws {
         let line = LineGeometry(start: CGPoint(x: 4, y: 24), end: CGPoint(x: 84, y: 24))
         var markup = ShapeMarkup()
         markup.commit(ShapeMark(line: line, style: ShapeStyle(width: 2)), replacing: nil)
@@ -239,16 +402,25 @@ struct RegionHighlightTests {
         let distant = CGRect(x: 98, y: 50, width: 16, height: 16)
         markup.commit(ShapeMark(highlight: distant, style: clear), replacing: nil)
         let crop = CGSize(width: 84, height: 64)
-        #expect(markup.hit(at: shared, scale: 1, toolActive: false) == .move(0))
+        #expect(markup.hit(at: shared, scale: 1, toolActive: false) == .move(1))
         #expect(markup.hit(at: shared, scale: 1, imageSize: crop, toolActive: false) == .move(1))
         #expect(markup.hit(at: near, scale: 1, toolActive: false) == .move(1))
-        #expect(markup.hit(at: near, scale: 1, toolActive: true) == .move(0))
-        #expect(markup.hit(at: edge, scale: 1, toolActive: true) == .move(0))
+        #expect(markup.hit(at: near, scale: 1, toolActive: true) == nil)
+        #expect(markup.hit(at: shared, scale: 1, toolActive: true) == nil)
+        #expect(markup.hit(at: edge, scale: 1, toolActive: true) == .move(1))
+        #expect(markup.hit(at: CGPoint(x: 14, y: 24), scale: 1) == .move(0))
+        let newMark = try #require(ShapeGesture(at: shared, scale: 1, markup: &markup, canCreate: true))
+        #expect(newMark.target == .create)
         markup.selected = 1
         let handle = CGPoint(x: 16, y: 36)
         #expect(markup.hit(at: handle, scale: 1) == .resize(1, .rectangle(.left)))
         markup.undo()
         #expect(markup.hit(at: shared, scale: 1, toolActive: false) == .move(1))
+        markup.selected = nil
+        #expect(markup.hit(at: shared, scale: 1) == nil)
+        markup.commit(ShapeMark(line: line, style: green), replacing: nil)
+        #expect(markup.hit(at: shared, scale: 1) == .move(2))
+        #expect(markup.hit(at: shared, scale: 1, toolActive: false) == .move(2))
     }
 
     @Test func defaultsBoundariesOldPayloadAndEdgeHitTesting() throws {

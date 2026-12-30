@@ -147,6 +147,49 @@ enum RegionHighlightChecks {
         try checkEqual(editor.document?.outputPNG(), png)
         try checkEqual(preferences.width(.regionHighlight), 6)
         try checkEqual(preferences.color(.regionHighlight), 4)
+        try checkTextEdit(in: editor, image: image)
         print("PASS highlight palette, compact dial, slider, two-step undo, editor handoff, Escape and Shift")
+    }
+
+    private static func checkTextEdit(in editor: EditorCanvas, image: CGImage) throws {
+        let base = try require(image.cropping(to: CGRect(x: 0, y: 0, width: 480, height: 240)))
+        let anchor = CGPoint(x: 40, y: 40)
+        // Keep all suffix glyphs well behind the mask, even if font metrics differ.
+        let original = TextAnnotation(id: UUID(), origin: anchor, content: "A      SECRET", scale: 1)
+        let text = ShapeMark(text: original, style: ShapeStyle(width: 24))
+        let mask = ShapeMark(mosaic: CGRect(x: 72, y: 20, width: 260, height: 100), block: 24)
+        let highlight = ShapeMark(highlight: CGRect(x: 108, y: 46, width: 112, height: 120), style: ShapeStyle(width: 0))
+        var doc = EditorDocument(crop: base)
+        for mark in [text, mask, highlight] { doc.markup.commit(mark, replacing: nil) }
+        doc.markup.selected = nil
+        editor.onChange = nil
+        editor.document = doc
+        let before = try require(doc.outputPNG())
+        var reference = doc
+        let prefix = TextAnnotation(id: original.id, origin: anchor, content: "A", scale: 1)
+        reference.markup.commit(ShapeMark(text: prefix, style: text.style), replacing: 0)
+        try check(reference.outputPNG() == before, "covered suffix visible before editing")
+        let viewport = try require(editor.viewport)
+        func doubleClick(_ x: CGFloat) throws {
+            let point = CGPoint(x: viewport.frame.minX + x * viewport.scale, y: viewport.frame.maxY - 52 * viewport.scale)
+            let down = try require(NSEvent.mouseEvent(with: .leftMouseDown, location: editor.convert(point, to: nil),
+                                                       modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                                       eventNumber: 0, clickCount: 2, pressure: 1))
+            editor.mouseDown(with: down)
+        }
+        try doubleClick(100)
+        try check(editor.textInput == nil)
+        editor.cancelStroke()
+        try doubleClick(48)
+        let input = try require(editor.textInput)
+        try check(input.originalID == original.id)
+        input.string = "A      UPDATED"
+        try check(editor.finishText())
+        try check(editor.textInput == nil && editor.document?.outputPNG() == before)
+        try checkEqual(editor.document?.markup.marks.first?.text?.content, "A      UPDATED")
+        let source = try EditorSource(sessionID: UUID(), image: base, markup: require(editor.document).markup)
+        let reopened = try EditorDocument(source: source, accepted: source.handoff(sourceDismissed: true, destinationFocused: true))
+        try check(reopened.outputPNG() == before)
+        print("PASS covered text cannot be picked through a mosaic, editing the exposed prefix preserves masking on commit")
     }
 }

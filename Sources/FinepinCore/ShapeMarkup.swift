@@ -473,6 +473,7 @@ struct ShapeMarkup {
             return nil
         }
         if let selected, !marks[selected].hiddenByCrop(imageSize) {
+            if mosaicsAboveSelection.contains(where: { $0.contains(point) }) { return nil }
             // Small rectangles have overlapping targets. Prefer the closest
             // visible center and retain the first handle only for exact ties.
             var nearest: ShapeGesture.Handle?
@@ -494,23 +495,23 @@ struct ShapeMarkup {
         return nil
     }
 
+    // Mosaic handles remain available for editing overlapping redactions.
+    // Other marks must not expose their hidden geometry through the controls.
+    var mosaicsAboveSelection: [CGRect] {
+        guard let selected, !marks[selected].isMosaic else { return [] }
+        return marks.dropFirst(selected + 1).compactMap { $0.isMosaic ? $0.rect : nil }
+    }
+
     func hit(at point: CGPoint, scale: CGFloat, imageSize: CGSize? = nil, toolActive: Bool = true) -> ShapeGesture.Target? {
         if let handle = handle(at: point, scale: scale, imageSize: imageSize) { return handle }
-        let layered = marks.contains { $0.highlight != nil && !$0.hiddenByCrop(imageSize) }
         for tolerance in [CGFloat.zero, 4 / scale] {
-            var topMosaic: Int?
             for index in marks.indices.reversed() where !marks[index].hiddenByCrop(imageSize) {
                 let mark = marks[index]
-                guard mark.hits(point, tolerance: tolerance, toolActive: toolActive) else { continue }
-                // A visible highlight puts every mosaic below the drawing
-                // layer. Actual coverage still precedes tolerance-only hits.
-                if layered && mark.isMosaic {
-                    if topMosaic == nil { topMosaic = index }
-                } else {
-                    return .move(index)
-                }
+                if mark.hits(point, tolerance: tolerance, toolActive: toolActive) { return .move(index) }
+                // The interior accepts new drawing with an active tool, but
+                // must never pick a stroke behind the visible mosaic.
+                if case .mosaic(let rect) = mark.geometry, rect.contains(point) { break }
             }
-            if let topMosaic { return .move(topMosaic) }
         }
         return nil
     }
