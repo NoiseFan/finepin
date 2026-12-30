@@ -56,9 +56,14 @@ final class SelectionOverlayView: NSView {
     private lazy var styles = ShapeStyleControls(compact: true) { [weak self] in self?.canvas?.setStyle($0) }
     private(set) var canvas: EditorCanvas?
     var selectedPixels: CGRect?
+    var pixelScale: CGFloat = 1
+    var board = NSPasteboard.general
 
     private func handleRegionAction(_ action: ShotToolbarAction) {
         guard showsRegionToolbar, window?.attachedSheet == nil else { return }
+        if action != .output(.editor), action != .cancel {
+            guard !(action == .redo && canvas?.dirtyText == true), canvas?.finishText() != false else { return }
+        }
         switch action {
         case .tool(let tool):
             if let canvas {
@@ -67,8 +72,10 @@ final class SelectionOverlayView: NSView {
                 guard let selectedPixels, let crop = image.cropping(to: selectedPixels) else { return }
                 let canvas = EditorCanvas()
                 canvas.embedded = true
-                canvas.document = EditorDocument(crop: crop)
-                if tool == .arrow { canvas.select(.arrow) }
+                canvas.document = EditorDocument(crop: crop, scale: pixelScale)
+                canvas.textBoard = board
+                if tool != .rectangle { canvas.select(tool) }
+                styles.tracking = { [weak canvas] in canvas?.styleTracking($0) }
                 canvas.onAction = { [weak self] in self?.handleRegionAction($0) }
                 canvas.onChange = { [weak self] in self?.updateToolbar() }
                 self.canvas = canvas
@@ -97,14 +104,16 @@ final class SelectionOverlayView: NSView {
     private func updateToolbar() {
         let active = canvas?.toolActive == true
         let markup = canvas?.document?.markup
-        if let markup { styles.update(markup.style, tool: markup.tool) }
+        if let markup, let canvas { styles.update(canvas.currentStyle, tool: markup.tool) }
         if styles.superview != nil {
             styles.isHidden = !active || !showsRegionToolbar
             needsLayout = true
         }
+        let dirty = canvas?.dirtyText == true
+        let composing = canvas?.textInput?.hasMarkedText() == true
         regionToolbar.update(state: ShotToolbarState(selectedTool: canvas?.selectedTool,
-                                                     canUndo: markup?.canUndo == true,
-                                                     canRedo: markup?.canRedo == true,
+                                                     canUndo: !composing && (dirty || markup?.canUndo == true),
+                                                     canRedo: !composing && !dirty && markup?.canRedo == true,
                                                      canOutput: showsRegionToolbar && canvas?.drawing != true))
     }
 
@@ -201,7 +210,8 @@ final class SelectionOverlayView: NSView {
             let preferAbove = toolbar.minY >= selection.maxY
             let useAbove = below < visibleBounds.minY || (preferAbove && above + size.height <= visibleBounds.maxY)
             let buttonStep = ShotToolbarLayout.buttonSide + ShotToolbarLayout.interButtonSpacing
-            let anchor = toolbar.minX + (canvas.selectedTool == .arrow ? buttonStep : 0)
+            let offset: CGFloat = canvas.selectedTool == .text ? 2 : (canvas.selectedTool == .arrow ? 1 : 0)
+            let anchor = toolbar.minX + offset * buttonStep
             let x = max(visibleBounds.minX, min(anchor - 2, visibleBounds.maxX - size.width))
             let y = max(visibleBounds.minY, min(useAbove ? above : below, visibleBounds.maxY - size.height))
             styles.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
@@ -379,6 +389,10 @@ final class SelectionOverlayView: NSView {
 #endif
 
     override func mouseDown(with event: NSEvent) {
+        if canvas?.textInput != nil {
+            _ = canvas?.finishText()
+            return
+        }
         window?.makeFirstResponder(self)
         onPointerDown(convert(event.locationInWindow, from: nil), event.modifierFlags.contains(.shift))
     }

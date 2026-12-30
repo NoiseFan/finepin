@@ -8,9 +8,14 @@ struct EditorSource {
     let selection: AnnotationHandoff.PixelRect
     let crop: CGImage
     let markup: ShapeMarkup
+    let scale: CGFloat
+    let draft: PendingText?
 
     init(sessionID: UUID, image: CGImage, selection: CGRect? = nil,
-         markup: ShapeMarkup = ShapeMarkup()) throws {
+         markup: ShapeMarkup = ShapeMarkup(), scale: CGFloat = 1, draft: PendingText? = nil) throws {
+        guard scale.isFinite, scale > 0 else { throw AnnotationHandoff.ValidationError.invalidImageSize }
+        self.scale = scale
+        self.draft = draft
         self.markup = markup
         self.sessionID = sessionID
         imageSize = try .init(width: image.width, height: image.height)
@@ -30,8 +35,10 @@ struct EditorSource {
         try AnnotationHandoff(sessionID: sessionID, source: .quickActions, destination: .editor,
                               imageSize: imageSize, selection: selection,
                               history: markup.history(),
-                              draft: nil, style: .init(tool: markup.tool, colorHex: markup.style.hex, fontSize: 16),
-                              focus: .canvas, sourceDismissed: sourceDismissed, destinationFocused: destinationFocused)
+                              draft: draft?.payload(),
+                              style: .init(tool: markup.tool, colorHex: markup.style.hex,
+                                           fontSize: markup.tool == .text ? Double(markup.style.width) : 16),
+                              focus: draft == nil ? .canvas : .annotationInput, sourceDismissed: sourceDismissed, destinationFocused: destinationFocused)
     }
 }
 
@@ -40,12 +47,14 @@ struct EditorSource {
 struct EditorDocument {
     let image: CGImage
     let handoff: AnnotationHandoff?
+    let scale: CGFloat
     var markup: ShapeMarkup
     var canUndo: Bool { markup.canUndo }
     var canRedo: Bool { markup.canRedo }
     var size: CGSize { CGSize(width: image.width, height: image.height) }
 
-    init(crop: CGImage) {
+    init(crop: CGImage, scale: CGFloat = 1) {
+        self.scale = scale
         image = crop
         handoff = nil
         markup = ShapeMarkup()
@@ -53,14 +62,18 @@ struct EditorDocument {
 
     init(source: EditorSource, accepted handoff: AnnotationHandoff) throws {
         guard source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
-              source.selection == handoff.selection, [.rectangle, .arrow].contains(handoff.style.tool),
-              handoff.focus == .canvas, handoff.draft == nil else {
+              source.selection == handoff.selection, [.rectangle, .arrow, .text].contains(handoff.style.tool),
+              handoff.draft == (try source.draft?.payload()) else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
         self.handoff = handoff
+        scale = source.scale
         image = source.crop
         markup = try ShapeMarkup(history: handoff.history, tint: handoff.style.colorHex)
-        guard markup.tool == handoff.style.tool else { throw AnnotationHandoff.ValidationError.invalidHistory }
+        guard markup.tool == handoff.style.tool,
+              markup.tool != .text || Double(markup.style.width) == handoff.style.fontSize else {
+            throw AnnotationHandoff.ValidationError.invalidHistory
+        }
     }
 
     mutating func append(_ rect: CGRect) {
@@ -72,7 +85,7 @@ struct EditorDocument {
     mutating func redo() { markup.redo() }
 
     func draw(in context: CGContext, gesture: ShapeGesture? = nil, selectionScale: CGFloat? = nil,
-              includeImage: Bool = true) {
+              includeImage: Bool = true, editingID: UUID? = nil, stylePreview: ShapeStyle? = nil) {
         context.saveGState()
         defer { context.restoreGState() }
         let bounds = CGRect(origin: .zero, size: size)
@@ -84,17 +97,30 @@ struct EditorDocument {
             context.setStrokeColor(mark.style.color)
             context.setLineWidth(CGFloat(mark.style.width))
             switch mark.geometry {
+            case .text(let text):
+                if editingID != text.id { text.layout(style: mark.style).draw(at: text.origin, in: context) }
             case .rectangle(let rect): context.stroke(rect)
             case .arrow(let arrow): arrow.stroke(in: context)
             }
         }
         for (index, mark) in markup.marks.enumerated() {
-            if gesture?.target.index == index, let preview = gesture?.preview { drawMark(preview) }
+            if index == markup.selected, let text = mark.text, let stylePreview {
+                drawMark(ShapeMark(text: text, style: stylePreview))
+            } else if gesture?.target.index == index, let preview = gesture?.preview { drawMark(preview) }
             else { drawMark(mark) }
         }
         if gesture?.target == .create, let preview = gesture?.preview { drawMark(preview) }
         if let scale = selectionScale, let index = markup.selected {
             let selected = gesture?.preview ?? markup.marks[index]
+            if let text = selected.text {
+                if editingID != nil { return }
+                let style = stylePreview ?? selected.style
+                context.setLineWidth(1 / scale)
+                context.setLineDash(phase: 0, lengths: [4 / scale, 3 / scale])
+                context.setStrokeColor(style.color)
+                context.stroke(text.bounds(style: style))
+                return
+            }
             if let rect = selected.rect {
                 context.setLineWidth(1 / scale)
                 context.setStrokeColor(gray: markup.style.rgb == 0xFFFFFF ? 0 : 1, alpha: 0.9)

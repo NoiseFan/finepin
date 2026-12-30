@@ -108,10 +108,22 @@ extension RegionToolbarSmoke {
 
         let preview = try selectedOverlay(controller, select: false)
         let combined = windowFixture()
-        controller.presentWindowPreview(combined)
+        controller.presentWindowPreview(combined, outputScale: 2)
         preview.keyDown(with: command(31, on: preview.window!))
         let full = try focusedCanvas()
         precondition(full.document?.image === combined)
+        precondition(preview.pixelScale == 1 && full.document?.scale == 2)
+        full.select(.text)
+        try clickTextCanvas(full, at: CGPoint(x: 20, y: 20))
+        let draft = full.textInput!
+        draft.insertText("Sample", replacementRange: draft.selectedRange())
+        draft.cancelOperation(nil)
+        guard let text = full.document?.markup.marks.first?.text, text.scale == 2,
+              text.layout(style: ShapeStyle(width: 24)).size.height > 48 else {
+            throw Failure("window composition scale was replaced by the 1x preview scale")
+        }
+        try editorButtons(full)[0].performClick(nil)
+        print("PASS 2x window composition text retained its scale on a 1x overlay")
         let windowCopy = try freshCopy(on: board, from: full.window) { try editorButtons(full)[5].performClick(nil) }
         precondition(windowCopy == combined.screenshotPNG())
         print("PASS Cmd+O complete 801x243 window composition, white surround and shadow marker")
@@ -145,8 +157,8 @@ extension RegionToolbarSmoke {
             throw Failure("missing editor toolbar")
         }
         let buttons = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.arrow", "undo", "redo", "cancel", "output.save", "output.saveAs", "output.copy"])
-        return Array(buttons.dropFirst(2))
+        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.arrow", "tool.text", "undo", "redo", "cancel", "output.save", "output.saveAs", "output.copy"])
+        return Array(buttons.dropFirst(3))
     }
 
     static func draw(_ canvas: EditorCanvas, from: CGPoint, to: CGPoint) throws {

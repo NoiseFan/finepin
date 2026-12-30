@@ -21,6 +21,7 @@ struct ShapeMark: Codable, Equatable {
     enum Geometry: Equatable {
         case rectangle(CGRect)
         case arrow(ArrowGeometry)
+        case text(TextAnnotation)
     }
 
     let geometry: Geometry
@@ -36,14 +37,29 @@ struct ShapeMark: Codable, Equatable {
         self.style = style
     }
 
+    init(text: TextAnnotation, style: ShapeStyle) {
+        geometry = .text(text)
+        self.style = style
+    }
+
+    var text: TextAnnotation? {
+        if case .text(let text) = geometry { return text }
+        return nil
+    }
+
     // Keep the existing rectangle history encoding readable without fabricating
     // a bounding rectangle for a directed segment.
-    private enum CodingKeys: CodingKey { case rect, arrow, style }
+    private enum CodingKeys: CodingKey { case rect, arrow, text, style }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         style = try container.decode(ShapeStyle.self, forKey: .style)
-        if container.contains(.arrow) {
+        if container.contains(.text) {
+            guard !container.contains(.rect), !container.contains(.arrow) else {
+                throw AnnotationHandoff.ValidationError.invalidHistory
+            }
+            geometry = try .text(container.decode(TextAnnotation.self, forKey: .text))
+        } else if container.contains(.arrow) {
             guard !container.contains(.rect) else { throw AnnotationHandoff.ValidationError.invalidHistory }
             geometry = try .arrow(container.decode(ArrowGeometry.self, forKey: .arrow))
         } else {
@@ -56,6 +72,7 @@ struct ShapeMark: Codable, Equatable {
         try container.encode(style, forKey: .style)
         switch geometry {
         case .rectangle(let rect): try container.encode(rect, forKey: .rect)
+        case .text(let text): try container.encode(text, forKey: .text)
         case .arrow(let arrow): try container.encode(arrow, forKey: .arrow)
         }
     }
@@ -67,6 +84,7 @@ struct ShapeMark: Codable, Equatable {
 
     var handles: [(CGPoint, ShapeGesture.Handle)] {
         switch geometry {
+        case .text: []
         case .rectangle(let rect):
             RectangleHandle.allCases.map { ($0.point(in: rect), .rectangle($0)) }
         case .arrow(let arrow):
@@ -76,6 +94,7 @@ struct ShapeMark: Codable, Equatable {
 
     func offset(by delta: CGSize) -> Self {
         switch geometry {
+        case .text: self
         case .rectangle(let rect): Self(rect: rect.offsetBy(dx: delta.width, dy: delta.height), style: style)
         case .arrow(let arrow): Self(arrow: arrow.offset(by: delta), style: style)
         }
@@ -84,6 +103,7 @@ struct ShapeMark: Codable, Equatable {
     var valid: Bool {
         guard style.valid else { return false }
         switch geometry {
+        case .text(let text): return text.valid && (8...144).contains(style.width)
         case .arrow(let arrow): return arrow.valid
         case .rectangle(let rect):
             return rect.width > 0 && rect.height > 0 && rect == rect.standardized
@@ -93,6 +113,7 @@ struct ShapeMark: Codable, Equatable {
 
     func hits(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         let radius = max(CGFloat(style.width) / 2, tolerance)
+        if case .text(let text) = geometry { return text.bounds(style: style).contains(point) }
         if case .arrow(let arrow) = geometry { return arrow.hits(point, radius: radius) }
         guard case .rectangle(let rect) = geometry else { return false }
         let dx = min(abs(point.x - rect.minX), abs(point.x - rect.maxX))
@@ -116,6 +137,7 @@ struct ShapeMarkup {
         let changes: [Change]
         let style: ShapeStyle
         let arrowStyle: ShapeStyle?
+        let textStyle: ShapeStyle?
         let tool: AnnotationHandoff.Tool?
         let selected: Int?
     }
@@ -126,11 +148,22 @@ struct ShapeMarkup {
     var selected: Int?
     private var rectangleStyle = ShapeStyle()
     private var arrowStyle = ShapeStyle()
+    private var textStyle = ShapeStyle(width: 24)
     var tool: AnnotationHandoff.Tool = .rectangle
     var style: ShapeStyle {
-        get { tool == .arrow ? arrowStyle : rectangleStyle }
+        get {
+            switch tool {
+            case .arrow: arrowStyle
+            case .text: textStyle
+            default: rectangleStyle
+            }
+        }
         set {
-            if tool == .arrow { arrowStyle = newValue } else { rectangleStyle = newValue }
+            switch tool {
+            case .arrow: arrowStyle = newValue
+            case .text: textStyle = newValue
+            default: rectangleStyle = newValue
+            }
         }
     }
     var canUndo: Bool { cursor > 0 }
@@ -160,8 +193,10 @@ struct ShapeMarkup {
             changes = payload.changes
             rectangleStyle = payload.style
             arrowStyle = payload.arrowStyle ?? ShapeStyle()
+            textStyle = payload.textStyle ?? ShapeStyle(width: 24)
             tool = payload.tool ?? .rectangle
-            guard rectangleStyle.valid, arrowStyle.valid, tool == .rectangle || tool == .arrow,
+            guard rectangleStyle.valid, arrowStyle.valid, textStyle.valid, (8...144).contains(textStyle.width),
+                  [.rectangle, .arrow, .text].contains(tool),
                   style.rgb == rgb else { throw invalid }
             selection = payload.selected
         }
@@ -181,7 +216,7 @@ struct ShapeMarkup {
 
     func history() throws -> AnnotationHandoff.History {
         let payload = Payload(changes: changes, style: rectangleStyle, arrowStyle: arrowStyle,
-                              tool: tool, selected: selected)
+                              textStyle: textStyle, tool: tool, selected: selected)
         return try .init(revision: UInt64(changes.count), undoCount: cursor, redoCount: changes.count - cursor,
                          encodedAnnotations: JSONEncoder().encode(payload))
     }
