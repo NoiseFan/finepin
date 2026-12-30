@@ -18,6 +18,14 @@ final class ShapeStyleControls: NSView {
     private var tipX: CGFloat = 0
     private var hoveredColor: Swatch?
     private var dialCenter: CGFloat { mosaicMode ? 23 : 28.5 }
+    // The anchored capsule extends 4 pt past the palette on the right.
+    // Both orientations keep the intrinsic content flush with its left edge.
+    private var bodySize: CGSize {
+        var size = intrinsicContentSize
+        if visibleArea != nil && !mosaicMode { size.width += 4 }
+        return size
+    }
+    private var preferredTipX: CGFloat { mosaicMode ? 23 : (pointsDown ? 28 : 25) }
     private var bodyY: CGFloat { visibleArea != nil && !pointsDown ? 6 : 0 }
     private var swatches: [Swatch] = []
     private let currentColor = CurrentColor()
@@ -112,14 +120,14 @@ final class ShapeStyleControls: NSView {
         precondition(compact)
         visibleArea = visible
         toolbarFrame = toolbar
-        let size = intrinsicContentSize
+        let size = bodySize
         let height = size.height + 6
         let below = toolbar.minY - 7 - height
-        let above = toolbar.maxY + 7
+        let above = toolbar.maxY + (mosaicMode ? 7 : 3)
         let roomAbove = above + height <= visible.maxY
         pointsDown = (preferAbove && roomAbove)
             || (below < visible.minY && (roomAbove || visible.maxY - toolbar.maxY > toolbar.minY - visible.minY))
-        let x = max(visible.minX, min(anchorX - dialCenter, visible.maxX - size.width))
+        let x = max(visible.minX, min(anchorX - preferredTipX, visible.maxX - size.width))
         let y = max(visible.minY, min(pointsDown ? above : below, visible.maxY - height))
         tipX = min(size.width - 21, max(21, anchorX - x))
         frame = CGRect(x: x, y: y, width: size.width, height: height)
@@ -139,7 +147,7 @@ final class ShapeStyleControls: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard compact, let context = NSGraphicsContext.current?.cgContext else { return }
-        let body = CGRect(origin: CGPoint(x: 0, y: bodyY), size: intrinsicContentSize)
+        let body = CGRect(origin: CGPoint(x: 0, y: bodyY), size: bodySize)
         var outline = CGPath(roundedRect: body, cornerWidth: 23, cornerHeight: 23, transform: nil)
         if visibleArea != nil {
             let pointer = CGMutablePath()

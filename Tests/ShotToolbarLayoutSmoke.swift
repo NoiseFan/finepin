@@ -181,7 +181,11 @@ struct ShotToolbarLayoutSmoke {
             precondition(active.count == 1 && active.first === button("tool." + tool))
             try example(tool)
             let panel = view.subviews.compactMap { $0 as? ShapeStyleControls }.first!
-            precondition(!panel.isHidden && panel.frame.minX + (tool == "mosaic" ? 23 : 28.5) == toolbar.frame.minX + button("tool." + tool).frame.midX)
+            let tip: CGFloat = tool == "mosaic" ? 23 : 25
+            guard !panel.isHidden, panel.frame.minX + tip == toolbar.frame.minX + button("tool." + tool).frame.midX else {
+                FileHandle.standardError.write(Data("FAIL style panel anchor for \(tool)\n".utf8))
+                exit(EXIT_FAILURE)
+            }
         }
         let canvas = view.canvas!
         button("tool.rectangle").performClick(nil)
@@ -256,8 +260,11 @@ struct ShotToolbarLayoutSmoke {
             let buttons = panel.subviews.compactMap { $0 as? NSButton }
             func arrange(_ color: Int) {
                 if isCompact { view.layout() } else { host.layoutSubtreeIfNeeded() }
-                let width: CGFloat = (isCompact ? 156 : 334) + (ShapeStyle.palette.contains(color) ? 0 : 22)
-                precondition(panel.frame.width == width, "host width \(panel.frame) vs \(width)")
+                let width: CGFloat = (isCompact ? 160 : 334) + (ShapeStyle.palette.contains(color) ? 0 : 22)
+                guard panel.frame.width == width else {
+                    FileHandle.standardError.write(Data("FAIL host width \(panel.frame) vs \(width)\n".utf8))
+                    exit(EXIT_FAILURE)
+                }
                 if !isCompact {
                     precondition(host.bounds.contains(panel.frame) && panel.frame.midX == host.bounds.midX)
                     let slider = panel.subviews.compactMap { $0 as? NSSlider }.first!
