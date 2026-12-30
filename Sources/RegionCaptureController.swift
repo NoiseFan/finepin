@@ -115,7 +115,7 @@ final class RegionCaptureController: NSObject {
                 configuration.width = display.width
                 configuration.height = display.height
                 configuration.showsCursor = false
-                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+                let image = try await SingleFrameCapture.captureImage(contentFilter: filter, configuration: configuration)
                 guard isCurrentSession(token) else { return }
                 guard PinScreenCapture.signature(for: displayID) == signature else {
                     cancelSession()
@@ -476,7 +476,7 @@ final class RegionCaptureController: NSObject {
             configuration.height = placement.sourcePixelSize.height
             configuration.showsCursor = false
             do {
-                images[placement.id] = try await SCScreenshotManager.captureImage(
+                images[placement.id] = try await SingleFrameCapture.captureImage(
                     contentFilter: filter,
                     configuration: configuration)
             } catch {
