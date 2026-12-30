@@ -156,7 +156,7 @@ struct EditorDocument {
             }
         }
         if gesture?.target == .create, let preview = gesture?.preview { drawMark(preview) }
-        if let scale = selectionScale, let index = markup.selected {
+        if let scale = selectionScale, scale.isFinite, scale > 0, let index = markup.selected {
             let selected = gesture?.preview ?? markup.marks[index]
             if selected.hiddenByCrop(size) { return success }
             if let text = selected.text {
@@ -168,27 +168,56 @@ struct EditorDocument {
                 context.stroke(text.bounds(style: style))
                 return success
             }
-            if let rect = selected.rect {
-                context.setLineWidth(1 / scale)
-                context.setStrokeColor(gray: markup.style.rgb == 0xFFFFFF ? 0 : 1, alpha: 0.9)
-                context.stroke(rect)
-                context.setLineWidth(1.5 / scale)
-                context.setStrokeColor(markup.style.color)
-                context.setLineDash(phase: 0, lengths: [4 / scale, 3 / scale])
-                context.stroke(rect)
-                context.setLineDash(phase: 0, lengths: [])
-            }
-            context.setLineWidth(1.5 / scale)
-            context.setStrokeColor(markup.style.color)
-            context.setFillColor(gray: 1, alpha: 1)
-            for (center, _) in selected.handles {
-                let circle = CGRect(x: center.x - 4 / scale, y: center.y - 4 / scale,
-                                    width: 8 / scale, height: 8 / scale)
-                context.fillEllipse(in: circle)
-                context.strokeEllipse(in: circle)
-            }
+            drawControls(for: selected, scale: scale, in: context)
         }
         return success
+    }
+
+    private func drawControls(for selected: ShapeMark, scale: CGFloat, in context: CGContext) {
+        let unit = 1 / scale
+        context.setStrokeColor(markup.style.color)
+        if let rect = selected.rect {
+            context.setLineWidth(unit)
+            context.setLineDash(phase: 0, lengths: [3 * unit, 2 * unit])
+            let radius = min(2 * unit, rect.width / 2, rect.height / 2)
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.strokePath()
+        }
+
+        // Core Graphics centers the stroke. Inset by half its width to keep
+        // the 2 pt ring inside the 12 pt circle, regardless of the mark width.
+        context.setLineDash(phase: 0, lengths: [])
+        context.setLineWidth(2 * unit)
+        context.setFillColor(gray: 1, alpha: 1)
+        let radius = (ShapeMark.handleRadius - 1) * unit
+        for (center, _) in selected.handles {
+            let circle = CGRect(origin: center, size: .zero).insetBy(dx: -radius, dy: -radius)
+            context.fillEllipse(in: circle)
+            context.strokeEllipse(in: circle)
+        }
+
+        // The guide sits above the handles and extends 1 pt into each white core.
+        guard case .arrow(let arrow) = selected.geometry else { return }
+        let inset = 3 * unit
+        let dx = arrow.end.x - arrow.start.x
+        let dy = arrow.end.y - arrow.start.y
+        let length = hypot(dx, dy)
+        let span = length - 2 * inset
+        guard span > 0, span.isFinite else { return }
+        let x = dx / length * inset
+        let y = dy / length * inset
+
+        // Fit whole periods near 5 pt, retaining the 3:2 ratio and half a
+        // dash at both ends. This keeps the pattern symmetric after a flip.
+        let periods = max(1, (span / (5 * unit)).rounded())
+        let period = span / periods
+        let dash = period * 0.6
+        context.setLineWidth(unit)
+        context.setLineDash(phase: dash / 2, lengths: [dash, period - dash])
+        context.strokeLineSegments(between: [
+            CGPoint(x: arrow.start.x + x, y: arrow.start.y + y),
+            CGPoint(x: arrow.end.x - x, y: arrow.end.y - y)
+        ])
     }
 
     func renderedImage() -> CGImage? {
