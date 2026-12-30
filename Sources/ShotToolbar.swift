@@ -5,7 +5,7 @@ import AppKit
 final class ShotToolbar: NSView {
     enum Contents {
         case all(allowsScrolling: Bool)
-        case regionCopy
+        case regionActions
     }
 
     private let performAction: (ShotToolbarAction) -> Void
@@ -29,8 +29,9 @@ final class ShotToolbar: NSView {
         switch contents {
         case let .all(allowsScrolling):
             build(allowsScrolling: allowsScrolling)
-        case .regionCopy:
-            addCopyButton()
+        case .regionActions:
+            addCancelButton()
+            addOutputButtons()
         }
         update(state: state)
     }
@@ -84,15 +85,20 @@ final class ShotToolbar: NSView {
         addButton(.undo, key: "toolbar.undo", icon: ShotIcons.load(named: "Undo"), symbol: "arrow.uturn.backward")
         addButton(.redo, key: "toolbar.redo", icon: ShotIcons.load(named: "Redo"), symbol: "arrow.uturn.forward")
         addDivider()
-        addButton(.cancel, key: "toolbar.cancel", icon: ShotIcons.load(named: "Close"), symbol: "xmark")
+        addCancelButton()
         if allowsScrolling { addButton(.scroll, key: "toolbar.scroll", icon: ShotIcons.load(named: "ScrollingCapture"), symbol: "macwindow.badge.plus") }
         addButton(.output(.editor), key: "toolbar.editor", icon: ShotIcons.load(output: .editor), symbol: "macwindow")
-        addButton(.output(.save), key: "toolbar.save", icon: ShotIcons.load(output: .save), symbol: "folder")
-        addButton(.output(.saveAs), key: "toolbar.saveAs", icon: ShotIcons.load(output: .saveAs), symbol: "square.and.arrow.down")
-        addCopyButton()
+        addOutputButtons()
     }
 
-    private func addCopyButton() {
+    private func addCancelButton() {
+        addButton(.cancel, key: "toolbar.cancel", icon: ShotIcons.load(named: "Close"), symbol: "xmark")
+    }
+
+    private func addOutputButtons() {
+        addButton(.output(.save), key: "toolbar.save", icon: ShotIcons.load(output: .save), symbol: "folder")
+        buttons[.output(.save)]?.toolTip = String(localized: "toolbar.save.desktop")
+        addButton(.output(.saveAs), key: "toolbar.saveAs", icon: ShotIcons.load(output: .saveAs), symbol: "square.and.arrow.down")
         addButton(.output(.copy), key: "toolbar.copy", icon: ShotIcons.load(output: .copy), symbol: "doc.on.doc")
     }
 

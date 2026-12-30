@@ -36,9 +36,7 @@ final class SelectionOverlayView: NSView {
     private let onZoomIn: () -> Void
     private let onZoomOut: () -> Void
     private let onCopyColor: () -> Void
-    private let onCopyCapture: () -> Void
-    private let onSaveCapture: () -> Void
-    private let onOpenEditor: () -> Void
+    private let onOutput: (ShotToolbarOutput) -> Void
     private let onFullScreen: (NSEvent) -> Void
     private let onRestore: (NSEvent) -> Void
     private let onCancel: () -> Void
@@ -52,17 +50,22 @@ final class SelectionOverlayView: NSView {
     private var magnifierZoom = MagnifierZoom()
     private var magnifierSample: MagnifierSampler.Sample?
     private var magnifierPlacement: MagnifierPlacement?
-    private lazy var copyToolbar = ShotToolbar(contents: .regionCopy) { [weak self] _ in
-        self?.onCopyCapture()
+    private lazy var regionToolbar = ShotToolbar(contents: .regionActions) { [weak self] action in
+        guard let self, self.showsRegionToolbar else { return }
+        switch action {
+        case .cancel: self.onCancel()
+        case .output(let output): self.onOutput(output)
+        default: assertionFailure("Unsupported region action: \(action)")
+        }
     }
-    var showsRegionCopy = false {
+    var showsRegionToolbar = false {
         didSet {
-            guard showsRegionCopy != oldValue else { return }
-            if showsRegionCopy, copyToolbar.superview == nil {
-                addSubview(copyToolbar)
+            guard showsRegionToolbar != oldValue else { return }
+            if showsRegionToolbar, regionToolbar.superview == nil {
+                addSubview(regionToolbar)
             }
-            copyToolbar.isHidden = !showsRegionCopy
-            copyToolbar.update(state: ShotToolbarState(canOutput: showsRegionCopy))
+            regionToolbar.isHidden = !showsRegionToolbar
+            regionToolbar.update(state: ShotToolbarState(canOutput: showsRegionToolbar))
             needsLayout = true
         }
     }
@@ -70,8 +73,8 @@ final class SelectionOverlayView: NSView {
     var selection: CGRect? {
         didSet {
             needsDisplay = true
-            if selection == nil, showsRegionCopy { showsRegionCopy = false }
-            if showsRegionCopy { needsLayout = true }
+            if selection == nil, showsRegionToolbar { showsRegionToolbar = false }
+            if showsRegionToolbar { needsLayout = true }
         }
     }
     var previewImage: CGImage? {
@@ -89,9 +92,7 @@ final class SelectionOverlayView: NSView {
          onZoomIn: @escaping () -> Void,
          onZoomOut: @escaping () -> Void,
          onCopyColor: @escaping () -> Void,
-         onCopyCapture: @escaping () -> Void,
-         onSaveCapture: @escaping () -> Void,
-         onOpenEditor: @escaping () -> Void,
+         onOutput: @escaping (ShotToolbarOutput) -> Void,
          onFullScreen: @escaping (NSEvent) -> Void,
          onRestore: @escaping (NSEvent) -> Void,
          onCancel: @escaping () -> Void) {
@@ -104,9 +105,7 @@ final class SelectionOverlayView: NSView {
         self.onZoomIn = onZoomIn
         self.onZoomOut = onZoomOut
         self.onCopyColor = onCopyColor
-        self.onCopyCapture = onCopyCapture
-        self.onSaveCapture = onSaveCapture
-        self.onOpenEditor = onOpenEditor
+        self.onOutput = onOutput
         self.onFullScreen = onFullScreen
         self.onRestore = onRestore
         self.onCancel = onCancel
@@ -128,15 +127,15 @@ final class SelectionOverlayView: NSView {
 
     override func layout() {
         super.layout()
-        guard showsRegionCopy, let selection else { return }
+        guard showsRegionToolbar, let selection else { return }
         let visibleBounds: CGRect
         if let window, let screen = window.screen {
             visibleBounds = convert(window.convertFromScreen(screen.visibleFrame), from: nil).intersection(bounds)
         } else {
             visibleBounds = bounds
         }
-        copyToolbar.frame = ShotToolbarLayout.frame(size: copyToolbar.preferredSize,
-                                                   beside: selection, in: visibleBounds)
+        regionToolbar.frame = ShotToolbarLayout.frame(size: regionToolbar.preferredSize,
+                                                     beside: selection, in: visibleBounds)
     }
 
     override func updateTrackingAreas() {
@@ -346,13 +345,13 @@ final class SelectionOverlayView: NSView {
         case 8 where modifiers.isEmpty:
             onCopyColor()
         case 36, 76:
-            onCopyCapture()
+            onOutput(.copy)
         case 8 where modifiers == .command:
-            onCopyCapture()
+            onOutput(.copy)
         case 1 where modifiers == .command:
-            onSaveCapture()
+            onOutput(.saveAs)
         case 31 where modifiers == .command:
-            onOpenEditor()
+            onOutput(.editor)
         default:
             super.keyDown(with: event)
         }

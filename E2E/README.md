@@ -11,6 +11,24 @@ scripts/e2e.sh --build-root /tmp/finepin-build --worktree-name review --case app
 
 runner 不会构建 Finepin，也不会把未实现的场景当作通过。`ready` 用例需要一个已构建的应用包，脚本默认把 `FINEPIN_APP` 指向由 `scripts/build-path.sh` 解析的外置构建产物 `/Users/noisefan/code/oss/p/f/build/<worktree_name>.app`，也可以显式指定 `FINEPIN_APP`。`planned` 用例会输出 `CASE_BLOCKED` 并返回退出码 3。
 
+## 区域工具栏与系统保存面板
+
+![从冻结测试图渲染的区域快捷工具栏](region-toolbar.png)
+
+非空选区松手后依次显示取消、保存到文件夹、另存为、复制。保存到文件夹会在桌面新建 PNG，同秒重名时追加序号。另存为和 ⌘S 打开系统面板，取消面板回到原选区。保存失败可以选择其他位置。复制也可使用回车或 ⌘C。
+
+在已登录的桌面上可运行以下 AppKit 集成测试。
+
+```sh
+bash scripts/test-toolbar.sh
+bash scripts/test-region-toolbar.sh
+FINEPIN_CONFIRM_SAVE_AS=1 bash scripts/test-region-toolbar.sh
+```
+
+前两条检查原生按钮、浮层布局、保存面板取消及焦点、失败重试、保存与两轮复制后的 PNG 内容。最后一条还会等待 90 秒，在面板中按 ⇧⌘G 前往终端给出的本轮临时目录，输入文件名 `Chosen.png` 并确认保存。测试核对另存为文件与默认保存文件一致，结束时清理临时目录。
+
+集成测试从已冻结的四色图开始，使用临时输出目录和私有剪贴板。真实桌面验收还需核验菜单入口、录屏权限、实际桌面目录、跨应用焦点及系统剪贴板。下面的独立 E2E 用例覆盖实际复制链路。
+
 ## 区域截图工具栏复制
 
 在已登录且解锁的桌面上，退出目前运行的 Finepin，确认签名候选应用拥有屏幕录制权限，并给运行测试的程序授予辅助功能权限。独占桌面的鼠标、键盘和剪贴板后，运行：

@@ -13,18 +13,21 @@ struct ShotToolbarLayoutSmoke {
         precondition(size.width < 1_000)
         print("SHOT_TOOLBAR_LAYOUT_PASS width=\(Int(size.width)) height=\(Int(size.height))")
 
-        var action: ShotToolbarAction?
-        let copyToolbar = ShotToolbar(contents: .regionCopy) { action = $0 }
-        precondition(copyToolbar.subviews.count == 1)
-        guard let button = copyToolbar.subviews.first as? NSButton else {
-            preconditionFailure("Copy toolbar should contain a native button")
+        var actions: [ShotToolbarAction] = []
+        let region = ShotToolbar(contents: .regionActions) { actions.append($0) }
+        let buttons = region.subviews.compactMap { $0 as? NSButton }
+        precondition(buttons.map { $0.accessibilityIdentifier() } == ["cancel", "output.save", "output.saveAs", "output.copy"])
+        precondition(buttons.dropFirst().allSatisfy { !$0.isEnabled })
+        region.update(state: ShotToolbarState(canOutput: true))
+        region.frame.size = region.preferredSize
+        region.layoutSubtreeIfNeeded()
+        for button in buttons {
+            precondition(!button.frame.isEmpty && region.bounds.contains(button.frame))
+            precondition(button.isEnabled && button.image != nil)
+            precondition(button.accessibilityLabel()?.isEmpty == false)
+            button.performClick(nil)
         }
-        precondition(button.accessibilityIdentifier() == "output.copy")
-        precondition(!button.isEnabled)
-        copyToolbar.update(state: ShotToolbarState(canOutput: true))
-        precondition(button.isEnabled)
-        button.performClick(nil)
-        precondition(action == .output(.copy))
-        print("SHOT_TOOLBAR_REGION_COPY_PASS")
+        precondition(actions == [.cancel, .output(.save), .output(.saveAs), .output(.copy)])
+        print("SHOT_TOOLBAR_REGION_ACTIONS_PASS")
     }
 }
