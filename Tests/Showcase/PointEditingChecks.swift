@@ -106,7 +106,7 @@ extension ScrollRegionSmoke {
         try await awaitCondition("first frame overlay") { h.starts == 1 }
         precondition(h.size.isDisabled && canvas.isHidden && fields(h).isEmpty)
         precondition(h.size.state.frozenPoints == CGSize(width: 300, height: 180))
-        precondition(h.size.subviews.compactMap { $0 as? NSTextField }.contains { !$0.isHidden && $0.stringValue == "300 × 180 pt" })
+        precondition(h.size.accessibilityRole() == .staticText && h.size.accessibilityLabel() == "300 × 180 pt")
         h.feed!.finish()
         try await awaitCondition("first frame restore") { h.events.count == 1 }
         guard case .restore = h.events[0] else { preconditionFailure("Expected a first-frame failure") }

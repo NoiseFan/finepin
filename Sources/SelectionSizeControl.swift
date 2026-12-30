@@ -5,8 +5,38 @@ private final class SelectionSizeField: NSTextField {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        guard let control = superview as? SelectionSizeControl, control.canEdit() else { return }
+        guard isEditable, let control = superview as? SelectionSizeControl, control.canEdit() else { return }
         if currentEditor() == nil { selectText(nil) } else { super.mouseDown(with: event) }
+    }
+}
+
+@MainActor
+private final class SelectionLockButton: NSButton {
+    // Draw the vector into the same 12 pt slot even on a 1x display. The
+    // standard button cell would snap its half-point origin to a whole point.
+    static func drawIcon(_ icon: NSImage?, in frame: CGRect, fallback: String, highlighted: Bool = false) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let slot = CGRect(x: frame.midX - 6, y: frame.midY - 6, width: 12, height: 12)
+        context.saveGState()
+        defer { context.restoreGState() }
+        if NSGraphicsContext.current?.isFlipped == true {
+            context.translateBy(x: 0, y: frame.midY * 2)
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.clip(to: slot)
+        if highlighted { context.setAlpha(0.65) }
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        if icon?.representations.first?.draw(in: slot) != true {
+            NSImage(systemSymbolName: fallback, accessibilityDescription: nil)?.draw(in: slot)
+        }
+        context.setBlendMode(.sourceIn)
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(slot)
+        context.endTransparencyLayer()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Self.drawIcon(image, in: bounds, fallback: state == .on ? "lock" : "lock.open", highlighted: isHighlighted)
     }
 }
 
@@ -14,11 +44,11 @@ private final class SelectionSizeField: NSTextField {
 final class SelectionSizeControl: NSView, NSTextFieldDelegate {
     private let width = SelectionSizeField()
     private let height = SelectionSizeField()
-    private let lock = NSButton()
+    private let lock = SelectionLockButton()
     private let lockedIcon = ShotIcons.load(named: "AspectRatioLock")
     private let unlockedIcon = ShotIcons.load(named: "AspectRatioUnlock")
     private let unit = NSTextField(labelWithString: "pt")
-    private let fixed = NSTextField(labelWithString: "")
+    private let separator = ShotIcons.load(named: "Close")
     private var dimensions = CGSize.zero
     private(set) var state = SelectionSize()
     var canEdit: () -> Bool = { true }
@@ -51,7 +81,6 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
         lock.imageScaling = .scaleNone
         lockedIcon?.size = CGSize(width: 12, height: 12)
         unlockedIcon?.size = CGSize(width: 12, height: 12)
-        lock.contentTintColor = .white
         lock.target = self
         lock.action = #selector(toggleLock)
         lock.setAccessibilityIdentifier("selection.lock")
@@ -60,12 +89,6 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
         unit.textColor = .white
         unit.alignment = .center
         addSubview(unit)
-        fixed.alignment = .center
-        fixed.font = width.font
-        fixed.textColor = .white
-        fixed.setAccessibilityIdentifier("selection.fixed")
-        fixed.isHidden = true
-        addSubview(fixed)
         refresh()
     }
 
@@ -74,6 +97,9 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
     override func draw(_ dirtyRect: NSRect) {
         NSColor(srgbRed: 0, green: 107 / 255, blue: 1, alpha: 1).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3).fill()
+        if isDisabled {
+            SelectionLockButton.drawIcon(separator, in: lock.frame, fallback: "multiply")
+        }
         for field in [width, height] where field.currentEditor() != nil && !isDisabled {
             NSColor.white.withAlphaComponent(0.23).setFill()
             let path = NSBezierPath(roundedRect: field.frame.insetBy(dx: 0, dy: -2), xRadius: 3, yRadius: 3)
@@ -141,15 +167,19 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
         if points != nil { discardEditing() }
         state.setFrozenPoints(points)
         for field in [width, height] {
-            field.isHidden = isDisabled
             field.isEnabled = !isDisabled
             field.isEditable = !isDisabled
             field.isSelectable = !isDisabled
+            field.setAccessibilityElement(!isDisabled)
+            field.toolTip = isDisabled ? nil : field.accessibilityLabel()
         }
         lock.isHidden = isDisabled
         lock.isEnabled = !isDisabled
-        unit.isHidden = isDisabled
-        fixed.isHidden = !isDisabled
+        lock.setAccessibilityElement(!isDisabled)
+        unit.setAccessibilityElement(!isDisabled)
+        setAccessibilityElement(isDisabled)
+        setAccessibilityRole(isDisabled ? .staticText : .group)
+        setAccessibilityIdentifier(isDisabled ? "selection.fixed" : nil)
         refresh()
     }
 
@@ -171,26 +201,17 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
         lock.frame = CGRect(x: width.frame.maxX, y: 0, width: 22, height: 25)
         height.frame = CGRect(x: lock.frame.maxX, y: 4, width: right + 4, height: 17)
         unit.frame = CGRect(x: height.frame.maxX + 5, y: 4, width: 19, height: 17)
-        fixed.frame = bounds.insetBy(dx: 5, dy: 4)
         needsDisplay = true
-        if isDisabled {
-            let label = "\(w) × \(h) pt"
-            let alignment = NSMutableParagraphStyle()
-            alignment.alignment = .center
-            let text = NSMutableAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor.white,
-                                                                           .paragraphStyle: alignment])
-            for (index, character) in label.enumerated() where character == " " {
-                text.addAttribute(.kern, value: 5, range: NSRange(location: index, length: 1))
-            }
-            fixed.attributedStringValue = text
-            fixed.setAccessibilityLabel(label)
-            return
-        }
         width.stringValue = w
         height.stringValue = h
+        let label = isDisabled ? "\(w) × \(h) pt" : nil
+        setAccessibilityLabel(label)
+        setAccessibilityValue(label)
+        guard !isDisabled else { return }
         let locked = state.lockedSize != nil
         lock.toolTip = locked ? String(localized: "selection.unlock") : String(localized: "selection.lock")
         lock.setAccessibilityLabel(lock.toolTip)
+        lock.state = locked ? .on : .off
         lock.image = locked ? lockedIcon : unlockedIcon
     }
 
@@ -215,7 +236,9 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
     func controlTextDidChange(_ notification: Notification) { needsDisplay = true }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField, !isDisabled else { return }
+        guard let field = notification.object as? NSTextField else { return }
+        // A late field-editor notification must not replace frozen text.
+        guard !isDisabled else { refresh(); return }
         let original = field === width ? dimensions.width : dimensions.height
         if let value = SelectionSize.changedPoints(field.stringValue, from: original) {
             onCommit?(field === width ? .width : .height, value)

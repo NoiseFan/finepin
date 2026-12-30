@@ -7,6 +7,7 @@ import ImageIO
 struct SelectionSizeShowcase {
     static func main() throws {
         for scale in [1, 2] { checkBorder(scale: scale) }
+        try checkSizeStates()
         let control = SelectionSizeControl()
         let image = CGSize(width: 1000, height: 640)
         var crop = CGRect(x: 140, y: 124, width: 600, height: 432)
@@ -44,9 +45,9 @@ struct SelectionSizeShowcase {
 
         control.setFrozenPoints(CGSize(width: 360, height: 216))
         precondition(control.state.handles.isEmpty)
-        let label = control.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden }!
-        precondition(!label.isEditable && !label.isSelectable && label.stringValue == "360 × 216 pt")
-        precondition(fields.allSatisfy { $0.isHidden && !$0.isEnabled && !$0.isEditable && !$0.isSelectable })
+        precondition(control.accessibilityLabel() == "360 × 216 pt")
+        precondition(control.accessibilityRole() == .staticText && control.accessibilityIdentifier() == "selection.fixed")
+        precondition(fields.allSatisfy { !$0.isEnabled && !$0.isEditable && !$0.isSelectable && !$0.acceptsFirstResponder })
         precondition(lock.isHidden && !lock.isEnabled)
         for item in [fields[0], lock, fields[1]] {
             let center = CGPoint(x: control.frame.minX + item.frame.midX, y: control.frame.minY + item.frame.midY)
@@ -56,7 +57,8 @@ struct SelectionSizeShowcase {
         control.show(CGSize(width: 720, height: 12000), newSelection: false)
         submit("111", to: fields[0])
         submit("222", to: fields[1])
-        precondition(label.stringValue == "360 × 216 pt" && crop.size == CGSize(width: 720, height: 432))
+        precondition(fields.map(\.stringValue) == ["360", "216"])
+        precondition(control.accessibilityLabel() == "360 × 216 pt" && crop.size == CGSize(width: 720, height: 432))
         try write("Disabled", control, scene, crop)
 
         control.setFrozenPoints(nil)
@@ -80,6 +82,78 @@ struct SelectionSizeShowcase {
         control.show(SelectionSize.points(for: crop, in: bounds, image: image).size, newSelection: true)
         precondition(control.state.lockedSize == nil)
         print("Selection size offscreen checks passed")
+    }
+
+    private static func checkSizeStates() throws {
+        let dir = URL(fileURLWithPath: CommandLine.arguments[1])
+        for name in ["Close", "AspectRatioLock", "AspectRatioUnlock"] {
+            precondition(ShotIcons.load(named: name)?.representations.isEmpty == false, "Missing SVG: \(name)")
+        }
+        for scale in [1, 2] {
+            for size in [CGSize(width: 693, height: 428), CGSize(width: 2048.25, height: 1079.5)] {
+                let control = SelectionSizeControl()
+                control.show(size, newSelection: true)
+                let lock = control.subviews.compactMap { $0 as? NSButton }.first!
+                let fields = control.subviews.compactMap { $0 as? NSTextField }.filter(\.isEditable)
+                let frames = control.subviews.map(\.frame)
+                let narrow = size.width == 693
+                precondition(narrow ? control.frame.width == 128 : control.frame.width > 128)
+                precondition(lock.frame.midY == 12.5 && (!narrow || lock.frame.midX == 52))
+                var baseline: Data?
+                for state in ["Unlocked", "Locked", "Disabled"] {
+                    if state == "Locked" { control.toggleLock() }
+                    if state == "Disabled" {
+                        control.setFrozenPoints(size)
+                        let label = "\(SelectionSize.pointText(size.width)) × \(SelectionSize.pointText(size.height)) pt"
+                        precondition(control.isAccessibilityElement() && !control.acceptsFirstResponder)
+                        precondition(control.accessibilityLabel() == label && control.accessibilityValue() as? String == label)
+                        precondition(control.subviews.allSatisfy { !$0.isAccessibilityElement() })
+                    }
+                    control.layoutSubtreeIfNeeded()
+                    precondition(control.subviews.map(\.frame) == frames)
+                    let width = Int(control.frame.width) * scale, height = 25 * scale
+                    let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                    c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+                    control.displayIgnoringOpacity(control.bounds, in: NSGraphicsContext(cgContext: c, flipped: false))
+                    // The background has no red. Red coverage measures white ink.
+                    let pixels = c.data!.assumingMemoryBound(to: UInt8.self)
+                    var ink = 0.0, x = 0.0, y = 0.0
+                    for row in 0..<height {
+                        for column in 0..<width {
+                            let i = (row * width + column) * 4
+                            let px = (Double(column) + 0.5) / Double(scale)
+                            if abs(px - lock.frame.midX) > 6 {
+                                if let baseline { precondition(pixels[i] == baseline[i], "Text shifted in \(state)") }
+                                continue
+                            }
+                            let weight = Double(pixels[i]) / 255 / Double(scale * scale)
+                            ink += weight
+                            x += px * weight
+                            y += (Double(row) + 0.5) / Double(scale) * weight
+                        }
+                    }
+                    baseline = baseline ?? Data(bytes: pixels, count: c.bytesPerRow * height)
+                    let cross = state == "Disabled"
+                    precondition(abs(x / ink - lock.frame.midX) < 0.3)
+                    precondition(abs(y / ink - (cross ? 12.5 : 13)) < 0.3)
+                    precondition(cross ? (12...15).contains(ink) : (20...28).contains(ink))
+                    print("\(state) \(scale)x width=\(width / scale) center=\(x / ink),\(y / ink) ink=\(ink)")
+                    if narrow {
+                        let path = dir.appendingPathComponent("\(state)-\(scale)x.png")
+                        let out = CGImageDestinationCreateWithURL(path as CFURL, "public.png" as CFString, 1, nil)!
+                        CGImageDestinationAddImage(out, c.makeImage()!, nil)
+                        precondition(CGImageDestinationFinalize(out))
+                    }
+                }
+                control.setFrozenPoints(nil)
+                precondition(!control.isAccessibilityElement() && control.accessibilityLabel() == nil)
+                precondition(fields.allSatisfy { $0.isEditable && $0.isSelectable && $0.isAccessibilityElement()
+                    && $0.toolTip == $0.accessibilityLabel() && $0.toolTip?.contains("pt") == true })
+                precondition(!lock.isHidden && lock.isEnabled && lock.isAccessibilityElement())
+            }
+        }
     }
 
     private static func checkBorder(scale: Int) {
