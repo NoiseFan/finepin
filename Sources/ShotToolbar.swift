@@ -6,7 +6,7 @@ final class ShotToolbar: NSView {
     enum Contents {
         case all(allowsScrolling: Bool)
         case regionActions
-        case editorActions
+        case editorActions, pinEditor, pinOutputs
     }
 
     private let performAction: (ShotToolbarAction) -> Void
@@ -41,15 +41,22 @@ final class ShotToolbar: NSView {
             addCancelButton()
             addEditorButton()
             addOutputButtons()
-        case .editorActions:
+        case .editorActions, .pinEditor:
             addTool(.rectangle)
             addTool(.arrow)
             addTool(.text)
             addTool(.mosaic)
             addDivider()
+            if case .pinEditor = contents {
+                addButton(.pin, key: "pin.again", icon: ShotIcons.load(named: "Pin"), symbol: "pin.fill")
+            }
             addHistoryButtons()
-            addDivider()
-            addCancelButton()
+            if case .editorActions = contents {
+                addDivider()
+                addCancelButton()
+                addOutputButtons()
+            }
+        case .pinOutputs:
             addOutputButtons()
         }
         update(state: state)
@@ -74,6 +81,7 @@ final class ShotToolbar: NSView {
             button.contentTintColor = selected ? .controlAccentColor : .white.withAlphaComponent(0.9)
             button.setAccessibilityValue(selected ? String(localized: "toolbar.selected") : nil)
         }
+        buttons[.pin]?.isEnabled = state.canOutput
         buttons[.undo]?.isEnabled = state.canUndo
         buttons[.redo]?.isEnabled = state.canRedo
         buttons[.scroll]?.isEnabled = state.canScroll
@@ -202,6 +210,7 @@ private extension ShotToolbarAction {
     var identifier: String {
         switch self {
         case .tool(let tool): "tool.\(tool.rawValue)"
+        case .pin: "pin.again"
         case .undo: "undo"
         case .redo: "redo"
         case .cancel: "cancel"

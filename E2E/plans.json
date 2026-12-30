@@ -196,6 +196,22 @@
       ]
     },
     {
+      "id": "capture.region.pin-static",
+      "title": "静态贴图、重复编辑与下层画面",
+      "status": "planned",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session"],
+      "steps": [
+        "从状态栏框选已知图案，添加两笔马赛克并撤销第二笔，分别从圆形图钉和 T 固定",
+        "拖动贴图，测试实际滚轮和捏合，右键调整为 150%，取消置顶，重做第二笔，再次固定",
+        "将两张贴图放到已知异色标记上，重新框选重叠区域并保存，比较标记像素，依次关闭贴图"
+      ],
+      "assertions": [
+        "贴图显示冻结成品，移动或缩放没有改变图像，编辑前后保留裁切、历史、位置和比例",
+        "后续截图不含任何贴图或悬停控件，关闭一张贴图不会改变另一张",
+        "输入焦点下的 T 仍输入文字，固定失败时不泄漏底图，取消置顶失败保留原窗口"
+      ]
+    },
+    {
       "id": "capture.window.preselect",
       "title": "预选并确认窗口",
       "status": "planned",

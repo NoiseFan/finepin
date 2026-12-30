@@ -19,5 +19,5 @@ for source in Sources/*.swift; do
 done
 xcrun swiftc -swift-version 6 -parse-as-library Sources/FinepinCore/*.swift \
     "${sources[@]}" Tests/RegionToolbarSmoke.swift Tests/EditorSmoke.swift Tests/RectangleSmoke.swift Tests/ArrowSmoke.swift Tests/TextSmoke.swift Tests/TextOutputReference.swift \
-    Tests/FinepinCoreTests/MosaicReference.swift Tests/MosaicSmoke.swift -o "$app/MacOS/RegionToolbarSmoke"
+    Tests/FinepinCoreTests/MosaicReference.swift Tests/MosaicSmoke.swift Tests/PinSmoke.swift -o "$app/MacOS/RegionToolbarSmoke"
 "$app/MacOS/RegionToolbarSmoke"

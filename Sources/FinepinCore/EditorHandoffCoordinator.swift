@@ -1,6 +1,6 @@
 import Foundation
 
-/// Validates and accepts one Quick Actions to editor handoff.
+/// Validates one Quick Actions or pinned image handoff to the editor.
 ///
 /// This core state machine carries the immutable handoff payload. It does not
 /// create windows, focus an editor, render annotations or deliver AppKit events.
@@ -29,7 +29,11 @@ public struct EditorHandoffCoordinator: Sendable {
     public private(set) var phase: Phase = .idle
     public private(set) var acceptedHandoff: AnnotationHandoff?
 
-    public init() {}
+    private let expectedSource: AnnotationHandoff.Surface
+
+    public init(expectedSource: AnnotationHandoff.Surface = .quickActions) {
+        self.expectedSource = expectedSource
+    }
 
     /// Accept the first valid handoff and retain the payload for the editor.
     /// Every later transition is rejected so a late callback cannot replace it.
@@ -40,7 +44,7 @@ public struct EditorHandoffCoordinator: Sendable {
             }
             return .failed(.transitionAlreadyFinished)
         }
-        guard handoff.source == .quickActions else {
+        guard handoff.source == expectedSource, handoff.source == .quickActions || handoff.source == .pin else {
             return fail(.unsupportedSource)
         }
         guard handoff.destination == .editor else {
@@ -52,7 +56,7 @@ public struct EditorHandoffCoordinator: Sendable {
         guard handoff.destinationFocused else {
             return fail(.destinationNotFocused)
         }
-        guard draftFocusMatches(handoff) else {
+        guard draftFocusMatches(handoff), handoff.source != .pin || handoff.draft == nil else {
             return fail(.draftFocusMismatch)
         }
         acceptedHandoff = handoff

@@ -8,12 +8,14 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     private let directory: URL
     private let clipboard: NSPasteboard
     private let canvas = EditorCanvas()
-    private lazy var toolbar = ShotToolbar(contents: .editorActions) { [weak self] action in
+    private let repin: ((EditorDocument) -> Bool)?
+    private lazy var outputs = ShotToolbar(contents: .pinOutputs) { [weak self] in self?.perform($0) }
+    private lazy var toolbar = ShotToolbar(contents: repin == nil ? .editorActions : .pinEditor) { [weak self] action in
         self?.perform(action)
     }
     private lazy var styles = ShapeStyleControls(compact: false) { [weak self] in self?.canvas.setStyle($0) }
     private let window: NSWindow
-    private var coordinator = EditorHandoffCoordinator()
+    private var coordinator: EditorHandoffCoordinator
     private var closed = false
     private var prepared = false
     private weak var initialTarget: NSView?
@@ -21,7 +23,10 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     private var savePanel: NSSavePanel?
     var onClose: (() -> Void)?
 
-    init(source: EditorSource, directory: URL, clipboard: NSPasteboard, screen: NSScreen?) {
+    init(source: EditorSource, directory: URL, clipboard: NSPasteboard, screen: NSScreen?,
+         repin action: ((EditorDocument) -> Bool)? = nil) {
+        self.repin = source.surface == .pin ? action : nil
+        coordinator = EditorHandoffCoordinator(expectedSource: source.surface)
         self.source = source
         self.directory = directory
         self.clipboard = clipboard
@@ -46,22 +51,31 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         canvas.onAction = { [weak self] in self?.perform($0) }
         canvas.onChange = { [weak self] in self?.updateToolbar() }
         let content = window.contentView!
-        for view in [canvas, toolbar, styles] {
+        let footer = repin == nil ? toolbar : outputs
+        for view in [canvas, toolbar, styles] + (repin == nil ? [] : [outputs]) {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
             canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            canvas.topAnchor.constraint(equalTo: content.topAnchor),
+            canvas.topAnchor.constraint(equalTo: repin == nil ? content.topAnchor : toolbar.bottomAnchor),
             canvas.bottomAnchor.constraint(equalTo: styles.topAnchor, constant: -10),
             styles.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            styles.bottomAnchor.constraint(equalTo: toolbar.topAnchor, constant: -8),
+            styles.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
             toolbar.widthAnchor.constraint(equalToConstant: toolbar.preferredSize.width),
             toolbar.heightAnchor.constraint(equalToConstant: toolbar.preferredSize.height),
             toolbar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            toolbar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
+            footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
         ])
+        if repin != nil {
+            NSLayoutConstraint.activate([
+                toolbar.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+                outputs.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+                outputs.widthAnchor.constraint(equalToConstant: outputs.preferredSize.width),
+                outputs.heightAnchor.constraint(equalToConstant: outputs.preferredSize.height)
+            ])
+        }
     }
 
     func bringForward() {
@@ -137,7 +151,8 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         toolbar.update(state: ShotToolbarState(selectedTool: canvas.selectedTool,
                                                canUndo: !composing && (canvas.dirtyText || document.canUndo),
                                                canRedo: !composing && !canvas.dirtyText && document.canRedo,
-                                               canOutput: !canvas.drawing))
+                                               canOutput: !canvas.drawing && !composing))
+        if repin != nil { outputs.update(state: toolbar.state) }
     }
 
     private func perform(_ action: ShotToolbarAction) {
@@ -156,6 +171,14 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         case .redo:
             canvas.cancelStroke()
             canvas.document?.redo()
+        case .pin:
+            guard !canvas.drawing, let document = canvas.document, let repin else { return }
+            if repin(document) { window.close() }
+            else {
+                let alert = NSAlert()
+                alert.messageText = String(localized: "pin.failure")
+                alert.beginSheetModal(for: window)
+            }
         case .output(let output):
             guard !canvas.drawing else { return }
             deliver(output)

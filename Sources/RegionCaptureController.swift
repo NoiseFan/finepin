@@ -29,6 +29,8 @@ final class RegionCaptureController: NSObject {
     private var windowCaptureTask: Task<Void, Never>?
     private var captureSession = RegionCaptureSession()
     private var editor: ScreenshotEditor?
+    private var pins: [ObjectIdentifier: StaticPinWindow] = [:]
+    private weak var openingPin: StaticPinWindow?
 
     private let outputDirectory: URL
     private let regionClipboard: NSPasteboard
@@ -92,7 +94,10 @@ final class RegionCaptureController: NSObject {
                     cancelSession()
                     return
                 }
-                let filter = SCContentFilter(display: display, excludingWindows: [])
+                guard let filter = displayFilter(display, content: content) else {
+                    cancelSession()
+                    return
+                }
                 let configuration = SCStreamConfiguration()
                 configuration.width = display.width
                 configuration.height = display.height
@@ -181,6 +186,10 @@ final class RegionCaptureController: NSObject {
                                                 guard self.savePanel == nil, !self.captureSession.canRetry else { return }
                                                 self.cancelSession()
                                             })
+            view.onPin = { [weak self, weak panel] in
+                guard let self, let panel, self.isCurrentSession(token) else { return }
+                self.pinSelection(on: panel)
+            }
             view.onAdjustSelection = { [weak self, weak panel] rect in
                 guard let self, self.isCurrentSession(token) else { return }
                 self.updateSelection(rect, on: panel)
@@ -1000,8 +1009,141 @@ final class RegionCaptureController: NSObject {
     }
 
     func cleanupForTermination() {
+        openingPin = nil
+        for pin in Array(pins.values) { pin.close() }
         editor?.discard()
         editor = nil
         _ = clearSessionState()
+    }
+}
+
+extension RegionCaptureController {
+    // Filtering the whole process also excludes transient hover panels that
+    // may appear after the initial window enumeration.
+    private func displayFilter(_ display: SCDisplay, content: SCShareableContent) -> SCContentFilter? {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let app = content.applications.first { $0.processID == pid }
+            ?? content.windows.first { $0.owningApplication?.processID == pid }?.owningApplication
+        let visible = Set(pins.values.flatMap(\.captureWindowIDs))
+        let own = content.windows.filter { $0.owningApplication?.processID == pid }
+        let choice = PinCaptureFilter.choose(hasApplication: app != nil, pinned: visible,
+                                             enumerated: Set(content.windows.map(\.windowID)),
+                                             owned: Set(own.map(\.windowID)))
+        switch choice {
+        case .process:
+            guard let app else { return nil }
+            return SCContentFilter(display: display, excludingApplications: [app], exceptingWindows: [])
+        case .windows(let ids):
+            return SCContentFilter(display: display, excludingWindows: content.windows.filter { ids.contains($0.windowID) })
+        case .unavailable:
+            return nil
+        }
+    }
+
+    private func pinSelection(on panel: SelectionOverlayPanel) {
+        guard case .selected(let selection) = captureSession.phase, acceptsSelectionInput,
+              let view = panel.contentView as? SelectionOverlayView, selectedDisplay == view.displayID,
+              view.showsRegionToolbar, !view.adjustingSelection, panel.attachedSheet == nil,
+              view.canvas?.drawing != true, view.canvas?.textInput == nil,
+              let area = selectedRect, let pixels = view.selectedPixels,
+              let screen = NSScreen.screens.first(where: { displayID(for: $0) == view.displayID }) else { return }
+
+        let document: EditorDocument
+        if let canvas = view.canvas {
+            guard let current = canvas.document, current.offset == pixels.origin,
+                  current.size == pixels.size else { return }
+            document = current
+        } else {
+            guard let crop = view.image.cropping(to: pixels) else { return }
+            document = EditorDocument(crop: crop, scale: view.pixelScale,
+                                      mosaic: MosaicSource(image: view.image), offset: pixels.origin)
+        }
+        let placement = PinPlacement(selection: panel.convertToScreen(area), visible: screen.visibleFrame)
+        guard showPin(document, placement: placement, screen: screen) else {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "pin.failure")
+            alert.beginSheetModal(for: panel)
+            return
+        }
+        lastSelectionStore.commitSuccessfulOutput(selection)
+        endSession()
+    }
+
+    private func showPin(_ document: EditorDocument, placement: PinPlacement, screen: NSScreen) -> Bool {
+        guard let pin = StaticPinWindow(document: document, placement: placement, screen: screen) else { return false }
+        pin.onEdit = { [weak self] in self?.editPin($0) }
+        pin.onDismiss = { [weak self] window in
+            guard let self else { return }
+            self.pins.removeValue(forKey: ObjectIdentifier(window))
+            if self.openingPin === window {
+                self.openingPin = nil
+                self.editor?.discard()
+                self.editor = nil
+            }
+        }
+        pins[ObjectIdentifier(pin)] = pin
+        guard pin.present() else {
+            pin.close()
+            return false
+        }
+        return true
+    }
+
+    private func editPin(_ pin: StaticPinWindow) {
+        guard pins[ObjectIdentifier(pin)] === pin, pin.isVisible, !pin.editing, !sessionActive else { return }
+        if let editor {
+            editor.bringForward()
+            return
+        }
+        let document = pin.document
+        let placement = pin.placement
+        guard let source = try? EditorSource(sessionID: UUID(), image: document.mosaic.image,
+                                             selection: CGRect(origin: document.offset, size: document.size),
+                                             markup: document.markup, scale: document.scale, mosaic: document.mosaic,
+                                             surface: .pin)
+        else { NSSound.beep(); return }
+        let display = pin.screen.flatMap(displayID(for:))
+        let candidate = ScreenshotEditor(source: source, directory: outputDirectory,
+                                         clipboard: regionClipboard, screen: pin.screen) { [weak self] updated in
+            guard let self, self.editor != nil, self.openingPin == nil,
+                  let screen = NSScreen.screens.first(where: { self.displayID(for: $0) == display }) ?? NSScreen.main
+            else { return false }
+            var restored = placement
+            if !screen.visibleFrame.contains(restored.frame) { restored.fit(in: screen.visibleFrame) }
+            return self.showPin(updated, placement: restored, screen: screen)
+        }
+        openingPin = pin
+        pin.beginEditing()
+        editor = candidate
+        candidate.onClose = { [weak self, weak candidate] in
+            guard let self, let candidate, self.editor === candidate else { return }
+            self.openingPin?.restore()
+            self.openingPin = nil
+            self.editor = nil
+        }
+        candidate.bringForward()
+        Task { @MainActor [weak self, weak candidate, weak pin] in
+            guard let self, let candidate, let pin else { return }
+            for _ in 0..<75 {
+                guard self.editor === candidate, self.openingPin === pin else { return }
+                if candidate.focused { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard self.editor === candidate, self.openingPin === pin else { return }
+            do {
+                guard candidate.focused else { throw AnnotationHandoff.ValidationError.destinationNotFocused }
+                pin.orderOut(nil)
+                try candidate.accept(sourceDismissed: !pin.isVisible)
+                self.openingPin = nil
+                pin.close()
+            } catch {
+                NSLog("Finepin: could not unpin screenshot: \(error)")
+                self.openingPin = nil
+                self.editor = nil
+                candidate.discard()
+                pin.restore()
+                NSSound.beep()
+            }
+        }
     }
 }
