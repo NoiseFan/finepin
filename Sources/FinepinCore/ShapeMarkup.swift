@@ -92,6 +92,9 @@ struct ShapeMark: Codable, Equatable {
         }
     }
 
+    /// Outer radius in view points, shared by rendering and hit testing.
+    static let handleRadius: CGFloat = 6
+
     var handles: [(CGPoint, ShapeGesture.Handle)] {
         switch geometry {
         case .text: []
@@ -355,21 +358,26 @@ struct ShapeMarkup {
     }
 
     func handle(at point: CGPoint, scale: CGFloat, imageSize: CGSize?) -> ShapeGesture.Target? {
+        guard scale.isFinite, scale > 0 else { return nil }
+        if let imageSize, point.x < 0 || point.y < 0 || point.x > imageSize.width || point.y > imageSize.height {
+            return nil
+        }
         if let selected, !marks[selected].hiddenByCrop(imageSize) {
             // Small rectangles have overlapping targets. Prefer the closest
             // visible center and retain the first handle only for exact ties.
             var nearest: ShapeGesture.Handle?
             var best = CGFloat.infinity
             for (anchor, handle) in marks[selected].handles {
-                if let imageSize {
-                    let circle = CGRect(origin: anchor, size: .zero).insetBy(dx: -4 / scale, dy: -4 / scale)
-                    guard circle.intersects(CGRect(origin: .zero, size: imageSize)) else { continue }
-                }
                 let distance = hypot(anchor.x - point.x, anchor.y - point.y) * scale
-                if distance <= 6 && distance < best {
-                    nearest = handle
-                    best = distance
+                guard distance <= ShapeMark.handleRadius, distance < best else { continue }
+                if let imageSize {
+                    // A clipped rim is draggable. A tangent with no visible area is not.
+                    let dx = max(0, -anchor.x, anchor.x - imageSize.width)
+                    let dy = max(0, -anchor.y, anchor.y - imageSize.height)
+                    guard hypot(dx, dy) * scale < ShapeMark.handleRadius else { continue }
                 }
+                nearest = handle
+                best = distance
             }
             if let nearest { return .resize(selected, nearest) }
         }
