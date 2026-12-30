@@ -4,6 +4,7 @@ import Foundation
 /// Original source geometry and the exact, unscaled bitmap for the new editor.
 struct EditorSource {
     let sessionID: UUID
+    let surface: AnnotationHandoff.Surface
     let imageSize: AnnotationHandoff.PixelSize
     let selection: AnnotationHandoff.PixelRect
     let crop: CGImage
@@ -14,7 +15,11 @@ struct EditorSource {
 
     init(sessionID: UUID, image: CGImage, selection: CGRect? = nil,
          markup: ShapeMarkup = ShapeMarkup(), scale: CGFloat = 1, draft: PendingText? = nil,
-         mosaic: MosaicSource? = nil) throws {
+         mosaic: MosaicSource? = nil, surface: AnnotationHandoff.Surface = .quickActions) throws {
+        guard surface == .quickActions || (surface == .pin && draft == nil) else {
+            throw AnnotationHandoff.ValidationError.invalidHistory
+        }
+        self.surface = surface
         guard mosaic == nil || mosaic?.image === image else { throw AnnotationHandoff.ValidationError.invalidImageSize }
         self.mosaic = mosaic ?? MosaicSource(image: image)
         guard scale.isFinite, scale > 0 else { throw AnnotationHandoff.ValidationError.invalidImageSize }
@@ -36,7 +41,7 @@ struct EditorSource {
     }
 
     func handoff(sourceDismissed: Bool, destinationFocused: Bool) throws -> AnnotationHandoff {
-        try AnnotationHandoff(sessionID: sessionID, source: .quickActions, destination: .editor,
+        try AnnotationHandoff(sessionID: sessionID, source: surface, destination: .editor,
                               imageSize: imageSize, selection: selection,
                               history: markup.history(),
                               draft: draft?.payload(),
@@ -83,7 +88,8 @@ struct EditorDocument {
     }
 
     init(source: EditorSource, accepted handoff: AnnotationHandoff) throws {
-        guard source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
+        guard source.surface == handoff.source, handoff.destination == .editor,
+              source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
               source.selection == handoff.selection, [.rectangle, .arrow, .text, .mosaic].contains(handoff.style.tool),
               handoff.draft == (try source.draft?.payload()) else {
             throw AnnotationHandoff.ValidationError.invalidHistory

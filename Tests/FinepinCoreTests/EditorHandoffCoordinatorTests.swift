@@ -140,4 +140,24 @@ final class EditorHandoffCoordinatorTests: XCTestCase {
             draft: textDraft, style: textStyle, focus: .canvas
         )) { XCTAssertEqual($0 as? AnnotationHandoff.ValidationError, .invalidDraftSelection) }
     }
+
+    func testPinMustMatchTheOneShotEditorRouteAndCanvasFocus() throws {
+        let pin = try handoff(source: .pin)
+        var fromPin = EditorHandoffCoordinator(expectedSource: .pin)
+        XCTAssertEqual(fromPin.transition(pin), .ready(pin))
+        XCTAssertEqual(fromPin.transition(pin), .failed(.duplicateSession))
+        var normal = EditorHandoffCoordinator()
+        XCTAssertEqual(normal.transition(pin), .failed(.unsupportedSource))
+        var mismatch = EditorHandoffCoordinator(expectedSource: .pin)
+        XCTAssertEqual(mismatch.transition(try handoff()), .failed(.unsupportedSource))
+        var other = EditorHandoffCoordinator(expectedSource: .pin)
+        XCTAssertEqual(other.transition(try handoff(source: .pin, destination: .quickActions)),
+                       .failed(.unsupportedDestination))
+        var unsupported = EditorHandoffCoordinator(expectedSource: .editor)
+        XCTAssertEqual(unsupported.transition(try handoff(source: .editor, destination: .pin)),
+                       .failed(.unsupportedSource))
+        let draft = try AnnotationHandoff.Draft(annotationID: nil, text: "pending", cursorOffset: 7, style: textStyle)
+        var composing = EditorHandoffCoordinator(expectedSource: .pin)
+        XCTAssertEqual(composing.transition(try handoff(draft: draft, source: .pin)), .failed(.draftFocusMismatch))
+    }
 }

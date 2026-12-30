@@ -23,6 +23,12 @@
 "editor.output.failure" = "编辑内容已保留。你可以重试或继续编辑。";
 "editor.continue" = "继续编辑";
 "editor.open.failure" = "无法打开编辑器，已保留本次截图。";
+"pin.create" = "静态固定";
+"pin.close" = "关闭";
+"pin.edit" = "取消置顶";
+"pin.again" = "再次固定";
+"pin.preview" = "置顶截图";
+"pin.failure" = "无法固定截图，已保留当前编辑内容。";
 "toolbar.accessibility" = "截图工具栏";
 "toolbar.selected" = "已选择";
 "toolbar.undo" = "撤销";

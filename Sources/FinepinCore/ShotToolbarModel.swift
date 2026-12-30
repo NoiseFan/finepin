@@ -11,6 +11,7 @@ public enum ShotToolbarOutput: String, CaseIterable, Equatable, Hashable, Sendab
 
 public enum ShotToolbarAction: Equatable, Hashable, Sendable {
     case tool(ShotToolbarTool)
+    case pin
     case undo
     case redo
     case cancel

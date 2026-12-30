@@ -5,6 +5,7 @@ public struct AnnotationHandoff: Codable, Equatable, Sendable {
 
     public enum Surface: String, Codable, Sendable {
         case quickActions
+        case pin
         case editor
     }
 

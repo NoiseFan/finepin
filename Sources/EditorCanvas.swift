@@ -220,6 +220,9 @@ final class EditorCanvas: NSView {
         switch event.keyCode {
         case 53:
             if drawing { cancelStroke() } else { onAction?(.cancel) }
+        case 17 where embedded && !event.isARepeat && textInput == nil && !adjustingStyle
+            && event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty:
+            onAction?(.pin)
         case 51, 117: deleteSelection()
         case 36, 76: onAction?(.output(.copy))
         default:

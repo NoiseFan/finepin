@@ -30,7 +30,8 @@ struct RegionToolbarSmoke {
         let arrowInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_ARROW"] == "1"
         let textInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_TEXT"] == "1"
         let mosaicInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_MOSAIC"] == "1"
-        app.setActivationPolicy(mosaicInteractive || interactive || editorInteractive || rectangleInteractive || arrowInteractive || textInteractive ? .regular : .accessory)
+        let pinInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_PIN"] == "1"
+        app.setActivationPolicy(pinInteractive || mosaicInteractive || interactive || editorInteractive || rectangleInteractive || arrowInteractive || textInteractive ? .regular : .accessory)
         app.finishLaunching()
 
         let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -40,6 +41,7 @@ struct RegionToolbarSmoke {
         defer { board.releaseGlobally() }
         let controller = RegionCaptureController(outputDirectory: folder, regionClipboard: board)
         defer { controller.cleanupForTermination() }
+        try exercisePins(controller, board: board, folder: folder, interactive: pinInteractive)
         try exerciseMosaic(controller, board: board, folder: folder, interactive: mosaicInteractive)
         try exerciseText(controller, board: board, folder: folder, interactive: textInteractive)
         let originalCount = board.changeCount

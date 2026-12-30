@@ -23,6 +23,12 @@
 "editor.output.failure" = "Your edits are still here. Try again or continue editing.";
 "editor.continue" = "Continue Editing";
 "editor.open.failure" = "Couldn’t open the editor. Your capture is still available.";
+"pin.create" = "Pin static screenshot";
+"pin.close" = "Close";
+"pin.edit" = "Unpin";
+"pin.again" = "Pin again";
+"pin.preview" = "Pinned screenshot";
+"pin.failure" = "Couldn’t pin this screenshot. Your edits are still available.";
 "toolbar.accessibility" = "Screenshot toolbar";
 "toolbar.selected" = "Selected";
 "toolbar.undo" = "Undo";

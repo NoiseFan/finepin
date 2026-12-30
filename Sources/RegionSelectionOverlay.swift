@@ -50,6 +50,10 @@ final class SelectionOverlayView: NSView {
     private var magnifierZoom = MagnifierZoom()
     private var magnifierSample: MagnifierSampler.Sample?
     private var magnifierPlacement: MagnifierPlacement?
+    var onPin: (() -> Void)?
+    private lazy var pinButton = PinButton(.create, target: self, action: #selector(pinSelection))
+    @objc private func pinSelection() { handleRegionAction(.pin) }
+
     private lazy var regionToolbar = ShotToolbar(contents: .regionActions) { [weak self] action in
         self?.handleRegionAction(action)
     }
@@ -84,6 +88,10 @@ final class SelectionOverlayView: NSView {
                 addSubview(styles)
                 needsLayout = true
             }
+        case .pin:
+            guard canvas?.drawing != true, canvas?.adjustingStyle != true else { return }
+            onPin?()
+            return
         case .undo:
             canvas?.cancelStroke()
             canvas?.document?.undo()
@@ -112,6 +120,7 @@ final class SelectionOverlayView: NSView {
         }
         let dirty = canvas?.dirtyText == true
         let composing = canvas?.textInput?.hasMarkedText() == true
+        pinButton.isEnabled = showsRegionToolbar && canvas?.drawing != true && !composing
         regionToolbar.update(state: ShotToolbarState(selectedTool: canvas?.selectedTool,
                                                      canUndo: !composing && (dirty || markup?.canUndo == true),
                                                      canRedo: !composing && !dirty && markup?.canRedo == true,
@@ -123,8 +132,10 @@ final class SelectionOverlayView: NSView {
             guard showsRegionToolbar != oldValue else { return }
             if showsRegionToolbar, regionToolbar.superview == nil {
                 addSubview(regionToolbar)
+                addSubview(pinButton)
             }
             regionToolbar.isHidden = !showsRegionToolbar
+            pinButton.isHidden = !showsRegionToolbar
             updateToolbar()
             needsLayout = true
         }
@@ -202,6 +213,7 @@ final class SelectionOverlayView: NSView {
         }
         regionToolbar.frame = ShotToolbarLayout.frame(size: regionToolbar.preferredSize,
                                                        beside: selection, in: visibleBounds)
+        pinButton.frame = PinPlacement.buttonFrame(for: selection, avoiding: regionToolbar.frame, in: visibleBounds)
         if let canvas {
             canvas.frame = selection
             let size = styles.intrinsicContentSize
@@ -513,6 +525,8 @@ final class SelectionOverlayView: NSView {
             handleRegionAction(.undo)
         case 6 where modifiers == [.command, .shift]:
             handleRegionAction(.redo)
+        case 17 where modifiers.subtracting(.capsLock).isEmpty && !event.isARepeat && canvas?.textInput == nil:
+            pinSelection()
         case 3 where modifiers.isEmpty:
             onFullScreen(event)
         case 15 where modifiers.isEmpty:
