@@ -3,6 +3,60 @@ import Testing
 @testable import FinepinCore
 
 struct PinPlacementTests {
+    @Test func boundaryExamplesUseTheExactInsetAndPreferTheLeftSide() {
+        let screen = CGRect(x: 0, y: 0, width: 548, height: 308)
+        let right = CGRect(x: 80, y: 36, width: 452, height: 224)
+        for origin in [CGPoint.zero, CGPoint(x: -1440, y: -680)] {
+            let bounds = screen.offsetBy(dx: origin.x, dy: origin.y)
+            let selection = right.offsetBy(dx: origin.x, dy: origin.y)
+            let inset = CGRect(x: origin.x + 508, y: origin.y + 268, width: 32, height: 32)
+            #expect(PinPlacement.buttonFrame(for: bounds, avoiding: .zero, in: bounds) == inset)
+            #expect(PinPlacement.buttonFrame(for: bounds.insetBy(dx: -20, dy: -24), avoiding: .zero, in: bounds) == inset)
+            let left = CGRect(x: origin.x + 40, y: origin.y + 228, width: 32, height: 32)
+            #expect(PinPlacement.buttonFrame(for: selection, avoiding: .zero, in: bounds) == left)
+        }
+    }
+
+    @Test func sideMustFitBothButtonAndGap() {
+        let screen = CGRect(x: 0, y: 0, width: 548, height: 308)
+        for available: CGFloat in [0, 16, 32, 39.5, 40, 48] {
+            let rect = CGRect(x: screen.maxX - 100 - available, y: 120, width: 100, height: 60)
+            let button = PinPlacement.buttonFrame(for: rect, avoiding: .zero, in: screen)
+            #expect(button.maxY == rect.maxY)
+            #expect(button.minX == (available >= 40 ? rect.maxX + 8 : rect.minX - 40))
+        }
+    }
+
+    @Test func topRightPinAndCopyNeverShareTheSameHitArea() {
+        for width in [438, 474, 548, 1280] {
+            let screen = CGRect(x: -1200, y: -400, width: width, height: 308)
+            let selection = screen.insetBy(dx: -24, dy: -30)
+            let toolbar = CGRect(x: screen.maxX - 438, y: screen.maxY - 44, width: 438, height: 44)
+            let frames = PinPlacement.actionFrames(for: selection, toolbar: toolbar, in: screen)
+            #expect(frames.pin == CGRect(x: screen.maxX - 40, y: screen.maxY - 40, width: 32, height: 32))
+            #expect(screen.contains(frames.toolbar) && !frames.pin.intersects(frames.toolbar))
+            if width >= 486 {
+                #expect(frames.toolbar.maxX == frames.pin.minX - 8 && frames.toolbar.maxY == screen.maxY)
+            } else {
+                #expect(frames.toolbar.maxY == frames.pin.minY - 8)
+            }
+        }
+    }
+
+    @Test func tinyCornerSelectionsKeepWholeTargetsOnScreen() {
+        let visible = CGRect(x: -548, y: 24, width: 548, height: 308)
+        for x in [visible.minX, visible.maxX - 1] {
+            for y in [visible.minY, visible.maxY - 1] {
+                let rect = CGRect(x: x, y: y, width: 1, height: 1)
+                let bar = ShotToolbarLayout.frame(size: CGSize(width: 474, height: 44), beside: rect, in: visible)
+                let frames = PinPlacement.actionFrames(for: rect, toolbar: bar, in: visible)
+                #expect(visible.contains(frames.pin) && visible.contains(frames.toolbar))
+                #expect(!frames.pin.intersects(frames.toolbar) && !frames.pin.intersects(rect))
+                #expect(frames.pin.width == 32 && frames.pin.height == 32)
+            }
+        }
+    }
+
     let desktop = CGRect(x: -1440, y: 68, width: 1440, height: 800)
     let selection = CGRect(x: -900, y: 200, width: 200, height: 150)
 
@@ -107,5 +161,24 @@ extension PinPlacementTests {
         #expect(overlapping == .windows([4, 5, 7, 9]))
         #expect(PinCaptureFilter.choose(hasApplication: false, pinned: [4, 7, 9], enumerated: [4, 7], owned: []) == .unavailable)
         #expect(PinCaptureFilter.choose(hasApplication: false, pinned: [], enumerated: [2], owned: []) == .windows([]))
+    }
+}
+
+extension PinPlacementTests {
+    @Test func liveHelpRemainsBesideTheSizeControlWhenTheDialHasHelp() {
+        for screen in [CGRect(x: 0, y: 0, width: 548, height: 308), CGRect(x: -980, y: -48, width: 548, height: 308)] {
+            for size in [CGSize(width: 168, height: 32), CGSize(width: 128, height: 25)] {
+                let controls = [
+                    CGRect(x: screen.minX + 62, y: screen.maxY - 44, width: 438, height: 44),
+                    CGRect(x: screen.maxX - 40, y: screen.maxY - 40, width: 32, height: 32),
+                    CGRect(x: screen.minX + 59.5, y: screen.maxY - 103, width: 156, height: 52),
+                    CGRect(origin: screen.origin, size: size)
+                ]
+                let help = CGRect(x: screen.minX, y: screen.maxY - 148, width: 213, height: 40)
+                let notice = PinPlacement.noticeFrame(width: 323, in: screen, avoiding: controls)
+                #expect(screen.contains(notice) && !controls.contains(where: notice.intersects))
+                #expect(notice.minY == screen.minY + 12 && !notice.intersects(help))
+            }
+        }
     }
 }

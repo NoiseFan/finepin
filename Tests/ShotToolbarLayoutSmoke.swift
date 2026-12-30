@@ -14,6 +14,7 @@ struct ShotToolbarLayoutSmoke {
         print("Testing \(CommandLine.arguments.last!) at \(Int(scale))x")
         checkSharedControls()
         try checkOverlay()
+        try checkPinEntry()
         precondition(board.changeCount == changeCount)
         checkActions()
     }
@@ -152,7 +153,8 @@ struct ShotToolbarLayoutSmoke {
             view.layout()
             toolbar.layout()
             let full = view.selection == screen
-            precondition(toolbar.frame.maxX == view.selection?.maxX && toolbar.frame.maxY == (full ? screen.maxY : crop.minY - 8))
+            precondition(toolbar.frame.maxX == (full ? screen.maxX - 48 : crop.maxX))
+            precondition(toolbar.frame.maxY == (full ? screen.maxY : crop.minY - 8))
             precondition(button("scroll").isHidden == !scrolling)
             checkGeometry(toolbar, in: view, scrolling: scrolling)
             try render(toolbar, name)
