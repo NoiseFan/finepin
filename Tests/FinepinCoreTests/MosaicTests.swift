@@ -301,3 +301,63 @@ extension MosaicTests {
                                              + chunk("IDAT") + chunk("IEND")) == frame)
     }
 }
+
+extension MosaicTests {
+    @Test func hiddenSelectionCannotDeleteOrReappearFromHistoryOrHandoff() throws {
+        let image = Reference.pattern(256, 144)
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let narrow = CGRect(x: 128, y: 0, width: 128, height: 144)
+        let marks = [
+            ShapeMark(mosaic: a, block: 16),
+            ShapeMark(rect: a, style: ShapeStyle()),
+            ShapeMark(arrow: ArrowGeometry(start: a.origin, end: b.origin, width: 4, imageWidth: 256), style: ShapeStyle()),
+            ShapeMark(text: TextAnnotation(id: UUID(), origin: a.origin, content: "ABC", scale: 1),
+                      style: ShapeStyle(width: 16))
+        ]
+        for mark in marks {
+            var doc = EditorDocument(crop: image)
+            doc.markup.commit(mark, replacing: nil)
+            doc.markup.commit(mark.offset(by: CGSize(width: 2, height: 2)), replacing: 0)
+            doc.undo()
+            #expect(doc.markup.selected == 0 && doc.canRedo)
+            #expect(doc.recrop(to: narrow) == true)
+            #expect(doc.markup.selected == nil)
+            doc.markup.deleteSelection()
+            try #require(doc.markup.marks.count == 1 && doc.canRedo)
+            doc.redo()
+            #expect(doc.markup.selected == nil)
+            doc.undo()
+            #expect(doc.markup.selected == nil)
+            let transferred = try EditorSource(sessionID: UUID(), image: image, selection: narrow, markup: doc.markup)
+            var editor = try EditorDocument(source: transferred,
+                                            accepted: transferred.handoff(sourceDismissed: true, destinationFocused: true))
+            editor.redo()
+            #expect(editor.markup.selected == nil)
+            editor.undo()
+            #expect(editor.markup.selected == nil)
+            editor.markup.deleteSelection()
+            #expect(editor.markup.marks.count == 1 && editor.canRedo)
+            #expect(doc.recrop(to: full) == true)
+            #expect(doc.markup.marks == [mark] && doc.markup.selected == nil && doc.canRedo)
+            doc.markup.selected = 0
+            doc.markup.deleteSelection()
+            #expect(doc.markup.marks.isEmpty && !doc.canRedo)
+        }
+    }
+
+    @Test func sizeOnlyCropHidesEnclosingHollowShapeAndMissedDiagonal() throws {
+        let image = Reference.pattern(256, 144)
+        let clip = CGRect(x: 0, y: 0, width: 40, height: 40)
+        let diagonal = ArrowGeometry(start: CGPoint(x: 5, y: 120), end: CGPoint(x: 200, y: 5), width: 4, imageWidth: 256)
+        for mark in [ShapeMark(rect: CGRect(x: -12, y: -12, width: 100, height: 110), style: ShapeStyle()),
+                     ShapeMark(arrow: diagonal, style: ShapeStyle()), ShapeMark(mosaic: b, block: 16)] {
+            var doc = EditorDocument(crop: image)
+            doc.markup.commit(mark, replacing: nil)
+            #expect(doc.markup.selected == 0)
+            #expect(doc.recrop(to: clip) == true)
+            #expect(doc.markup.selected == nil)
+            doc.markup.deleteSelection()
+            #expect(doc.markup.marks == [mark])
+        }
+    }
+}

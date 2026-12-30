@@ -130,8 +130,24 @@ struct ShapeMark: Codable, Equatable {
     }
 
     func hiddenByCrop(_ size: CGSize?) -> Bool {
-        guard let size, case .mosaic(let rect) = geometry else { return false }
-        return rect.intersection(CGRect(origin: .zero, size: size)).isEmpty
+        guard let size else { return false }
+        let crop = CGRect(origin: .zero, size: size)
+        let width = CGFloat(style.width)
+        switch geometry {
+        case .mosaic(let rect):
+            return rect.intersection(crop).isEmpty
+        case .text(let text):
+            return text.bounds(style: style).intersection(crop).isEmpty
+        case .rectangle(let rect):
+            // A crop entirely inside a hollow rectangle sees none of its stroke.
+            let outer = rect.insetBy(dx: -width / 2, dy: -width / 2)
+            if outer.intersection(crop).isEmpty { return true }
+            return min(rect.width, rect.height) > width && rect.insetBy(dx: width / 2, dy: width / 2).contains(crop)
+        case .arrow(let arrow):
+            if crop.contains(arrow.start) || crop.contains(arrow.end) { return false }
+            let stroke = arrow.path.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .miter, miterLimit: 10)
+            return !stroke.intersects(CGPath(rect: crop, transform: nil))
+        }
     }
 
     func hits(_ point: CGPoint, tolerance: CGFloat, toolActive: Bool = true) -> Bool {
@@ -263,6 +279,12 @@ struct ShapeMarkup {
         changes.removeSubrange(cursor...)
         changes.append(Change(index: index ?? marks.count, before: previous, after: mark))
         redo()
+    }
+
+    mutating func clearHiddenSelection(in size: CGSize) {
+        if let selected, !marks.indices.contains(selected) || marks[selected].hiddenByCrop(size) {
+            self.selected = nil
+        }
     }
 
     mutating func deleteSelection() {

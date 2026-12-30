@@ -54,7 +54,11 @@ struct EditorDocument {
     private(set) var offset: CGPoint
     let handoff: AnnotationHandoff?
     let scale: CGFloat
-    var markup: ShapeMarkup
+    // Revalidate every selection write, including changes made by history
+    // replay, staged input and direct markup assignment during handoff.
+    var markup: ShapeMarkup {
+        didSet { markup.clearHiddenSelection(in: size) }
+    }
     var canUndo: Bool { markup.canUndo }
     var canRedo: Bool { markup.canRedo }
     var size: CGSize { CGSize(width: image.width, height: image.height) }
@@ -72,8 +76,8 @@ struct EditorDocument {
         let full = CGRect(x: 0, y: 0, width: mosaic.image.width, height: mosaic.image.height)
         guard full.contains(rect), rect == rect.integral, !rect.isEmpty,
               let next = mosaic.image.cropping(to: rect) else { return false }
-        markup.translateOrigin(by: CGSize(width: offset.x - rect.minX, height: offset.y - rect.minY))
         image = next
+        markup.translateOrigin(by: CGSize(width: offset.x - rect.minX, height: offset.y - rect.minY))
         offset = rect.origin
         return true
     }
@@ -90,6 +94,7 @@ struct EditorDocument {
         mosaic = source.mosaic
         offset = CGPoint(x: source.selection.x, y: source.selection.y)
         markup = try ShapeMarkup(history: handoff.history, tint: handoff.style.colorHex)
+        markup.clearHiddenSelection(in: size)
         guard markup.tool == handoff.style.tool,
               markup.tool != .text || Double(markup.style.width) == handoff.style.fontSize else {
             throw AnnotationHandoff.ValidationError.invalidHistory

@@ -63,6 +63,8 @@ extension RegionToolbarSmoke {
                                interactive: Bool) throws {
         let image = MosaicReference.pattern(640, 420)
         if interactive { try interactiveMosaic(controller, board: board, image: image) }
+        try hiddenTextStyle(image)
+        for key: UInt16 in [51, 117] { try hiddenDelete(controller, image: image, board: board, key: key) }
         try mosaicGestures(controller, board: board, image: image)
         try mosaicWindow(controller, board: board)
         for editor in [false, true] {
@@ -129,7 +131,7 @@ extension RegionToolbarSmoke {
                 for url in Set(try files(in: folder)).subtracting(old) { try FileManager.default.removeItem(at: url) }
                 print("PASS mosaic \(editor ? "editor" : "region") \(action)")
             }
-            try mosaicFailure(controller, image: image, board: board, editor: editor)
+            try mosaicFailure(controller, image: image, board: board, folder: folder, editor: editor)
         }
     }
 }
@@ -172,7 +174,7 @@ extension RegionToolbarSmoke {
     }
 
     static func mosaicFailure(_ controller: RegionCaptureController, image: CGImage, board: NSPasteboard,
-                              editor: Bool) throws {
+                              folder: URL, editor: Bool) throws {
         let view = try selectedOverlay(controller, fixture: image)
         let crop = view.selectedPixels!
         try mosaicButton(view).performClick(nil)
@@ -182,7 +184,7 @@ extension RegionToolbarSmoke {
         let buttons = try editor ? editorButtons(canvas) : controls(view)
         let mark = ShapeMark(mosaic: CGRect(x: 24, y: 36, width: 130, height: 82), block: 16)
         var fail = true
-        let source = MosaicSource(image: image) { image, size in
+        let source = MosaicSource(image: image, capacity: 0) { image, size in
             fail ? nil : MosaicSource.sample(image, block: size)
         }
         var doc = EditorDocument(crop: canvas.document!.image, mosaic: source, offset: crop.origin)
@@ -194,6 +196,27 @@ extension RegionToolbarSmoke {
         board.clearContents()
         guard board.setString(sentinel, forType: .string) else { throw Failure("failure sentinel") }
         let count = board.changeCount
+        let before = Set(try files(in: folder))
+        for action in ["output.save", "output.saveAs"] {
+            guard let button = buttons.first(where: { $0.accessibilityIdentifier() == action }) else {
+                throw Failure("missing file action")
+            }
+            button.performClick(nil)
+            try wait("mosaic file render failure") { window.attachedSheet?.isVisible == true }
+            guard let alert = window.attachedSheet, !(alert is NSSavePanel), window.isVisible,
+                  try Set(files(in: folder)) == before, canvas.document?.markup.marks == [mark] else {
+                throw Failure("failed mosaic reached the file destination")
+            }
+            fail = false
+            alert.defaultButtonCell?.performClick(nil)
+            let retry = try saveSheet()
+            retry.cancel(nil)
+            try wait("mosaic file retry cancelled") { window.attachedSheet == nil && window.firstResponder === canvas }
+            guard try Set(files(in: folder)) == before, canvas.document?.markup.marks == [mark],
+                  board.changeCount == count else { throw Failure("file retry published or lost mask") }
+            fail = true
+            print("PASS \(editor ? "editor" : "region") \(action) failed render blocked before writing, retry cancelled")
+        }
         buttons[editor ? 5 : 4].performClick(nil)
         try wait("mosaic output failure") { window.attachedSheet?.isVisible == true }
         guard board.changeCount == count, board.string(forType: .string) == sentinel, board.data(forType: .png) == nil,
@@ -303,5 +326,87 @@ extension RegionToolbarSmoke {
         let layers = marks.map { ($0.rect!.offsetBy(dx: crop.minX, dy: crop.minY), $0.style.width) }
         try checkMosaicPNG(data, image: image, crop: crop, layers: layers)
         print("PASS interactive mosaic region 16 -> \(document.markup.style.width) editor \(marks[1].style.width) and private copy")
+    }
+}
+
+extension RegionToolbarSmoke {
+    static func hiddenTextStyle(_ image: CGImage) throws {
+        // A retained payload may reference an object outside the receiving
+        // crop. Reject the selection while preserving both history branches.
+        let text = TextAnnotation(id: UUID(), origin: CGPoint(x: -150, y: 8), content: "A", scale: 1)
+        var markup = ShapeMarkup()
+        markup.tool = .text
+        let original = ShapeMark(text: text, style: ShapeStyle(width: 16))
+        markup.commit(original, replacing: nil)
+        markup.commit(ShapeMark(text: text, style: ShapeStyle(width: 32)), replacing: 0)
+        markup.undo()
+        guard markup.selected == 0 else { throw Failure("need a stale selection") }
+        let source = try EditorSource(sessionID: UUID(), image: image,
+                                      selection: CGRect(x: 192, y: 138, width: 256, height: 144), markup: markup)
+        let handoff = try source.handoff(sourceDismissed: true, destinationFocused: true)
+        let canvas = EditorCanvas()
+        canvas.document = try EditorDocument(source: source, accepted: handoff)
+        guard canvas.document?.markup.selected == nil else { throw Failure("stale text selection accepted") }
+        canvas.document?.markup = markup
+        canvas.setStyle(ShapeStyle(width: 48))
+        guard canvas.document?.markup.selected == nil, canvas.document?.markup.marks == [original],
+              canvas.document?.canRedo == true else { throw Failure("style changed hidden text or cleared redo") }
+        print("PASS hidden text handoff and staged assignment rejected stale selection, styling preserved redo")
+    }
+
+    static func hiddenDelete(_ controller: RegionCaptureController, image: CGImage, board: NSPasteboard,
+                             key: UInt16) throws {
+        let view = try selectedOverlay(controller, fixture: image)
+        let crop = view.selectedPixels!
+        try mosaicButton(view).performClick(nil)
+        view.layoutSubtreeIfNeeded()
+        let canvas = view.canvas!
+        let window = view.window!
+        let mask = CGRect(x: 24, y: 28, width: 44, height: 64)
+        try draw(canvas, from: mask.origin, to: CGPoint(x: mask.maxX, y: mask.maxY))
+        try draw(canvas, from: CGPoint(x: 24, y: 42), to: CGPoint(x: 34, y: 48))
+        canvas.onAction?(.undo)
+        guard canvas.document?.markup.selected == 0, canvas.document?.canRedo == true else {
+            throw Failure("need a selected mask and an existing redo branch")
+        }
+        func resize(dx: CGFloat) throws {
+            let selection = view.selection!
+            let start = CGPoint(x: selection.minX, y: selection.midY)
+            let end = CGPoint(x: start.x + dx, y: start.y)
+            func mouse(_ kind: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+                NSEvent.mouseEvent(with: kind, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            guard view.hitTest(start) === view else { throw Failure("crop handle unreachable") }
+            view.mouseDown(with: mouse(.leftMouseDown, start))
+            view.mouseDragged(with: mouse(.leftMouseDragged, end))
+            view.mouseUp(with: mouse(.leftMouseUp, end))
+            view.layoutSubtreeIfNeeded()
+        }
+        func delete() {
+            let glyph = key == 51 ? "\u{7f}" : "\u{f728}"
+            canvas.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: key == 51 ? [] : .function,
+                                                  timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: glyph,
+                                                  charactersIgnoringModifiers: glyph, isARepeat: false, keyCode: key)!)
+        }
+        try resize(dx: 96)
+        guard view.selectedPixels?.minX == crop.minX + 96, window.firstResponder === canvas else {
+            throw Failure("selection did not shrink")
+        }
+        delete()
+        try resize(dx: -96)
+        guard let doc = canvas.document, doc.markup.marks == [ShapeMark(mosaic: mask, block: 16)],
+              doc.markup.selected == nil, try doc.markup.history().undoCount == 1,
+              try doc.markup.history().redoCount == 1, view.selectedPixels == crop else {
+            throw Failure("key \(key) changed hidden mask or cleared redo")
+        }
+        canvas.onAction?(.redo)
+        delete()
+        guard canvas.document?.markup.marks.isEmpty == true else { throw Failure("visible deletion failed") }
+        canvas.onAction?(.undo)
+        canvas.onAction?(.undo)
+        let data = try freshCopy(on: board, from: window) { try controls(view)[4].performClick(nil) }
+        try checkMosaicPNG(data, image: image, crop: crop, layers: [(mask.offsetBy(dx: crop.minX, dy: crop.minY), 16)])
+        print("PASS key \(key) preserved hidden mosaic, undo/redo and pixels after expansion, visible deletion worked")
     }
 }
