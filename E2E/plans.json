@@ -172,6 +172,21 @@
       ]
     },
     {
+      "id": "capture.region.ellipse",
+      "title": "椭圆、Shift 正圆与八点编辑",
+      "status": "planned",
+      "requires": ["built-app", "screen-recording", "accessibility", "desktop-session", "clipboard", "save-panel", "editor"],
+      "steps": [
+        "在设置中分别保存矩形和椭圆样式，重启后从区域截图快捷操作和完整编辑器打开同一张非方形样图",
+        "拖出自由椭圆，停住指针反复切换 Shift。另沿横纵轴、四个象限和右边缘绘制正圆，交换松键与松鼠标顺序",
+        "点击空心区域、描边和八个操控点，移动并拖角越过固定边，撤销后交给编辑器重做。选中图形时复制与保存"
+      ],
+      "assertions": [
+        "两种图形的颜色和线宽独立，预览及原图像素中的正圆宽高相等，越界部分裁切",
+        "空心可继续绘制，拖角支持翻转并实时切换原比例。历史每笔一步，成图没有选中框或操控点"
+      ]
+    },
+    {
       "id": "capture.region.arrow",
       "title": "箭头与矩形标注的移动、翻转和交接",
       "status": "planned",

@@ -161,7 +161,7 @@ extension RegionToolbarSmoke {
             throw Failure("missing editor toolbar")
         }
         let buttons = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.line", "tool.arrow", "tool.text", "tool.mosaic", "tool.regionHighlight", "undo", "redo", "cancel", "output.save", "output.saveAs", "output.copy"])
+        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.circle", "tool.line", "tool.arrow", "tool.text", "tool.mosaic", "tool.regionHighlight", "undo", "redo", "cancel", "output.save", "output.saveAs", "output.copy"])
         return Array(buttons.dropFirst(6))
     }
 

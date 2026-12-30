@@ -53,6 +53,7 @@ final class ShotToolbar: NSView {
             build(allowsScrolling: allowsScrolling)
         case .regionActions:
             addTool(.rectangle)
+            addTool(.circle)
             addTool(.line)
             addTool(.arrow)
             addTool(.mosaic)
@@ -76,6 +77,7 @@ final class ShotToolbar: NSView {
             addCopyButton()
         case .editorActions, .pinEditor:
             addTool(.rectangle)
+            addTool(.circle)
             addTool(.line)
             addTool(.arrow)
             addTool(.text)

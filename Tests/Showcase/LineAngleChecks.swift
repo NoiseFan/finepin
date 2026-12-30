@@ -3,7 +3,7 @@ import AppKit
 extension LineSmoke {
     // The pale grid and fixed target are part of the synthetic source image.
     // The only ink that changes between previews comes from EditorCanvas.
-    private static func referenceImage(target: CGPoint) throws -> CGImage {
+    static func referenceImage(target: CGPoint) throws -> CGImage {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let c = CGContext(data: nil, width: 800, height: 500, bitsPerComponent: 8,
                                 bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -183,5 +183,7 @@ extension LineSmoke {
         try check(try output(editor) == both)
         try save(both, "handoff")
         print("PASS two snapped strokes, editor redo, resize, original PNG and private pasteboard", scale)
+        try checkEllipses(quick: quick, editor: editor, scale: scale, folder: folder,
+                          mouse: mouse, key: key, output: output)
     }
 }

@@ -91,7 +91,7 @@ struct EditorDocument {
         guard source.surface == handoff.source, handoff.destination == .editor,
               source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
               source.selection == handoff.selection,
-              [.rectangle, .line, .arrow, .text, .mosaic, .regionHighlight].contains(handoff.style.tool),
+              [.rectangle, .ellipse, .line, .arrow, .text, .mosaic, .regionHighlight].contains(handoff.style.tool),
               handoff.draft == (try source.draft?.payload()) else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
@@ -170,6 +170,7 @@ struct EditorDocument {
             case .text(let text):
                 if editingID != text.id { text.layout(style: mark.style).draw(at: text.origin, in: context) }
             case .rectangle(let rect): context.stroke(rect)
+            case .ellipse(let rect): context.strokeEllipse(in: rect)
             case .regionHighlight(let rect):
                 if mark.style.width > 0 && !rect.intersection(bounds).isEmpty { context.stroke(rect) }
             case .line(let line): line.stroke(in: context)
@@ -208,8 +209,7 @@ struct EditorDocument {
         if let rect = selected.rect {
             context.setLineWidth(unit)
             context.setLineDash(phase: 0, lengths: [3 * unit, 2 * unit])
-            let radius = min(2 * unit, rect.width / 2, rect.height / 2)
-            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.addPath(ShapeMark.guide(in: rect, unit: unit))
             context.strokePath()
         }
 

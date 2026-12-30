@@ -21,9 +21,10 @@ sed -e '/^    var hasAccess:/s/ = .*//' -e '/^    var mode:/s/ = .*//' \
 for name in RegionSelectionOverlay EditorCanvas AnnotationTextView; do
     sed 's/NSPasteboard\.general/NumberInputTest.board/g' "Sources/$name.swift" > "$temp/$name.swift"
 done
-# Keep the actual window lifetime and show()/reload() code. Suppress only
-# presentation and activation, and expose the private instance to the fixture.
+# Use synthetic screen sizes with the real window lifetime and show()/reload().
+# Suppress presentation and activation, and expose the window to the fixture.
 sed -e '/NSApp.activate(/d' -e '/window.makeKeyAndOrderFront(/d' -e '/window.deminiaturize(/d' \
+    -e 's/window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame/NumberInputTest.visibleFrame/g' \
     Sources/CaptureSettingsWindow.swift > "$temp/CaptureSettingsWindow.swift"
 cat >> "$temp/CaptureSettingsWindow.swift" <<'SWIFT'
 extension CaptureSettingsWindow {

@@ -12,9 +12,15 @@ final class ShapeStyleAlbum {
     private var tracking = [Bool]()
     private lazy var panel: ShapeStyleControls = ShapeStyleControls(compact: true) { [unowned self] value in
         style = value
-        panel.update(value, tool: .init(rawValue: tool.rawValue)!)
+        guard let annotation = tool.annotationTool else { fail("missing annotation tool") }
+        panel.update(value, tool: annotation)
     }
-    private var dial: NSView { panel.subviews.first { $0.accessibilityIdentifier() == "\(tool.rawValue).width" }! }
+    private var dial: NSView {
+        guard let annotation = tool.annotationTool,
+              let dial = panel.subviews.first(where: { $0.accessibilityIdentifier() == "\(annotation.rawValue).width" })
+        else { fail("missing dial") }
+        return dial
+    }
     private var swatches: [NSButton] { panel.subviews.compactMap { $0 as? NSButton } }
     private var hint: NSView? { host.subviews.first { $0 !== bar && $0 !== panel } }
 
@@ -36,14 +42,15 @@ final class ShapeStyleAlbum {
         try album.compatibility()
     }
 
-    private func place(_ tool: ShotToolbarTool, width: Int = 4, x: CGFloat = 72, y: CGFloat = 172, scroll: Bool = true) {
+    private func place(_ tool: ShotToolbarTool, width: Int = 4, x: CGFloat = 36, y: CGFloat = 172, scroll: Bool = true) {
         self.tool = tool
         style = ShapeStyle(width: width)
         bar.setRegionScrollVisible(scroll)
         bar.update(state: .init(selectedTool: tool, canScroll: scroll, canOutput: true))
         bar.frame = CGRect(origin: CGPoint(x: x, y: y), size: bar.preferredSize)
         bar.layout()
-        panel.update(style, tool: .init(rawValue: tool.rawValue)!)
+        guard let annotation = tool.annotationTool else { fail("missing annotation tool") }
+        panel.update(style, tool: annotation)
         let anchor = bar.frame.minX + bar.centerX(for: tool)!
         panel.placeCompact(beside: bar.frame, anchorX: anchor, in: host.bounds)
         let mosaic = tool == .mosaic
@@ -64,9 +71,9 @@ final class ShapeStyleAlbum {
 
     private func placement() throws {
         for scroll in [true, false] {
-            for tool in [ShotToolbarTool.rectangle, .line, .arrow, .mosaic, .regionHighlight, .text] {
+            for tool in [ShotToolbarTool.rectangle, .circle, .line, .arrow, .mosaic, .regionHighlight, .text] {
                 let width = tool == .mosaic ? 16 : (tool == .text ? 24 : 4)
-                for x: CGFloat in [0, scroll ? 74 : 110] {
+                for x: CGFloat in [0, scroll ? 38 : 74] {
                     for y: CGFloat in [16, 172] {
                         place(tool, width: width, x: x, y: y, scroll: scroll)
                         let anchor = x + bar.centerX(for: tool)!
@@ -159,7 +166,7 @@ final class ShapeStyleAlbum {
         dial.mouseUp(with: event(.leftMouseUp, 40))
         precondition(hint == nil && style.width == 14 && tracking == [true, false])
         try save(render(), "released")
-        for (tool, minimum, maximum) in [(ShotToolbarTool.rectangle, 1, 9999), (.line, 1, 9999), (.arrow, 1, 9999), (.text, 8, 144), (.mosaic, 4, 64), (.regionHighlight, 0, 9999)] {
+        for (tool, minimum, maximum) in [(ShotToolbarTool.rectangle, 1, 9999), (.circle, 1, 9999), (.line, 1, 9999), (.arrow, 1, 9999), (.text, 8, 144), (.mosaic, 4, 64), (.regionHighlight, 0, 9999)] {
             place(tool, width: minimum)
             dial.mouseDown(with: event(.leftMouseDown))
             dial.mouseDragged(with: event(.leftMouseDragged, -500))
@@ -207,7 +214,7 @@ final class ShapeStyleAlbum {
         bar.isHidden = true
         let editor = ShapeStyleControls(compact: false) { _ in }
         host.addSubview(editor)
-        for tool in [AnnotationHandoff.Tool.rectangle, .line, .arrow, .mosaic, .regionHighlight, .text] {
+        for tool in [AnnotationHandoff.Tool.rectangle, .ellipse, .line, .arrow, .mosaic, .regionHighlight, .text] {
             editor.update(ShapeStyle(width: tool == .text ? 24 : 16), tool: tool)
             editor.frame = CGRect(origin: CGPoint(x: 100, y: 100), size: editor.intrinsicContentSize)
             precondition(editor.frame.size == CGSize(width: tool == .mosaic ? 260 : 334, height: 34))

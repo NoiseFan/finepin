@@ -82,7 +82,7 @@ extension ShotToolbarLayoutSmoke {
                                  context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!
             }
             precondition(pin.frame == CGRect(x: 508, y: 268, width: 32, height: 32))
-            precondition(bar.frame == CGRect(x: 38, y: 216, width: 510, height: 44))
+            precondition(bar.frame == CGRect(x: 2, y: 216, width: 546, height: 44))
             try check("fullscreen")
             pin.highlight(true)
             try check("pressed")
