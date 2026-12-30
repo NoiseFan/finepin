@@ -3,7 +3,7 @@
 "menu.quit" = "Quit Finepin";
 "capture.save.title" = "Save Screenshot";
 "capture.permission.title" = "Screen Recording Permission Required";
-"capture.permission.message" = "Finepin needs Screen Recording permission to capture a region. Enable it in System Settings, then try again.";
+"capture.permission.message" = "Finepin needs Screen Recording permission to take screenshots. Enable it in System Settings, then try again.";
 "capture.permission.openSettings" = "Open System Settings";
 "capture.permission.cancel" = "Cancel";
 "capture.shortcut.hint" = "Hold Shift to capture multiple windows\nClick F for full screen screenshot\nClick C to copy the color\nClick R to reuse the last selected area";

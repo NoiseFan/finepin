@@ -7,3 +7,11 @@
 "settings.integer.required" = "请输入整数";
 "settings.integer.overflow" = "输入的整数过大";
 "settings.integer.range" = "请输入 %ld 到 %ld %@ 之间的整数";
+"settings.capture.region" = "区域截图";
+"settings.capture.window" = "窗口截图";
+"settings.capture.fullScreen" = "全屏截图";
+"settings.destination" = "截图后";
+"settings.destination.quickActions" = "快捷操作";
+"settings.destination.editor" = "打开编辑器";
+"capture.failed.title" = "无法截图";
+"capture.failed.message" = "请检查屏幕录制权限后重试。";

@@ -5,22 +5,44 @@ final class CaptureSettingsView: NSView {
     private var styleRows: [StyleSettingRow] = []
     private let pinMenu: PinModeMenu
     private let scroll: ScrollPreferences
+    private let destination: CaptureDestinationPreferences
+    private let destinationButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    var onCapture: ((ManualCapture) -> Void)?
     private let pinButton = NSPopUpButton(frame: .zero, pullsDown: false)
     private let scrollButton = NSPopUpButton(frame: .zero, pullsDown: false)
 
-    init(pinMenu: PinModeMenu, scroll: ScrollPreferences, styles: CaptureStylePreferences = CaptureStylePreferences()) {
+    init(pinMenu: PinModeMenu, scroll: ScrollPreferences, styles: CaptureStylePreferences = CaptureStylePreferences(),
+         destination: CaptureDestinationPreferences = CaptureDestinationPreferences()) {
+        self.destination = destination
         self.pinMenu = pinMenu
         self.scroll = scroll
         let height = CGFloat(CaptureStylePreferences.Tool.allCases.count) * StyleSettingRow.height
-        super.init(frame: NSRect(x: 0, y: 0, width: 456, height: 212 + height))
+        super.init(frame: NSRect(x: 0, y: 0, width: 456, height: 308 + height))
 
         let heading = NSTextField(labelWithString: String(localized: "settings.capture", table: "CaptureSettings"))
         heading.font = .systemFont(ofSize: 14, weight: .semibold)
         heading.frame = NSRect(x: 22, y: bounds.height - 40, width: 410, height: 20)
         addSubview(heading)
 
-        let rows = addCard(y: bounds.height - 144, height: 96, title: heading.stringValue)
-        addDivider(to: rows, y: rows.bounds.midY)
+        let rows = addCard(y: bounds.height - 240, height: 192, title: heading.stringValue)
+        for y: CGFloat in [48, 96, 144] { addDivider(to: rows, y: y) }
+        for (index, kind) in ManualCapture.allCases.enumerated() {
+            let title = String(localized: .init("settings.capture.\(kind.rawValue)"), table: "CaptureSettings")
+            let button = NSButton(title: title, target: self, action: #selector(startCapture(_:)))
+            button.bezelStyle = .rounded
+            button.font = .systemFont(ofSize: 12)
+            button.setAccessibilityIdentifier("settings.capture.\(kind.rawValue)")
+            button.identifier = NSUserInterfaceItemIdentifier(kind.rawValue)
+            let width: CGFloat = kind == .fullScreen ? 140 : 122
+            button.frame = CGRect(x: 10 + CGFloat(index) * 128, y: 153, width: width, height: 30)
+            rows.addSubview(button)
+        }
+        for mode in ManualCapture.Destination.allCases {
+            let title = String(localized: .init("settings.destination.\(mode.rawValue)"), table: "CaptureSettings")
+            destinationButton.addItem(withTitle: title)
+            destinationButton.lastItem?.representedObject = mode.rawValue
+        }
+        destinationButton.setAccessibilityIdentifier("settings.capture.destination")
 
         let title = NSTextField(labelWithString: String(localized: "settings.styles", table: "CaptureSettings"))
         title.font = heading.font
@@ -49,9 +71,11 @@ final class CaptureSettingsView: NSView {
             scrollButton.addItem(withTitle: title)
             scrollButton.lastItem?.representedObject = mode.rawValue
         }
-        addRow(pinMenu.item.title, in: rows, centerY: rows.bounds.height * 0.75,
+        addRow(String(localized: "settings.destination", table: "CaptureSettings"), in: rows, centerY: 120,
+               button: destinationButton, action: #selector(changeDestination(_:)))
+        addRow(pinMenu.item.title, in: rows, centerY: 72,
                button: pinButton, action: #selector(changePin(_:)))
-        addRow(String(localized: "toolbar.scroll"), in: rows, centerY: rows.bounds.height * 0.25,
+        addRow(String(localized: "toolbar.scroll"), in: rows, centerY: 24,
                button: scrollButton, action: #selector(changeScroll(_:)))
         pinMenu.onChange = { [weak pinButton] mode in
             guard let pinButton else { return }
@@ -95,7 +119,21 @@ final class CaptureSettingsView: NSView {
     func reload() {
         for row in styleRows { row.reload() }
         pinMenu.refresh()
+        let index = destinationButton.indexOfItem(withRepresentedObject: destination.destination.rawValue)
+        destinationButton.selectItem(at: index)
         scrollButton.selectItem(at: scrollButton.indexOfItem(withRepresentedObject: scroll.mode.rawValue))
+    }
+
+    @objc private func startCapture(_ sender: NSButton) {
+        guard let raw = sender.identifier?.rawValue, let kind = ManualCapture(rawValue: raw),
+              window?.makeFirstResponder(nil) != false else { return }
+        onCapture?(kind)
+    }
+
+    @objc private func changeDestination(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let mode = ManualCapture.Destination(rawValue: raw) else { return }
+        destination.destination = mode
     }
 
     @objc private func changePin(_ sender: NSPopUpButton) {

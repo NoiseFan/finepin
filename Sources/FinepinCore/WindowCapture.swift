@@ -158,6 +158,19 @@ struct FinepinWindowCapturePlan: Equatable {
     static let backgroundSRGBHex = "#FFFFFF"
     static let backgroundSRGBComponents = (red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
 
+    /// Both native single-window captures and region-selected groups retain
+    /// their shadow pixels over the same opaque sRGB background.
+    static func makeCanvas(width: Int, height: Int) -> CGContext? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let color = backgroundSRGBComponents
+        context.setFillColor(red: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context
+    }
+
     let windowsBackToFront: [FinepinWindowCaptureWindow]
     let canvasBounds: CGRect
     let outputScale: CGFloat
