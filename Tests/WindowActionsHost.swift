@@ -241,9 +241,7 @@ struct WindowActionsHost {
         var plain = try require(actions.canvas.document)
         plain.markup.selected = nil
         try checkEqual(plain.outputPNG(), expected)
-        let decoded = try require(NSBitmapImageRep(data: expected))
-        try checkEqual(decoded.pixelsWide, original.width)
-        try checkEqual(decoded.pixelsHigh, original.height)
+        let previewSize = actions.canvas.bounds.size
         try check(actions.canvas.performKeyEquivalent(with: key(1, .command)))
         try check(WindowSavePanel.requests == 1 && actions.canvas.window?.firstResponder === actions.canvas)
         try check(actions.canvas.document?.canUndo == true && board.changeCount == before)
@@ -251,6 +249,7 @@ struct WindowActionsHost {
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         let first = try require(files.first)
         let saved = try Data(contentsOf: first)
+        try WindowFixture.verifySavedRectangle(saved, preview: previewSize)
         try check(controller.fixtureClosed && files.count == 1 && expected == saved && before == board.changeCount)
         print("PASS Shift group, stale actions rejected, Save As dismiss restored focus, Save original PNG")
 
