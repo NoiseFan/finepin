@@ -101,17 +101,14 @@ final class EditorCanvas: NSView {
         context.saveGState()
         context.translateBy(x: viewport.frame.minX, y: viewport.frame.minY)
         context.scaleBy(x: viewport.scale, y: viewport.scale)
-        document?.draw(in: context, gesture: gesture, selectionScale: viewport.scale, includeImage: !embedded,
+        // The canvas draws the same padded guide for selected and editable text.
+        let shapeScale = document?.markup.selectedText == nil ? viewport.scale : nil
+        document?.draw(in: context, gesture: gesture, selectionScale: shapeScale, includeImage: !embedded,
                        editingID: textInput?.originalID, stylePreview: textPreview)
         context.restoreGState()
+        drawTextGuide(in: context, viewport: viewport)
         if embedded, let overlay = superview as? SelectionOverlayView {
             overlay.drawSelectionHandles(in: bounds)
-        }
-        if let textInput {
-            let border = NSBezierPath(rect: textInput.frame.insetBy(dx: 0.5, dy: 0.5))
-            border.setLineDash([4, 3], count: 2, phase: 0)
-            NSColor(cgColor: textInput.style.color)?.setStroke()
-            border.stroke()
         }
     }
 

@@ -443,10 +443,7 @@ final class SelectionOverlayView: NSView {
             dirtyRect.fill(using: .copy)
             NSColor.black.withAlphaComponent(0.01).setFill()
             selection.fill(using: .copy)
-            NSColor.white.setStroke()
-            let path = NSBezierPath(rect: selection)
-            path.lineWidth = 2
-            path.stroke()
+            drawSelectionBorder(in: selection)
             return
         }
         if let previewImage {
@@ -562,11 +559,7 @@ final class SelectionOverlayView: NSView {
         NSBezierPath(rect: selection).addClip()
         NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
         NSGraphicsContext.restoreGraphicsState()
-        NSColor.white.setStroke()
-        let path = NSBezierPath(rect: selection)
-        path.lineWidth = 2
-        path.stroke()
-        drawSelectionHandles(in: selection)
+        drawSelectionBorder(in: selection)
     }
 
     static func shortcutHintLayout(text: String,
@@ -617,9 +610,44 @@ final class SelectionOverlayView: NSView {
     private var adjustment: SelectionSize.Adjustment?
     var adjustingSelection: Bool { applyingSize || adjustment != nil }
 
+    private func drawSelectionBorder(in rect: CGRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        sizeControl.drawOutline(in: rect, context: context)
+        guard showsRegionToolbar, selectedPixels != nil else { return }
+        sizeControl.drawHandles(in: rect, context: context)
+    }
+
+    // The overlay already painted the corners below the canvas. Repaint
+    // over committed marks, never over a moving preview or a control ring.
     func drawSelectionHandles(in rect: CGRect) {
-        guard showsRegionToolbar, selectedPixels != nil, let context = NSGraphicsContext.current?.cgContext else { return }
-        sizeControl.drawHandles(in: rect, context: context) { annotationHandle(at: $0, in: rect) }
+        guard showsRegionToolbar, selectedPixels != nil, let canvas, !canvas.drawing,
+              let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if let document = canvas.document, let selected = document.markup.selected,
+           !document.markup.marks[selected].hiddenByCrop(document.size), let viewport = canvas.viewport {
+            // Protect the full six-point hit area plus the fringe of an
+            // antialiased device pixel, independent of the annotation style.
+            let hitRadius: CGFloat = 6
+            let pixel = context.convertToUserSpace(CGSize(width: 1, height: 1))
+            let radius = hitRadius + hypot(pixel.width, pixel.height)
+            let visible = rect.intersection(viewport.frame)
+            context.clip(to: rect)
+            for (point, _) in document.markup.marks[selected].handles {
+                let center = CGPoint(x: viewport.frame.minX + point.x * viewport.scale,
+                                     y: viewport.frame.maxY - point.y * viewport.scale)
+                let dx = max(0, visible.minX - center.x, center.x - visible.maxX)
+                let dy = max(0, visible.minY - center.y, center.y - visible.maxY)
+                guard hypot(dx, dy) < hitRadius else { continue }
+                let disk = CGRect(origin: center, size: .zero).insetBy(dx: -radius, dy: -radius)
+                guard disk.intersects(rect), !rect.insetBy(dx: 2, dy: 2).contains(disk) else { continue }
+                // Intersect holes one at a time so overlapping circles stay excluded.
+                context.addRect(rect)
+                context.addEllipse(in: disk)
+                context.clip(using: .evenOdd)
+            }
+        }
+        sizeControl.drawHandles(in: rect, context: context)
     }
 
     private func annotationHandle(at point: CGPoint, in rect: CGRect) -> Bool {
