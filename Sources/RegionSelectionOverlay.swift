@@ -113,8 +113,8 @@ final class SelectionOverlayView: NSView {
     private(set) var canvas: EditorCanvas?
     var selectedPixels: CGRect? {
         didSet {
-            if let selectedPixels {
-                sizeControl.show(selectedPixels.size, newSelection: !adjustingSelection)
+            if selectedPixels != nil, let selection {
+                sizeControl.show(selection.size, newSelection: !adjustingSelection)
                 if showsRegionToolbar { updateToolbar() }
             }
         }
@@ -181,13 +181,13 @@ final class SelectionOverlayView: NSView {
         return true
     }
 
-    private func commitSize(_ axis: SelectionSize.Axis, value: Int) {
-        guard let pixels = selectedPixels, showsRegionToolbar, !adjustingSelection, !waitingForPin,
-              let next = sizeControl.state.resizing(pixels, axis: axis, value: value, image: imageSize),
-              next != pixels else { return }
+    private func commitSize(_ axis: SelectionSize.Axis, value: CGFloat) {
+        guard selectedPixels != nil, let selection, showsRegionToolbar, !adjustingSelection, !waitingForPin,
+              let next = sizeControl.state.resizing(selection, axis: axis, value: value, in: bounds),
+              next != selection, SelectionSize.pixels(for: next, in: bounds, image: imageSize) != nil else { return }
         applyingSize = true
         defer { applyingSize = false }
-        onAdjustSelection?(SelectionSize.points(for: next, in: bounds, image: imageSize), .committed)
+        onAdjustSelection?(next, .committed)
     }
 
     /// Freeze after startup checks. Keep the primary controls and the original

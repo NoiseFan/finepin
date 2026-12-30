@@ -164,7 +164,7 @@ struct RestoreSelectionSmoke {
               let width = control.subviews.compactMap({ $0 as? NSTextField }).first(where: {
                   $0.accessibilityIdentifier() == "selection.width"
               }) else { throw Failure(line: #line) }
-        width.stringValue = "360"
+        width.stringValue = "180"
         control.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: width))
         let c = CGRect(x: moved.minX, y: moved.minY, width: 180, height: 170)
         try check(size.selection == c)

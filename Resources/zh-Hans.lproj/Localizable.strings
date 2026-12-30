@@ -73,8 +73,8 @@
 "shape.width.drag" = "向右或向下拖动可调大，向左或向上拖动可调小。";
 "toolbar.fontSize" = "字号";
 "toolbar.fontSize.drag" = "向右或向下拖动增大字号，向左或向上拖动减小字号。";
-"selection.width" = "选区宽度（像素）";
-"selection.height" = "选区高度（像素）";
+"selection.width" = "选区宽度（pt）";
+"selection.height" = "选区高度（pt）";
 "selection.lock" = "锁定宽高比";
 "selection.unlock" = "解锁宽高比";
-"selection.invalid" = "请输入正整数。";
+"selection.invalid" = "宽度和高度均不得小于 0.01 pt。";

@@ -108,14 +108,15 @@ struct ScrollRegionSmoke {
             return panel.subviews.compactMap { $0 as? NSTextField }.first?.stringValue
         }
 
-        init(_ directory: URL, scrollable: Bool = true, snapshot: CGImage? = nil) {
+        init(_ directory: URL, scrollable: Bool = true, snapshot: CGImage? = nil,
+             onOutput: @escaping (ShotToolbarOutput) -> Void = { _ in preconditionFailure() }) {
             self.directory = directory
             view = SelectionOverlayView(image: snapshot ?? page(width: 1920, height: 1200), displayID: 42,
                                         onPointerDown: { _, _ in preconditionFailure() },
                                         onPointerMove: { _ in preconditionFailure() },
                                         onPointerUp: { _, _ in preconditionFailure() },
                                         onShiftChanged: { _ in }, onZoomIn: {}, onZoomOut: {}, onCopyColor: {},
-                                        onOutput: { _ in preconditionFailure() }, onFullScreen: { _ in },
+                                        onOutput: onOutput, onFullScreen: { _ in },
                                         onRestore: { _ in }, onCancel: { preconditionFailure() })
             view.frame = screen
             view.pixelScale = 2
@@ -271,7 +272,8 @@ struct ScrollRegionSmoke {
         h.select(region)
         h.size.toggleLock()
         let lock = h.size.state.lockedSize
-        precondition(lock == CGSize(width: 240, height: 240))
+        precondition(lock == CGSize(width: 120, height: 120))
+        precondition(h.view.selectedPixels?.size == CGSize(width: 240, height: 240))
         h.entry!.performClick(nil)
         precondition(h.checks.suffix(3) == ["access", "mode", "adapters"])
         h.assertLayout()
@@ -667,6 +669,7 @@ struct ScrollRegionSmoke {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try checkSelectionOutline(directory)
+        try await checkPointEditing(directory)
         try await checkEntry(directory)
         try await checkInput(directory)
         try await checkAutomatic(directory)
