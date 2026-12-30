@@ -18,6 +18,11 @@ final class ShapeStyleAlbum {
     private var swatches: [NSButton] { panel.subviews.compactMap { $0 as? NSButton } }
     private var hint: NSView? { host.subviews.first { $0 !== bar && $0 !== panel } }
 
+    private func fail(_ message: String) -> Never {
+        FileHandle.standardError.write(Data("FAIL style panel: \(message)\n".utf8))
+        exit(EXIT_FAILURE)
+    }
+
     static func main() throws {
         let album = ShapeStyleAlbum()
         album.host.addSubview(album.bar)
@@ -43,8 +48,13 @@ final class ShapeStyleAlbum {
         panel.placeCompact(beside: bar.frame, anchorX: anchor, in: host.bounds)
         let mosaic = tool == .mosaic
         precondition(panel.intrinsicContentSize == CGSize(width: mosaic ? 46 : 156, height: 46))
-        precondition(panel.frame.height == 52 && host.bounds.contains(panel.frame))
-        precondition(panel.frame.maxY == bar.frame.minY - 7 || panel.frame.minY == bar.frame.maxY + 7)
+        let above = panel.frame.minY > bar.frame.maxY
+        let offset: CGFloat = mosaic ? 23 : (above ? 28 : 25)
+        let expectedX = max(host.bounds.minX, min(anchor - offset, host.bounds.maxX - (mosaic ? 46 : 160)))
+        guard panel.frame.size == CGSize(width: mosaic ? 46 : 160, height: 52),
+              host.bounds.contains(panel.frame), panel.frame.minX == expectedX,
+              panel.frame.maxY == bar.frame.minY - 7 || panel.frame.minY == bar.frame.maxY + (mosaic ? 7 : 3)
+        else { fail("wrong \(tool) frame \(panel.frame) for anchor \(anchor)") }
         precondition(dial.frame.size == CGSize(width: 37, height: 33))
         precondition(dial.frame.midX == (mosaic ? 23 : 28.5))
         precondition(swatches.filter { !$0.isHidden }.count == (mosaic ? 0 : 8))
@@ -62,6 +72,11 @@ final class ShapeStyleAlbum {
                         let anchor = x + bar.centerX(for: tool)!
                         let top = panel.frame.minY > bar.frame.maxY
                         let pixels = try render()
+                        let midY = panel.frame.minY + (top ? 29 : 23)
+                        let sampleY = pixels.height - 1 - Int(midY * scale)
+                        let filled = (0..<pixels.width).filter { pixel(pixels, $0, sampleY) >> 16 < 112 }
+                        guard filled.first == Int(panel.frame.minX * scale),
+                              filled.last == Int(panel.frame.maxX * scale) - 1 else { fail("capsule width \(tool)") }
                         // Sample the interior and measure the center of the entire visible base,
                         // allowing a pixel for antialiasing at each triangular edge.
                         let tip = top ? panel.frame.minY + 4.5 : panel.frame.maxY - 4.5
@@ -229,7 +244,7 @@ final class ShapeStyleAlbum {
                 selected = ShapeStyle(rgb: rgb, width: 4)
                 update()
                 let custom = !presets.contains(rgb)
-                let base: CGFloat = compact ? 156 : 334
+                let base: CGFloat = compact ? 160 : 334
                 precondition(control.frame.width == base + (custom ? 22 : 0))
                 let positions = buttons.map(\.frame)
                 let marker = control.subviews.first { $0.accessibilityIdentifier() == "rectangle.currentColor" }
@@ -273,7 +288,7 @@ final class ShapeStyleAlbum {
                 precondition(selected == ShapeStyle(rgb: presets[index], width: 5))
                 update()
                 precondition(control.frame.width == base && buttons.map(\.frame) == positions)
-                if compact { precondition(control.frame.minX + 28.5 == anchor) }
+                if compact && control.frame.minX + 25 != anchor { fail("anchor moved when changing color") }
                 try checkSelection()
             }
             control.removeFromSuperview()
@@ -380,10 +395,67 @@ private extension ShapeStyleAlbum {
             }
             NSGraphicsContext.restoreGraphicsState()
             context.restoreGState()
+            // The button has already drawn its template. AppKit may also
+            // expose an internal image view after layout.
+            if view is NSButton { return }
             for child in view.subviews where !child.isHidden { paint(child) }
         }
         for view in host.subviews where !view.isHidden { paint(view) }
+        if !bar.isHidden { checkIconOpacity(in: context) }
         return context
+    }
+
+    // Rasterize each SVG independently on clear pixels, then predict one
+    // source-over pass. This covers partial fills and antialiased edges.
+    func checkIconOpacity(in result: CGContext) {
+        let fills = ["tool.mosaic": 0.32, "output.editor": 0.23, "scroll": 0.28, "output.copy": 0.28]
+        let side = Int(24 * scale)
+        let background = [43, 47, 53]
+        guard let pixels = result.data?.assumingMemoryBound(to: UInt8.self),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { fail("missing bitmap or color space") }
+        for button in bar.subviews.compactMap({ $0 as? NSButton }) where !button.isHidden {
+            let id = button.accessibilityIdentifier()
+            guard let image = button.image, image.isTemplate,
+                  let tint = button.contentTintColor?.usingColorSpace(.sRGB), tint.alphaComponent == 1 else {
+                fail("\(id) needs a template and an opaque tint")
+            }
+            guard let mask = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                       bytesPerRow: side * 4, space: space,
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let alpha = mask.data?.assumingMemoryBound(to: UInt8.self) else { fail("\(id) mask unavailable") }
+            mask.scaleBy(x: scale, y: scale)
+            let slot = CGRect(x: 0, y: 0, width: 24, height: 24)
+            mask.clear(slot)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: mask, flipped: false)
+            image.draw(in: slot)
+            NSGraphicsContext.restoreGraphicsState()
+            let foreground = [tint.redComponent, tint.greenComponent, tint.blueComponent].map { Int(($0 * 255).rounded()) }
+            let frame = host.convert(button.bounds, from: button)
+            guard host.bounds.contains(frame), frame.width >= 24, frame.height >= 24 else { fail("\(id) clipped") }
+            let left = Int((frame.midX - 12) * scale)
+            let top = Int((host.bounds.height - frame.midY - 12) * scale)
+            let fill = fills[id].map { Int(($0 * 255).rounded()) }
+            var fillPixels = 0
+            var edges = 0
+            for y in 0..<side {
+                for x in 0..<side {
+                    let a = Int(alpha[y * mask.bytesPerRow + x * 4 + 3])
+                    if let fill, abs(a - fill) <= 1 { fillPixels += 1 }
+                    if a > 0 && a < 255 { edges += 1 }
+                    let i = (top + y) * result.bytesPerRow + (left + x) * 4
+                    for channel in 0..<3 {
+                        let expected = (foreground[channel] * a + background[channel] * (255 - a) + 127) / 255
+                        let actual = Int(pixels[i + channel])
+                        guard abs(actual - expected) <= 2 else {
+                            fail("\(id) at \(x),\(y) alpha=\(a), channel=\(channel), expected=\(expected), actual=\(actual)")
+                        }
+                    }
+                }
+            }
+            guard edges > 0 else { fail("\(id) missing antialiasing") }
+            if let fill, fillPixels < 8 { fail("\(id) expected alpha \(fill), found only \(fillPixels) pixels") }
+        }
     }
 
     func save(_ context: CGContext, _ name: String) throws {
