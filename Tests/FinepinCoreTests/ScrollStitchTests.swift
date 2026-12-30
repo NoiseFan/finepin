@@ -365,4 +365,50 @@ struct ScrollStitchTests {
             try await check(snapshot, equals: page(height: 144 + offset, header: 24, footer: 24))
         }
     }
+
+    @Test(arguments: [96, 118])
+    func twoMatchingFooterRowsCannotVetoUniqueBodyMotion(reverseShift: Int) async throws {
+        // Both variants have 75 unique overlapping body rows. Two equal
+        // colors at a possible reverse seam are insufficient evidence.
+        func image(height: Int = 144, offset: Int = 0) -> CGImage {
+            page(height: height, offset: offset, header: 24, footer: 24) { y, row in
+                let footer = height - 24
+                if reverseShift == 96 && (footer..<(footer + 2)).contains(y) {
+                    row.initialize(repeating: 0xFFAA0000 + UInt32(y - footer))
+                }
+                if reverseShift == 118 && offset == 0 && (24...25).contains(y) {
+                    row.initialize(repeating: 0xFF00BB02 - UInt32(y - 24))
+                }
+            }
+        }
+        let original = try await accept(image())
+        let advanced = try await accept(image(offset: 21), after: original)
+        try await check(advanced, equals: image(height: 165))
+        try await check(original, equals: image())
+    }
+
+    @Test func eightRowsWithOnlyOneMovingPairAreWeakEvidence() async throws {
+        func image(height: Int = 144, offset: Int = 0) -> CGImage {
+            page(height: height, offset: offset, header: 24, footer: 24) { y, row in
+                let footer = height - 24
+                let line = y >= footer ? y - footer : y - 24 + offset
+                guard y >= 24, (0..<8).contains(line) else { return }
+                // The second band is solid. Matching all eight rows
+                // still cannot confirm a reverse shift.
+                row.initialize(repeating: 0xFFAA0000 + UInt32(min(line, 2)))
+            }
+        }
+        let first = try await accept(image())
+        let next = try await accept(image(offset: 21), after: first)
+        try await check(next, equals: image(height: 165))
+    }
+
+    @Test func eightDistinctRowsStillExposeReverseAmbiguity() async throws {
+        func image(_ offset: Int) -> CGImage {
+            page { y, row in row.initialize(repeating: 0xFFAA0000 + UInt32((y + offset) % 143)) }
+        }
+        // Seven rows down would look plausible, but eight distinct rows
+        // also agree with an upward step of 136.
+        try await checkReverse(image(136), image(0))
+    }
 }
