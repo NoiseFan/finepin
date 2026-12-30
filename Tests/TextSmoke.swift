@@ -195,14 +195,14 @@ extension RegionToolbarSmoke {
         guard canvas.document?.canRedo == true, canvas.textInput == nil, canvas.document!.markup.marks.isEmpty else {
             throw Failure("undo must remove the entire draft")
         }
-        buttons[4].performClick(nil)
+        buttons.first { $0.accessibilityIdentifier() == "redo" }!.performClick(nil)
         try clickTextCanvas(canvas, at: CGPoint(x: 30, y: 22), count: 2)
         guard let edit = canvas.textInput, edit.string == multiline else { throw Failure("double-click did not reopen") }
         try press(0, "a", in: edit)
         try press(7, "x", in: edit)
         edit.cancelOperation(nil)
         guard canvas.document!.markup.marks.isEmpty else { throw Failure("cleared reedit must delete") }
-        buttons[3].performClick(nil)
+        buttons.first { $0.accessibilityIdentifier() == "undo" }!.performClick(nil)
         guard canvas.document!.markup.marks.first?.text?.content == multiline else { throw Failure("undo clear lost text") }
         let before = try canvas.document!.markup.history().undoCount
         canvas.styleTracking(true)
@@ -211,7 +211,7 @@ extension RegionToolbarSmoke {
         canvas.styleTracking(false)
         guard try canvas.document!.markup.history().undoCount == before + 1,
               canvas.document!.markup.marks[0].style.width == 42 else { throw Failure("continuous size wrote multiple steps") }
-        buttons[3].performClick(nil)
+        buttons.first { $0.accessibilityIdentifier() == "undo" }!.performClick(nil)
         guard canvas.document!.markup.marks[0].style.width == 24 else { throw Failure("undo size removed text") }
         canvas.deleteSelection()
         guard canvas.document!.markup.marks.isEmpty else { throw Failure("Delete did not remove selected text") }

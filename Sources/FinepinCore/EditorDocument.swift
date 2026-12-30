@@ -7,12 +7,16 @@ struct EditorSource {
     let imageSize: AnnotationHandoff.PixelSize
     let selection: AnnotationHandoff.PixelRect
     let crop: CGImage
+    let mosaic: MosaicSource
     let markup: ShapeMarkup
     let scale: CGFloat
     let draft: PendingText?
 
     init(sessionID: UUID, image: CGImage, selection: CGRect? = nil,
-         markup: ShapeMarkup = ShapeMarkup(), scale: CGFloat = 1, draft: PendingText? = nil) throws {
+         markup: ShapeMarkup = ShapeMarkup(), scale: CGFloat = 1, draft: PendingText? = nil,
+         mosaic: MosaicSource? = nil) throws {
+        guard mosaic == nil || mosaic?.image === image else { throw AnnotationHandoff.ValidationError.invalidImageSize }
+        self.mosaic = mosaic ?? MosaicSource(image: image)
         guard scale.isFinite, scale > 0 else { throw AnnotationHandoff.ValidationError.invalidImageSize }
         self.scale = scale
         self.draft = draft
@@ -45,7 +49,9 @@ struct EditorSource {
 /// Both surfaces draw in crop pixels. The selection controls and gesture
 /// preview are deliberately separate from the committed export path.
 struct EditorDocument {
-    let image: CGImage
+    private(set) var image: CGImage
+    let mosaic: MosaicSource
+    private(set) var offset: CGPoint
     let handoff: AnnotationHandoff?
     let scale: CGFloat
     var markup: ShapeMarkup
@@ -53,22 +59,36 @@ struct EditorDocument {
     var canRedo: Bool { markup.canRedo }
     var size: CGSize { CGSize(width: image.width, height: image.height) }
 
-    init(crop: CGImage, scale: CGFloat = 1) {
+    init(crop: CGImage, scale: CGFloat = 1, mosaic: MosaicSource? = nil, offset: CGPoint = .zero) {
+        self.mosaic = mosaic ?? MosaicSource(image: crop)
+        self.offset = offset
         self.scale = scale
         image = crop
         handoff = nil
         markup = ShapeMarkup()
     }
 
+    mutating func recrop(to rect: CGRect) -> Bool {
+        let full = CGRect(x: 0, y: 0, width: mosaic.image.width, height: mosaic.image.height)
+        guard full.contains(rect), rect == rect.integral, !rect.isEmpty,
+              let next = mosaic.image.cropping(to: rect) else { return false }
+        markup.translateOrigin(by: CGSize(width: offset.x - rect.minX, height: offset.y - rect.minY))
+        image = next
+        offset = rect.origin
+        return true
+    }
+
     init(source: EditorSource, accepted handoff: AnnotationHandoff) throws {
         guard source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
-              source.selection == handoff.selection, [.rectangle, .arrow, .text].contains(handoff.style.tool),
+              source.selection == handoff.selection, [.rectangle, .arrow, .text, .mosaic].contains(handoff.style.tool),
               handoff.draft == (try source.draft?.payload()) else {
             throw AnnotationHandoff.ValidationError.invalidHistory
         }
         self.handoff = handoff
         scale = source.scale
         image = source.crop
+        mosaic = source.mosaic
+        offset = CGPoint(x: source.selection.x, y: source.selection.y)
         markup = try ShapeMarkup(history: handoff.history, tint: handoff.style.colorHex)
         guard markup.tool == handoff.style.tool,
               markup.tool != .text || Double(markup.style.width) == handoff.style.fontSize else {
@@ -84,42 +104,58 @@ struct EditorDocument {
     mutating func undo() { markup.undo() }
     mutating func redo() { markup.redo() }
 
+    @discardableResult
     func draw(in context: CGContext, gesture: ShapeGesture? = nil, selectionScale: CGFloat? = nil,
-              includeImage: Bool = true, editingID: UUID? = nil, stylePreview: ShapeStyle? = nil) {
+              includeImage: Bool = true, editingID: UUID? = nil, stylePreview: ShapeStyle? = nil) -> Bool {
+        var success = true
         context.saveGState()
         defer { context.restoreGState() }
         let bounds = CGRect(origin: .zero, size: size)
         context.clip(to: bounds)
-        if includeImage { context.draw(image, in: bounds) }
+        // Only a new stroke can be painted over the complete committed stack.
+        // Exports, in-place edits, and drafts must replay the actual layers.
+        let usePreview = gesture?.target == .create && editingID == nil && stylePreview == nil
+            && markup.hasMosaic
+        let committed = usePreview ? mosaic.committedPreview(for: self) : nil
+        if let committed {
+            context.draw(committed, in: bounds)
+        } else if includeImage {
+            context.draw(image, in: bounds)
+        }
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
         func drawMark(_ mark: ShapeMark) {
             context.setStrokeColor(mark.style.color)
             context.setLineWidth(CGFloat(mark.style.width))
             switch mark.geometry {
+            case .mosaic(let rect):
+                if !mosaic.draw(rect: rect, block: mark.style.width, offset: offset, in: context) { success = false }
             case .text(let text):
                 if editingID != text.id { text.layout(style: mark.style).draw(at: text.origin, in: context) }
             case .rectangle(let rect): context.stroke(rect)
             case .arrow(let arrow): arrow.stroke(in: context)
             }
         }
-        for (index, mark) in markup.marks.enumerated() {
-            if index == markup.selected, let text = mark.text, let stylePreview {
-                drawMark(ShapeMark(text: text, style: stylePreview))
-            } else if gesture?.target.index == index, let preview = gesture?.preview { drawMark(preview) }
-            else { drawMark(mark) }
+        if committed == nil {
+            for (index, mark) in markup.marks.enumerated() {
+                if index == markup.selected, let text = mark.text, let stylePreview {
+                    drawMark(ShapeMark(text: text, style: stylePreview))
+                } else if gesture?.target.index == index, let preview = gesture?.preview { drawMark(preview) }
+                else { drawMark(mark) }
+            }
         }
         if gesture?.target == .create, let preview = gesture?.preview { drawMark(preview) }
         if let scale = selectionScale, let index = markup.selected {
             let selected = gesture?.preview ?? markup.marks[index]
+            if selected.hiddenByCrop(size) { return success }
             if let text = selected.text {
-                if editingID != nil { return }
+                if editingID != nil { return success }
                 let style = stylePreview ?? selected.style
                 context.setLineWidth(1 / scale)
                 context.setLineDash(phase: 0, lengths: [4 / scale, 3 / scale])
                 context.setStrokeColor(style.color)
                 context.stroke(text.bounds(style: style))
-                return
+                return success
             }
             if let rect = selected.rect {
                 context.setLineWidth(1 / scale)
@@ -141,6 +177,7 @@ struct EditorDocument {
                 context.strokeEllipse(in: circle)
             }
         }
+        return success
     }
 
     func renderedImage() -> CGImage? {
@@ -148,7 +185,7 @@ struct EditorDocument {
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        draw(in: context)
+        guard draw(in: context) else { return nil }
         return context.makeImage()
     }
 }
