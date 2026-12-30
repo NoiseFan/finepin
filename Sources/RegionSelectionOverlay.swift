@@ -463,9 +463,7 @@ final class SelectionOverlayView: NSView {
         let path = NSBezierPath(rect: selection)
         path.lineWidth = 2
         path.stroke()
-        if canvas != nil {
-            drawSelectionHandles(in: selection)
-        }
+        drawSelectionHandles(in: selection)
     }
 
     static func shortcutHintLayout(text: String,
@@ -510,29 +508,12 @@ final class SelectionOverlayView: NSView {
     // Both field edits and handle drags preserve an existing annotation canvas.
     var onAdjustSelection: ((CGRect) -> Void)?
     private var applyingSize = false
-    private var adjustment: (selection: CGRect, pixels: CGRect, start: CGPoint, handle: RectangleHandle?)?
+    private var adjustment: SelectionSize.Adjustment?
     var adjustingSelection: Bool { applyingSize || adjustment != nil }
 
-    private func selectionHandle(at point: CGPoint) -> RectangleHandle? {
-        guard let selection, canvas != nil, !isSelectionSizeDisabled else { return nil }
-        func distance(_ handle: RectangleHandle) -> CGFloat {
-            let center = handle.point(in: selection)
-            return hypot(center.x - point.x, center.y - point.y)
-        }
-        return RectangleHandle.allCases.filter { distance($0) <= 6 }.min { distance($0) < distance($1) }
-    }
-
     func drawSelectionHandles(in rect: CGRect) {
-        guard !isSelectionSizeDisabled else { return }
-        NSColor.white.setFill()
-        NSColor.black.withAlphaComponent(0.6).setStroke()
-        for handle in RectangleHandle.allCases {
-            let center = handle.point(in: rect)
-            if annotationHandle(at: center, in: rect) { continue }
-            let circle = NSBezierPath(ovalIn: CGRect(origin: center, size: .zero).insetBy(dx: -4, dy: -4))
-            circle.fill()
-            circle.stroke()
-        }
+        guard showsRegionToolbar, selectedPixels != nil, let context = NSGraphicsContext.current?.cgContext else { return }
+        sizeControl.drawHandles(in: rect, context: context) { annotationHandle(at: $0, in: rect) }
     }
 
     private func annotationHandle(at point: CGPoint, in rect: CGRect) -> Bool {
@@ -547,29 +528,15 @@ final class SelectionOverlayView: NSView {
         let hit = super.hitTest(point)
         if waitingForPin { return hit == nil ? nil : self }
         let local = convert(point, from: superview)
-        guard let canvas, hit === canvas, let selection, selectionHandle(at: local) != nil else { return hit }
+        guard let canvas, hit === canvas, let selection, showsRegionToolbar,
+              sizeControl.state.handle(at: local, in: selection) != nil else { return hit }
         return annotationHandle(at: local, in: selection) ? canvas : self
     }
 
     private func adjust(to point: CGPoint) {
-        guard let adjustment else { return }
-        let rect = adjustment.selection
-        let dx = point.x - adjustment.start.x
-        let dy = point.y - adjustment.start.y
-        if let handle = adjustment.handle {
-            let unit = handle.point(in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            let delta = CGSize(width: dx * imageSize.width / bounds.width, height: dy * imageSize.height / bounds.height)
-            if let pixels = sizeControl.state.dragging(adjustment.pixels, handle: unit, delta: delta, image: imageSize) {
-                onAdjustSelection?(SelectionSize.points(for: pixels, in: bounds, image: imageSize))
-                return
-            }
-            let next = handle.resized(rect, delta: CGSize(width: dx, height: dy), constrained: false, allowFlip: false)
-            onAdjustSelection?(next.intersection(bounds))
-        } else {
-            let x = min(bounds.maxX - rect.maxX, max(bounds.minX - rect.minX, dx))
-            let y = min(bounds.maxY - rect.maxY, max(bounds.minY - rect.minY, dy))
-            onAdjustSelection?(rect.offsetBy(dx: x, dy: y))
-        }
+        guard let adjustment,
+              let next = sizeControl.state.adjusted(adjustment, to: point, in: bounds, image: imageSize) else { return }
+        onAdjustSelection?(next)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -580,12 +547,11 @@ final class SelectionOverlayView: NSView {
         }
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
-        if let canvas, let selection, let selectedPixels, showsRegionToolbar {
-            let handle = selectionHandle(at: point)
-            if handle != nil || (!canvas.toolActive && selection.contains(point)) {
-                adjustment = (selection, selectedPixels, point, handle)
-                return
-            }
+        if showsRegionToolbar, let selection,
+           let drag = sizeControl.state.adjustment(at: point, selection: selection, pixels: selectedPixels,
+                                                   toolActive: canvas?.toolActive == true) {
+            adjustment = drag
+            return
         }
         onPointerDown(point, event.modifierFlags.contains(.shift))
     }
@@ -601,7 +567,7 @@ final class SelectionOverlayView: NSView {
         if adjustingSelection {
             adjust(to: convert(event.locationInWindow, from: nil))
             adjustment = nil
-            window?.makeFirstResponder(canvas)
+            window?.makeFirstResponder(canvas ?? self)
             return
         }
         onPointerUp(convert(event.locationInWindow, from: nil), event.modifierFlags.contains(.shift))
@@ -639,7 +605,7 @@ final class SelectionOverlayView: NSView {
             if event.keyCode == 53 {
                 onAdjustSelection?(adjustment.selection)
                 self.adjustment = nil
-                window?.makeFirstResponder(canvas)
+                window?.makeFirstResponder(canvas ?? self)
             }
             return
         }

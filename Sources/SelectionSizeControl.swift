@@ -89,6 +89,21 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
         return isDisabled || hit === unit ? self : hit
     }
 
+    func drawHandles(in rect: CGRect, context: CGContext, obscured: (CGPoint) -> Bool = { _ in false }) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.setStrokeColor(gray: 0, alpha: 0.6)
+        context.setLineWidth(1)
+        for handle in state.handles {
+            let center = handle.point(in: rect)
+            if obscured(center) { continue }
+            let circle = CGRect(origin: center, size: .zero).insetBy(dx: -4, dy: -4)
+            context.fillEllipse(in: circle)
+            context.strokeEllipse(in: circle)
+        }
+    }
+
     // Swallow clicks in the static label and gaps instead of starting a drag.
     override func mouseDown(with event: NSEvent) {}
     override func mouseDragged(with event: NSEvent) {}

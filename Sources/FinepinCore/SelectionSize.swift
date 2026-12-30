@@ -22,6 +22,56 @@ struct SelectionSize {
         return value
     }
 
+    struct Adjustment {
+        let selection: CGRect
+        let pixels: CGRect
+        let start: CGPoint
+        let handle: RectangleHandle?
+    }
+
+    var handles: [RectangleHandle] { frozenPoints == nil ? RectangleHandle.allCases : [] }
+
+    func handle(at point: CGPoint, in selection: CGRect) -> RectangleHandle? {
+        func distance(_ handle: RectangleHandle) -> CGFloat {
+            let center = handle.point(in: selection)
+            return hypot(center.x - point.x, center.y - point.y)
+        }
+        return handles.filter { distance($0) <= 6 }.min { distance($0) < distance($1) }
+    }
+
+    // A finalized region can be adjusted before the first annotation exists.
+    // An active drawing tool still owns the interior. The window picker gets
+    // all other starts, including a new drag outside the existing selection.
+    func adjustment(at point: CGPoint, selection: CGRect, pixels: CGRect?, toolActive: Bool) -> Adjustment? {
+        guard frozenPoints == nil, let pixels else { return nil }
+        let handle = handle(at: point, in: selection)
+        guard handle != nil || (!toolActive && selection.contains(point)) else { return nil }
+        return Adjustment(selection: selection, pixels: pixels, start: point, handle: handle)
+    }
+
+    func adjusted(_ adjustment: Adjustment, to point: CGPoint, in bounds: CGRect, image: CGSize) -> CGRect? {
+        guard frozenPoints == nil, !bounds.isEmpty else { return nil }
+        if point == adjustment.start { return adjustment.selection }
+        let dx = point.x - adjustment.start.x
+        let dy = point.y - adjustment.start.y
+        let delta = CGSize(width: dx * image.width / bounds.width, height: dy * image.height / bounds.height)
+        let pixels = adjustment.pixels
+        if let handle = adjustment.handle {
+            let unit = handle.point(in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            if let resized = dragging(pixels, handle: unit, delta: delta, image: image) {
+                return Self.points(for: resized, in: bounds, image: image)
+            }
+            let next = handle.resized(adjustment.selection, delta: CGSize(width: dx, height: dy),
+                                      constrained: false, allowFlip: false)
+            return next.intersection(bounds)
+        }
+        // Translate by integral source pixels so fractional display scales
+        // cannot change either dimension while moving a locked selection.
+        let x = min(image.width - pixels.maxX, max(-pixels.minX, delta.width.rounded()))
+        let y = min(image.height - pixels.maxY, max(-pixels.minY, -delta.height.rounded()))
+        return Self.points(for: pixels.offsetBy(dx: x, dy: y), in: bounds, image: image)
+    }
+
     /// The image origin is at the top left. Keep the lower left stationary
     /// until moving the crop is necessary to fit the requested dimensions.
     func resizing(_ pixels: CGRect, axis: Axis, value: Int, image: CGSize) -> CGRect? {
