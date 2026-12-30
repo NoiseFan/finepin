@@ -428,7 +428,13 @@ final class SelectionOverlayView: NSView {
         if pinMode == .live, !pinNotice.isHidden {
             if !sizeControl.isHidden { obstacles.append(sizeControl.frame) }
             let width = min(visibleBounds.width - 20, pinNotice.intrinsicContentSize.width + 18)
-            pinNotice.frame = PinPlacement.noticeFrame(width: width, in: visibleBounds, avoiding: obstacles)
+            // The shared style hint is a sibling and can appear between layout passes.
+            let placeNotice: (CGRect?) -> Void = { [weak pinNotice, obstacles] hint in
+                let blocked = hint.map { obstacles + [$0] } ?? obstacles
+                pinNotice?.frame = PinPlacement.noticeFrame(width: width, in: visibleBounds, avoiding: blocked)
+            }
+            styles.onHintFrameChange = placeNotice
+            placeNotice(styles.visibleHintFrame)
             obstacles.append(pinNotice.frame)
         }
         if let label = scrollMessage {

@@ -12,6 +12,8 @@ final class ShapeStyleControls: NSView {
     private let slider = ShapeSizeSlider(value: log(4.0), minValue: 0, maxValue: log(9999.0), target: nil, action: nil)
     private let dial = WidthDial()
     private let hint = StyleHint()
+    var onHintFrameChange: ((CGRect?) -> Void)?
+    var visibleHintFrame: CGRect? { hint.superview == nil ? nil : hint.frame }
     private var visibleArea: CGRect?
     private var toolbarFrame = CGRect.zero
     private var pointsDown = false
@@ -202,10 +204,15 @@ final class ShapeStyleControls: NSView {
         hoveredColor = nil
         dial.cancelTracking()
         hint.removeFromSuperview()
+        onHintFrameChange?(nil)
     }
 
     private func updateHint() {
         guard !isHidden, let host = superview, let visible = visibleArea else { return }
+        let previous = visibleHintFrame
+        defer {
+            if previous != visibleHintFrame { onHintFrameChange?(visibleHintFrame) }
+        }
         if dial.showFeedback {
             hint.show(dial.help, anchor: frame.minX + dialCenter, avoiding: frame.union(toolbarFrame),
                       above: pointsDown, in: host, visible: visible)

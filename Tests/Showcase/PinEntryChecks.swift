@@ -92,6 +92,51 @@ extension ShotToolbarLayoutSmoke {
             precondition(pins == 2 && outputs.isEmpty)
             button("tool.rectangle").performClick(nil)
             try check("fullscreen-style")
+            func checkHover(_ name: String) throws {
+                guard let notice else { return }
+                func fail(_ reason: String) -> Never {
+                    FileHandle.standardError.write(Data("FAIL \(name) \(reason)\n".utf8))
+                    exit(EXIT_FAILURE)
+                }
+                guard let panel = view.subviews.compactMap({ $0 as? ShapeStyleControls }).first,
+                      let dial = panel.subviews.first(where: { $0.accessibilityIdentifier() == "rectangle.width" }),
+                      panel.frame.size == CGSize(width: 160, height: 52), dial.frame.midX == 28.5,
+                      panel.frame.minX + (panel.frame.minY > bar.frame.maxY ? 28 : 25) == bar.frame.minX + 26 else { fail("shared panel layout") }
+                let point = CGPoint(x: dial.bounds.midX, y: dial.bounds.midY)
+                let center = view.convert(point, from: dial)
+                let old = Set(view.subviews.map(ObjectIdentifier.init))
+                let rest = notice.frame
+                guard view.hitTest(center) === dial,
+                      let hover = NSEvent.mouseEvent(with: .mouseMoved, location: dial.convert(point, to: nil),
+                                                    modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                                    eventNumber: 0, clickCount: 1, pressure: 1) else { fail("dial hit") }
+                dial.mouseEntered(with: hover)
+                guard let hint = view.subviews.first(where: { !old.contains(ObjectIdentifier($0)) }) else { fail("no help") }
+                for phase in ["immediate", "relayout"] {
+                    if phase == "relayout" { view.layout(); bar.layout() }
+                    let blocked = [bar, pin, size, panel, hint].contains { notice.frame.intersects($0.frame) }
+                    let chips = panel.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+                    let hits = chips.filter {
+                        let mid = CGPoint(x: $0.bounds.midX, y: $0.bounds.midY)
+                        return view.hitTest(view.convert(mid, from: $0)) === $0
+                    }
+                    print("HOVER", name, phase, "help", hint.frame, "notice", notice.frame,
+                          "overlap", hint.frame.intersection(notice.frame), "colors", hits.count)
+                    let copy = button("output.copy")
+                    let copyCenter = view.convert(CGPoint(x: copy.bounds.midX, y: copy.bounds.midY), from: copy)
+                    guard !blocked, screen.contains(hint.frame), screen.contains(notice.frame),
+                          hits.count == 8, view.hitTest(center) === dial,
+                          view.hitTest(copyCenter) === copy,
+                          view.hitTest(CGPoint(x: pin.frame.midX, y: pin.frame.midY)) === pin,
+                          view.hitTest(CGPoint(x: hint.frame.midX, y: hint.frame.midY)) !== hint else {
+                        fail("overlap or lost hit during \(phase)")
+                    }
+                }
+                try renderPin(view, pin: pin, name: name)
+                dial.mouseExited(with: hover)
+                guard hint.superview == nil && notice.frame == rest else { fail("help failed to dismiss or notice did not return") }
+            }
+            try checkHover("fullscreen-hover")
             if let notice {
                 precondition(notice.frame.minY == screen.minY + 12 && notice.frame.minX >= size.frame.maxX + 8)
             }
@@ -116,6 +161,15 @@ extension ShotToolbarLayoutSmoke {
             select(CGRect(x: 0, y: 80, width: 1, height: 36))
             button("tool.rectangle").performClick(nil)
             try check("tiny-style")
+            if mode == .live {
+                for height: CGFloat in [110, 92] {
+                    select(CGRect(x: 80, y: 36, width: 452, height: height))
+                    button("tool.rectangle").performClick(nil)
+                    view.layout()
+                    bar.layout()
+                    try checkHover("height-\(Int(height))")
+                }
+            }
             select(screen)
             bar.layout()
             button("output.copy").performClick(nil)
