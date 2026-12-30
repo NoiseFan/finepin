@@ -20,7 +20,6 @@
 "capture.window.ready" = "窗口成图已就绪 · 回车复制 · ⌘S 保存 · ⌘O 打开 Finepin 编辑器";
 "editor.title" = "Finepin 编辑器";
 "editor.canvas" = "截图画布";
-"editor.hint" = "在图上拖动绘制矩形";
 "editor.output.failure" = "编辑内容已保留。你可以重试或继续编辑。";
 "editor.continue" = "继续编辑";
 "editor.open.failure" = "无法打开编辑器，已保留本次截图。";
@@ -45,3 +44,13 @@
 "toolbar.tool.regionHighlight" = "区域高亮";
 "toolbar.tool.text" = "文字";
 "toolbar.tool.number" = "编号";
+"rectangle.color.red" = "红色";
+"rectangle.color.orange" = "橙色";
+"rectangle.color.yellow" = "黄色";
+"rectangle.color.green" = "绿色";
+"rectangle.color.blue" = "蓝色";
+"rectangle.color.purple" = "紫色";
+"rectangle.color.black" = "黑色";
+"rectangle.color.white" = "白色";
+"rectangle.width" = "线宽";
+"rectangle.width.drag" = "向右或向下拖动可调大，向左或向上拖动可调小。";

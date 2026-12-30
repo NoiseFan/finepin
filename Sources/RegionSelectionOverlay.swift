@@ -51,13 +51,59 @@ final class SelectionOverlayView: NSView {
     private var magnifierSample: MagnifierSampler.Sample?
     private var magnifierPlacement: MagnifierPlacement?
     private lazy var regionToolbar = ShotToolbar(contents: .regionActions) { [weak self] action in
-        guard let self, self.showsRegionToolbar else { return }
-        switch action {
-        case .cancel: self.onCancel()
-        case .output(let output): self.onOutput(output)
-        default: assertionFailure("Unsupported region action: \(action)")
-        }
+        self?.handleRegionAction(action)
     }
+    private lazy var styles = RectangleStyleControls(compact: true) { [weak self] in self?.canvas?.setStyle($0) }
+    private(set) var canvas: EditorCanvas?
+    var selectedPixels: CGRect?
+
+    private func handleRegionAction(_ action: ShotToolbarAction) {
+        guard showsRegionToolbar, window?.attachedSheet == nil else { return }
+        switch action {
+        case .tool(.rectangle):
+            if let canvas {
+                canvas.toolActive.toggle()
+            } else {
+                guard let selectedPixels, let crop = image.cropping(to: selectedPixels) else { return }
+                let canvas = EditorCanvas()
+                canvas.embedded = true
+                canvas.document = EditorDocument(crop: crop)
+                canvas.onAction = { [weak self] in self?.handleRegionAction($0) }
+                canvas.onChange = { [weak self] in self?.updateToolbar() }
+                self.canvas = canvas
+                addSubview(canvas, positioned: .below, relativeTo: regionToolbar)
+                addSubview(styles)
+                needsLayout = true
+            }
+        case .undo:
+            canvas?.cancelStroke()
+            canvas?.document?.undo()
+        case .redo:
+            canvas?.cancelStroke()
+            canvas?.document?.redo()
+        case .cancel:
+            onCancel()
+            return
+        case .output(let output):
+            if canvas?.drawing != true { onOutput(output) }
+            return
+        default: return
+        }
+        window?.makeFirstResponder(canvas ?? self)
+        updateToolbar()
+    }
+
+    private func updateToolbar() {
+        let active = canvas?.toolActive == true
+        let markup = canvas?.document?.markup
+        if let markup { styles.update(markup.style) }
+        if styles.superview != nil { styles.isHidden = !active || !showsRegionToolbar }
+        regionToolbar.update(state: ShotToolbarState(selectedTool: active ? .rectangle : nil,
+                                                     canUndo: markup?.canUndo == true,
+                                                     canRedo: markup?.canRedo == true,
+                                                     canOutput: showsRegionToolbar && canvas?.drawing != true))
+    }
+
     var showsRegionToolbar = false {
         didSet {
             guard showsRegionToolbar != oldValue else { return }
@@ -65,7 +111,7 @@ final class SelectionOverlayView: NSView {
                 addSubview(regionToolbar)
             }
             regionToolbar.isHidden = !showsRegionToolbar
-            regionToolbar.update(state: ShotToolbarState(canOutput: showsRegionToolbar))
+            updateToolbar()
             needsLayout = true
         }
     }
@@ -73,6 +119,12 @@ final class SelectionOverlayView: NSView {
     var selection: CGRect? {
         didSet {
             needsDisplay = true
+            if oldValue != selection, let canvas {
+                canvas.removeFromSuperview()
+                styles.removeFromSuperview()
+                self.canvas = nil
+                updateToolbar()
+            }
             if selection == nil, showsRegionToolbar { showsRegionToolbar = false }
             if showsRegionToolbar { needsLayout = true }
         }
@@ -135,7 +187,19 @@ final class SelectionOverlayView: NSView {
             visibleBounds = bounds
         }
         regionToolbar.frame = ShotToolbarLayout.frame(size: regionToolbar.preferredSize,
-                                                     beside: selection, in: visibleBounds)
+                                                       beside: selection, in: visibleBounds)
+        if let canvas {
+            canvas.frame = selection
+            let size = styles.intrinsicContentSize
+            let toolbar = regionToolbar.frame
+            let below = toolbar.minY - size.height - 6
+            let above = toolbar.maxY + 6
+            let preferAbove = toolbar.minY >= selection.maxY
+            let useAbove = below < visibleBounds.minY || (preferAbove && above + size.height <= visibleBounds.maxY)
+            let x = max(visibleBounds.minX, min(toolbar.minX - 2, visibleBounds.maxX - size.width))
+            let y = max(visibleBounds.minY, min(useAbove ? above : below, visibleBounds.maxY - size.height))
+            styles.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+        }
     }
 
     override func updateTrackingAreas() {
@@ -333,7 +397,13 @@ final class SelectionOverlayView: NSView {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         switch event.keyCode {
         case 53:
-            onCancel()
+            if canvas?.drawing == true { canvas?.cancelStroke() } else { onCancel() }
+        case 51, 117:
+            canvas?.deleteSelection()
+        case 6 where modifiers == .command:
+            handleRegionAction(.undo)
+        case 6 where modifiers == [.command, .shift]:
+            handleRegionAction(.redo)
         case 3 where modifiers.isEmpty:
             onFullScreen(event)
         case 15 where modifiers.isEmpty:

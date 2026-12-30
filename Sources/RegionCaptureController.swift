@@ -246,6 +246,7 @@ final class RegionCaptureController: NSObject {
             if $0 !== panel { otherView.selection = nil }
         }
         view.selection = selectedRect
+        view.selectedPixels = isFinal ? pixelRect(for: nextRect, in: view.bounds) : nil
         view.showsRegionToolbar = isFinal
         hideAllMagnifiers()
         panel.orderFrontRegardless()
@@ -703,7 +704,7 @@ final class RegionCaptureController: NSObject {
             return
         }
         guard let view = panel.contentView as? SelectionOverlayView,
-              view.showsRegionToolbar, selectedDisplay == view.displayID,
+              view.showsRegionToolbar, view.canvas?.drawing != true, selectedDisplay == view.displayID,
               let selection = selectedRect else { return }
         if output == .editor {
             guard case .selected = captureSession.phase else { return }
@@ -711,8 +712,13 @@ final class RegionCaptureController: NSObject {
             return
         }
         guard retrying ? captureSession.retrySaving() : captureSession.beginSaving() else { return }
-        guard let rect = pixelRect(for: selection, in: view.bounds),
-              let crop = view.image.cropping(to: rect), let png = crop.screenshotPNG() else {
+        let crop: CGImage?
+        if let document = view.canvas?.document {
+            crop = document.renderedImage()
+        } else {
+            crop = pixelRect(for: selection, in: view.bounds).flatMap { view.image.cropping(to: $0) }
+        }
+        guard let png = crop?.screenshotPNG() else {
             presentOutputFailure(output, on: panel)
             return
         }
@@ -760,7 +766,7 @@ final class RegionCaptureController: NSObject {
             guard response == .OK, let destination = panel.url else {
                 self.captureSession.cancelSaving()
                 overlay.makeKey()
-                overlay.makeFirstResponder(overlay.contentView)
+                overlay.makeFirstResponder((overlay.contentView as? SelectionOverlayView)?.canvas ?? overlay.contentView)
                 return
             }
             do {
@@ -850,7 +856,8 @@ final class RegionCaptureController: NSObject {
                 guard let selection = selectedRect, let rect = pixelRect(for: selection, in: view.bounds) else {
                     throw AnnotationHandoff.ValidationError.invalidSelection
                 }
-                source = try EditorSource(sessionID: sessionToken, image: view.image, selection: rect)
+                source = try EditorSource(sessionID: sessionToken, image: view.image, selection: rect,
+                                          markup: view.canvas?.document?.markup ?? RectangleMarkup())
             }
         } catch {
             showEditorFailure(on: panel)

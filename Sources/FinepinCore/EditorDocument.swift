@@ -7,8 +7,11 @@ struct EditorSource {
     let imageSize: AnnotationHandoff.PixelSize
     let selection: AnnotationHandoff.PixelRect
     let crop: CGImage
+    let markup: RectangleMarkup
 
-    init(sessionID: UUID, image: CGImage, selection: CGRect? = nil) throws {
+    init(sessionID: UUID, image: CGImage, selection: CGRect? = nil,
+         markup: RectangleMarkup = RectangleMarkup()) throws {
+        self.markup = markup
         self.sessionID = sessionID
         imageSize = try .init(width: image.width, height: image.height)
         let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -24,25 +27,29 @@ struct EditorSource {
     }
 
     func handoff(sourceDismissed: Bool, destinationFocused: Bool) throws -> AnnotationHandoff {
-        // Quick Actions has no committed annotations or draft yet.
         try AnnotationHandoff(sessionID: sessionID, source: .quickActions, destination: .editor,
                               imageSize: imageSize, selection: selection,
-                              history: .init(revision: 0, undoCount: 0, redoCount: 0, encodedAnnotations: Data()),
-                              draft: nil, style: .init(tool: .rectangle, colorHex: "#FF3B30", fontSize: 16),
+                              history: markup.history(),
+                              draft: nil, style: .init(tool: .rectangle, colorHex: markup.style.hex, fontSize: 16),
                               focus: .canvas, sourceDismissed: sourceDismissed, destinationFocused: destinationFocused)
     }
 }
 
-/// Rectangles use top-left pixel coordinates relative to the crop. The cursor
-/// separates committed operations from the redo branch.
+/// Both surfaces draw in crop pixels. The selection controls and gesture
+/// preview are deliberately separate from the committed export path.
 struct EditorDocument {
     let image: CGImage
-    let handoff: AnnotationHandoff
-    private var rectangles: [CGRect]
-    private var cursor: Int
-    var canUndo: Bool { cursor > 0 }
-    var canRedo: Bool { cursor < rectangles.count }
+    let handoff: AnnotationHandoff?
+    var markup: RectangleMarkup
+    var canUndo: Bool { markup.canUndo }
+    var canRedo: Bool { markup.canRedo }
     var size: CGSize { CGSize(width: image.width, height: image.height) }
+
+    init(crop: CGImage) {
+        image = crop
+        handoff = nil
+        markup = RectangleMarkup()
+    }
 
     init(source: EditorSource, accepted handoff: AnnotationHandoff) throws {
         guard source.sessionID == handoff.sessionID, source.imageSize == handoff.imageSize,
@@ -52,46 +59,59 @@ struct EditorDocument {
         }
         self.handoff = handoff
         image = source.crop
-        let history = handoff.history
-        rectangles = history.encodedAnnotations.isEmpty ? [] :
-            try JSONDecoder().decode([CGRect].self, from: history.encodedAnnotations)
-        cursor = history.undoCount
-        let bounds = CGRect(origin: .zero, size: size)
-        guard cursor <= rectangles.count, history.redoCount == rectangles.count - cursor,
-              rectangles.allSatisfy({ !$0.isEmpty && bounds.contains($0) }) else {
-            throw AnnotationHandoff.ValidationError.invalidHistory
-        }
+        markup = try RectangleMarkup(history: handoff.history, tint: handoff.style.colorHex)
     }
 
     mutating func append(_ rect: CGRect) {
-        let clipped = rect.standardized.intersection(CGRect(origin: .zero, size: size))
-        guard !clipped.isEmpty else { return }
-        rectangles.removeSubrange(cursor...)
-        rectangles.append(clipped)
-        cursor += 1
+        guard !rect.isEmpty else { return }
+        markup.commit(RectangleMark(rect: rect, style: markup.style), replacing: nil)
     }
 
-    mutating func undo() { if canUndo { cursor -= 1 } }
-    mutating func redo() { if canRedo { cursor += 1 } }
+    mutating func undo() { markup.undo() }
+    mutating func redo() { markup.redo() }
 
-    func draw(in context: CGContext, preview: CGRect? = nil) {
+    func draw(in context: CGContext, gesture: RectangleGesture? = nil, selectionScale: CGFloat? = nil,
+              includeImage: Bool = true) {
         context.saveGState()
         defer { context.restoreGState() }
         let bounds = CGRect(origin: .zero, size: size)
         context.clip(to: bounds)
-        context.draw(image, in: bounds)
+        if includeImage { context.draw(image, in: bounds) }
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
-        let rgb = Int(handoff.style.colorHex.dropFirst(), radix: 16)!
-        context.setStrokeColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
-                               blue: CGFloat(rgb & 255) / 255, alpha: 1)
-        context.setLineWidth(3)
-        for rect in rectangles.prefix(cursor) { context.stroke(rect) }
-        if let preview { context.stroke(preview) }
+        func drawMark(_ mark: RectangleMark) {
+            context.setStrokeColor(mark.style.color)
+            context.setLineWidth(CGFloat(mark.style.width))
+            context.stroke(mark.rect)
+        }
+        for (index, mark) in markup.marks.enumerated() {
+            if gesture?.target.index == index, let preview = gesture?.preview { drawMark(preview) }
+            else { drawMark(mark) }
+        }
+        if gesture?.target == .create, let preview = gesture?.preview { drawMark(preview) }
+        if let scale = selectionScale, let index = markup.selected {
+            let rect = gesture?.preview?.rect ?? markup.marks[index].rect
+            context.setLineWidth(1 / scale)
+            context.setStrokeColor(gray: markup.style.rgb == 0xFFFFFF ? 0 : 1, alpha: 0.9)
+            context.stroke(rect)
+            context.setLineWidth(1.5 / scale)
+            context.setStrokeColor(markup.style.color)
+            context.setLineDash(phase: 0, lengths: [4 / scale, 3 / scale])
+            context.stroke(rect)
+            context.setLineDash(phase: 0, lengths: [])
+            context.setFillColor(gray: 1, alpha: 1)
+            for handle in RectangleHandle.allCases {
+                let center = handle.point(in: rect)
+                let circle = CGRect(x: center.x - 4 / scale, y: center.y - 4 / scale,
+                                    width: 8 / scale, height: 8 / scale)
+                context.fillEllipse(in: circle)
+                context.strokeEllipse(in: circle)
+            }
+        }
     }
 
     func renderedImage() -> CGImage? {
-        guard canUndo else { return image }
+        guard !markup.marks.isEmpty else { return image }
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

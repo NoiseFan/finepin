@@ -31,10 +31,16 @@ final class ShotToolbar: NSView {
         case let .all(allowsScrolling):
             build(allowsScrolling: allowsScrolling)
         case .regionActions:
+            addTool(.rectangle)
+            addDivider()
+            addHistoryButtons()
+            addDivider()
             addCancelButton()
             addEditorButton()
             addOutputButtons()
         case .editorActions:
+            addTool(.rectangle)
+            addDivider()
             addHistoryButtons()
             addDivider()
             addCancelButton()
@@ -118,7 +124,7 @@ final class ShotToolbar: NSView {
     }
 
     private func addTool(_ tool: ShotToolbarTool) {
-        let button = makeButton(.tool(tool), title: String(localized: "toolbar.tool.\(tool.rawValue)"), icon: ShotIcons.load(tool: tool), symbol: tool.symbol)
+        let button = makeButton(.tool(tool), title: String(localized: .init("toolbar.tool.\(tool.rawValue)")), icon: ShotIcons.load(tool: tool), symbol: tool.symbol)
         toolButtons[tool] = button
         addSubview(button)
     }

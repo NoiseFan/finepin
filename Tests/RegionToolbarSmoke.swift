@@ -26,7 +26,8 @@ struct RegionToolbarSmoke {
         let app = NSApplication.shared
         let interactive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_SAVE_AS"] == "1"
         let editorInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_EDITOR"] == "1"
-        app.setActivationPolicy(interactive || editorInteractive ? .regular : .accessory)
+        let rectangleInteractive = ProcessInfo.processInfo.environment["FINEPIN_CONFIRM_RECTANGLE"] == "1"
+        app.setActivationPolicy(interactive || editorInteractive || rectangleInteractive ? .regular : .accessory)
         app.finishLaunching()
 
         let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -116,6 +117,7 @@ struct RegionToolbarSmoke {
         precondition(unchanged == expected)
         print("PASS failed save retained crop, offered Save As and preserved existing file")
         try exerciseEditor(controller, board: board, folder: folder, badFolder: badFolder, interactive: editorInteractive)
+        try exerciseRectangle(controller, board: board, folder: folder, interactive: rectangleInteractive)
     }
 
     static func selectedOverlay(_ controller: RegionCaptureController, reversed: Bool = false, select: Bool = true) throws -> SelectionOverlayView {
@@ -150,8 +152,11 @@ struct RegionToolbarSmoke {
     static func controls(_ view: SelectionOverlayView) throws -> [NSButton] {
         guard let toolbar = view.subviews.compactMap({ $0 as? ShotToolbar }).first,
               !toolbar.isHidden, view.bounds.contains(toolbar.frame) else { throw Failure("toolbar missing or clipped") }
-        let buttons = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(buttons.map { $0.accessibilityIdentifier() } == ["cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
+        let controls = toolbar.subviews.compactMap { $0 as? NSButton }
+        precondition(controls.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "undo", "redo", "cancel", "output.editor", "output.save", "output.saveAs", "output.copy"])
+        let label = String(localized: "toolbar.tool.rectangle")
+        precondition(label != "toolbar.tool.rectangle" && controls.first?.accessibilityLabel() == label)
+        let buttons = Array(controls.dropFirst(3))
         let gap = view.convert(CGPoint(x: buttons[0].frame.maxX + 2, y: toolbar.bounds.midY), from: toolbar)
         precondition(view.hitTest(gap) === toolbar)
         for button in buttons {
