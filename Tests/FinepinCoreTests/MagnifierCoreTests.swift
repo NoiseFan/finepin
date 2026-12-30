@@ -21,7 +21,7 @@ final class MagnifierCoreTests: XCTestCase {
     func testZoomClampsInitializationAndStepsInBothDirections() {
         let standard = MagnifierZoom()
         XCTAssertEqual(standard.pixelsPerRow, 18)
-        XCTAssertEqual(standard.cellSize, 120.0 / 18)
+        XCTAssertEqual(standard.cellSize, 124.0 / 18)
         XCTAssertEqual(standard.zoomIn().pixelsPerRow, 17)
         XCTAssertEqual(standard.zoomOut().pixelsPerRow, 19)
         let closest = MagnifierZoom(pixelsPerRow: .min)
@@ -61,6 +61,25 @@ final class MagnifierCoreTests: XCTestCase {
         XCTAssertEqual(last.centerCell, CGPoint(x: 9, y: 9))
     }
 
+    func testPatchKeepsTheSampledCellCenteredAtEveryZoomAndClippedEdge() throws {
+        let source = try sampler(width: 37, height: 15)
+        let lens = CGRect(x: -31.5, y: 6.25, width: 128, height: 128)
+        for step in 11...26 {
+            let zoom = MagnifierZoom(pixelsPerRow: step)
+            for x in [0.0, 150.5, 399.9] {
+                for y in [0.1, 201.8, 400.0] {
+                    let sample = try XCTUnwrap(source.sample(at: CGPoint(x: x, y: y), in: canvas, zoom: zoom))
+                    let patch = sample.patchFrame(in: lens, zoom: zoom)
+                    let dx = patch.width / CGFloat(sample.patch.width)
+                    let dy = patch.height / CGFloat(sample.patch.height)
+                    XCTAssertEqual(dx, dy, accuracy: 1e-10)
+                    XCTAssertEqual(patch.minX + dx * (sample.centerCell.x + 0.5), lens.midX, accuracy: 1e-10)
+                    XCTAssertEqual(patch.maxY - dy * (sample.centerCell.y + 0.5), lens.midY, accuracy: 1e-10)
+                }
+            }
+        }
+    }
+
     func testFractionalMappingUsesTheFrozenTopRowAndNonzeroCanvasOrigin() throws {
         let source = try sampler(width: 2, height: 2, bytes: [
             0x21, 0x28, 0x30, 255, 0xAB, 0xCD, 0xEF, 255,
@@ -75,6 +94,17 @@ final class MagnifierCoreTests: XCTestCase {
         XCTAssertEqual(sample.colorHex, "#ABCDEF")
         XCTAssertEqual(source.sample(at: CGPoint(x: -99, y: 41), in: area)?.colorHex, "#010203")
         XCTAssertEqual(source.sample(at: CGPoint(x: -93, y: 41), in: area)?.colorHex, "#FEDCBA")
+    }
+
+    func testIntegerPixelBoundaryDoesNotFallIntoThePreviousCell() throws {
+        let area = CGRect(x: 0, y: 0, width: 1440, height: 1)
+        for scale in [1, 2] {
+            var row = Array(repeating: UInt8(255), count: 1440 * scale * 4)
+            row[13 * scale * 4] = 0
+            let source = try sampler(width: 1440 * scale, height: 1, bytes: row)
+            XCTAssertEqual(source.sample(at: CGPoint(x: 13, y: 1), in: area)?.colorHex, "#00FFFF")
+            XCTAssertEqual(source.sample(at: CGPoint(x: CGFloat(13).nextDown, y: 1), in: area)?.colorHex, "#FFFFFF")
+        }
     }
 
     func testInvalidCanvasAndOutsidePointsHaveNoSampleOrPlacement() throws {
@@ -125,7 +155,7 @@ final class MagnifierCoreTests: XCTestCase {
         for x in [1.0, 399.0] {
             for y in [1.0, 399.0] {
                 let placement = try XCTUnwrap(MagnifierPlacement(pointer: CGPoint(x: x, y: y), canvas: canvas))
-                let expected = CGRect(x: x < 200 ? 11 : 265, y: y < 200 ? 11 : 265, width: 124, height: 124)
+                let expected = CGRect(x: x < 200 ? 11 : 261, y: y < 200 ? 11 : 261, width: 128, height: 128)
                 XCTAssertEqual(placement.frame, expected)
                 XCTAssertEqual(placement.drawingOrigin, .zero)
             }
@@ -135,9 +165,9 @@ final class MagnifierCoreTests: XCTestCase {
     func testPlacementUsesSafetyInsetAndAvoidsSelectionBeforeCropping() throws {
         let point = CGPoint(x: 200, y: 200)
         let first = try XCTUnwrap(MagnifierPlacement(pointer: point, canvas: canvas))
-        XCTAssertEqual(first.frame, CGRect(x: 66, y: 210, width: 124, height: 124))
+        XCTAssertEqual(first.frame, CGRect(x: 62, y: 210, width: 128, height: 128))
         let second = try XCTUnwrap(MagnifierPlacement(pointer: point, canvas: canvas, selection: first.frame))
-        XCTAssertEqual(second.frame, CGRect(x: 210, y: 210, width: 124, height: 124))
+        XCTAssertEqual(second.frame, CGRect(x: 210, y: 210, width: 128, height: 128))
         let edge = try XCTUnwrap(MagnifierPlacement(pointer: CGPoint(x: 138, y: 200), canvas: canvas))
         XCTAssertEqual(edge.frame.minX, 148)
     }
@@ -146,8 +176,8 @@ final class MagnifierCoreTests: XCTestCase {
         let selection = CGRect(x: 100, y: 0, width: 200, height: 400)
         let placement = try XCTUnwrap(MagnifierPlacement(pointer: CGPoint(x: 90, y: 200),
                                                          canvas: canvas, selection: selection))
-        XCTAssertEqual(placement.frame, CGRect(x: 0, y: 210, width: 80, height: 124))
-        XCTAssertEqual(placement.drawingOrigin, CGPoint(x: -44, y: 0))
+        XCTAssertEqual(placement.frame, CGRect(x: 0, y: 210, width: 80, height: 128))
+        XCTAssertEqual(placement.drawingOrigin, CGPoint(x: -48, y: 0))
         XCTAssertFalse(placement.frame.intersects(selection))
     }
 
@@ -155,7 +185,7 @@ final class MagnifierCoreTests: XCTestCase {
         let selection = CGRect(x: 180, y: 180, width: 90, height: 120)
         let placement = try XCTUnwrap(MagnifierPlacement(pointer: CGPoint(x: 200, y: 200),
                                                          canvas: canvas, selection: selection))
-        XCTAssertEqual(placement.frame, CGRect(x: 66, y: 66, width: 124, height: 124))
+        XCTAssertEqual(placement.frame, CGRect(x: 62, y: 62, width: 128, height: 128))
     }
 
     func testClippedFrameRanksVisibleAreaAndPreservesTheDrawingOrigin() throws {
@@ -163,7 +193,8 @@ final class MagnifierCoreTests: XCTestCase {
         let point = CGPoint(x: 0, y: 120)
         let first = try XCTUnwrap(MagnifierPlacement(pointer: point, canvas: area))
         XCTAssertEqual(first.frame, CGRect(x: -100, y: 130, width: 90, height: 80))
-        XCTAssertEqual(first.drawingOrigin, CGPoint(x: -34, y: 0))
+        XCTAssertEqual(first.drawingOrigin, CGPoint(x: -38, y: 0))
+        XCTAssertEqual(first.lens, CGRect(x: -138, y: 130, width: 128, height: 128))
         let next = try XCTUnwrap(MagnifierPlacement(pointer: point, canvas: area, selection: first.frame))
         XCTAssertEqual(next.frame, CGRect(x: 10, y: 130, width: 70, height: 80))
         XCTAssertTrue(area.contains(next.frame))
