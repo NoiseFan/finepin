@@ -126,6 +126,38 @@ final class ShapeStyleControls: NSView {
         else { setWidth(min(9999, max(1, Int(exp(slider.doubleValue).rounded())))) }
     }
     private func setWidth(_ width: Int) { change(ShapeStyle(rgb: style.rgb, width: width)) }
+
+    /// Settings shares the editor's palette without its temporary width slider.
+    init(settingsTool tool: String, label: String, select: @escaping (Int) -> Void) {
+        compact = false
+        change = { style in
+            if let index = ShapeStyle.palette.firstIndex(of: style.rgb) { select(index) }
+        }
+        super.init(frame: CGRect(x: 0, y: 0, width: 172, height: 30))
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(srgbRed: 41 / 255, green: 45 / 255, blue: 52 / 255, alpha: 1).cgColor
+        layer?.cornerRadius = 15
+        for (index, rgb) in ShapeStyle.palette.enumerated() {
+            let swatch = Swatch(frame: CGRect(x: 6 + index * 20, y: 5, width: 20, height: 20))
+            swatch.tag = rgb
+            let name = names[index]
+            swatch.title = String(localized: .init("shape.color.\(name)"))
+            swatch.toolTip = swatch.title
+            swatch.setAccessibilityIdentifier("settings.\(tool).\(name)")
+            swatch.setAccessibilityLabel("\(label) · \(swatch.title)")
+            swatch.target = self
+            swatch.action = #selector(choose(_:))
+            swatches.append(swatch)
+            addSubview(swatch)
+        }
+    }
+
+    func showSettingsColor(_ index: Int) {
+        for (i, swatch) in swatches.enumerated() {
+            swatch.chosen = i == index
+            swatch.setAccessibilityValue(swatch.chosen ? String(localized: "toolbar.selected") : nil)
+        }
+    }
 }
 
 private final class Swatch: NSButton {

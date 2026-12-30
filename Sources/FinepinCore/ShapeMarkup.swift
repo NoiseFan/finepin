@@ -284,12 +284,22 @@ struct ShapeMarkup {
         redo()
     }
 
+    /// Carry tool choices across a new crop or image without transferring
+    /// strokes, selection or undo history.
+    var stylesOnly: ShapeMarkup {
+        var result = ShapeMarkup()
+        result.rectangleStyle = rectangleStyle
+        result.arrowStyle = arrowStyle
+        result.textStyle = textStyle
+        result.mosaicBlock = mosaicBlock
+        return result
+    }
+
     /// Direct live pins omit ordinary annotations but must never drop a
     /// redaction. Replay edits in order to remap mixed deletion/redo indices.
     func redactionsOnly() -> ShapeMarkup {
-        var result = ShapeMarkup()
+        var result = stylesOnly
         result.tool = .mosaic
-        result.mosaicBlock = mosaicBlock
         var order: [Bool] = []
         var applied = 0
         for (number, change) in changes.enumerated() {
