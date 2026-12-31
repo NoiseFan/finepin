@@ -59,12 +59,49 @@ struct FinepinPixelSize: Equatable {
     let width: Int
     let height: Int
 
+    // Apply the stitcher's 24k side / 40 MP raster budget in both
+    // orientations, including 64-byte row alignment for BGRA scratch space.
+    static let maxSide = 24_000
+    static let maxBytes = 40_000_000 * 4
+
+    static func fits(width: Int, height: Int, bytesPerRow: Int? = nil) -> Bool {
+        guard (1...maxSide).contains(width), (1...maxSide).contains(height) else { return false }
+        let stride = (width * 4 + 63) & ~63
+        let actualStride = bytesPerRow ?? stride
+        return actualStride >= width * 4 && max(stride, actualStride) <= maxBytes / height
+    }
+
     init(width: Int, height: Int) throws {
-        guard width > 0, height > 0 else {
+        guard Self.fits(width: width, height: height) else {
             throw FinepinWindowCapturePlan.Error.invalidPixelSize
         }
         self.width = width
         self.height = height
+    }
+}
+
+/// Aggregate budget for cached group images and the composition canvas.
+/// Match MosaicSource's raster cache ceiling. Each surface is also subject
+/// to the smaller FinepinPixelSize limit. Copies model temporary reservations.
+struct WindowRasterBudget: Sendable {
+    private(set) var remaining = 192 * 1024 * 1024
+
+    mutating func reserve(rowBytes: Int, rows: Int) throws {
+        guard rowBytes > 0, rows > 0, rowBytes <= remaining / rows else {
+            throw FinepinWindowCapturePlan.Error.invalidPixelSize
+        }
+        remaining -= rowBytes * rows
+    }
+
+    mutating func reserve(_ size: FinepinPixelSize) throws {
+        try reserve(rowBytes: (size.width * 4 + 63) & ~63, rows: size.height)
+    }
+
+    mutating func reserve(_ image: CGImage) throws {
+        guard FinepinPixelSize.fits(width: image.width, height: image.height, bytesPerRow: image.bytesPerRow) else {
+            throw FinepinWindowCapturePlan.Error.invalidPixelSize
+        }
+        try reserve(rowBytes: max((image.width * 4 + 63) & ~63, image.bytesPerRow), rows: image.height)
     }
 }
 
@@ -171,6 +208,19 @@ struct FinepinWindowCapturePlan: Equatable {
         return context
     }
 
+    func compose(_ images: [UInt32: CGImage]) -> CGImage? {
+        guard let context = Self.makeCanvas(width: canvasPixelSize.width, height: canvasPixelSize.height) else {
+            return nil
+        }
+        for placement in placements {
+            guard let image = images[placement.id],
+                  image.width == placement.sourcePixelSize.width,
+                  image.height == placement.sourcePixelSize.height else { return nil }
+            context.draw(image, in: placement.pixelFrame)
+        }
+        return context.makeImage()
+    }
+
     let windowsBackToFront: [FinepinWindowCaptureWindow]
     let canvasBounds: CGRect
     let outputScale: CGFloat
@@ -213,10 +263,16 @@ struct FinepinWindowCapturePlan: Equatable {
             throw Error.invalidWindowBounds(selected[0].id)
         }
         let scale = selected.map(\.backingScale).max() ?? 1
-        let pixelWidth = Int(ceil(canvas.width * scale))
-        let pixelHeight = Int(ceil(canvas.height * scale))
+        guard let pixelWidth = Int(exactly: ceil(canvas.width * scale)),
+              let pixelHeight = Int(exactly: ceil(canvas.height * scale)) else {
+            throw Error.invalidPixelSize
+        }
         let pixelSize = try FinepinPixelSize(width: pixelWidth, height: pixelHeight)
 
+        // Reject even overlapping windows when the minimum storage for
+        // the layers plus their output would exceed the group budget.
+        var minimum = WindowRasterBudget()
+        if selected.count > 1 { try minimum.reserve(pixelSize) }
         self.windowsBackToFront = selected
         self.canvasBounds = canvas
         self.outputScale = scale
@@ -226,10 +282,14 @@ struct FinepinWindowCapturePlan: Equatable {
                                  y: window.renderedFrame.minY - canvas.minY)
             let pixelMinX = floor(origin.x * scale)
             let pixelMinY = floor(origin.y * scale)
-            let pixelMaxX = ceil((origin.x + window.renderedFrame.width) * scale)
-            let pixelMaxY = ceil((origin.y + window.renderedFrame.height) * scale)
-            let sourceWidth = Int(ceil(window.renderedFrame.width * window.backingScale))
-            let sourceHeight = Int(ceil(window.renderedFrame.height * window.backingScale))
+            // Snap the origin independently. Rounding both edges outward
+            // can resample a native image by one pixel at fractional origins.
+            guard let sourceWidth = Int(exactly: ceil(window.renderedFrame.width * window.backingScale)),
+                  let sourceHeight = Int(exactly: ceil(window.renderedFrame.height * window.backingScale)) else {
+                throw Error.invalidPixelSize
+            }
+            let source = try FinepinPixelSize(width: sourceWidth, height: sourceHeight)
+            if selected.count > 1 { try minimum.reserve(source) }
             return FinepinWindowCapturePlacement(
                 id: window.id,
                 contentFrame: window.contentFrame,
@@ -237,9 +297,9 @@ struct FinepinWindowCapturePlan: Equatable {
                 canvasOrigin: origin,
                 pixelFrame: CGRect(x: pixelMinX,
                                    y: pixelMinY,
-                                   width: pixelMaxX - pixelMinX,
-                                   height: pixelMaxY - pixelMinY),
-                sourcePixelSize: try FinepinPixelSize(width: sourceWidth, height: sourceHeight),
+                                   width: ceil(window.renderedFrame.width * scale),
+                                   height: ceil(window.renderedFrame.height * scale)),
+                sourcePixelSize: source,
                 screenIdentifier: window.screenIdentifier,
                 sourceScale: window.backingScale)
         }

@@ -7,14 +7,23 @@ import os
 final class SingleFrameOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     enum Failure: Error { case timedOut, stopped, invalidFrame }
 
-    private typealias Frame = Result<CGImage, any Error>
-    private static let context = CIContext(options: [.cacheIntermediates: false])
+    struct Sample: Sendable {
+        let image: CGImage
+        let geometry: NativeWindowCapture.Geometry?
+    }
+
+    private typealias Frame = Result<Sample, any Error>
+    private static let screenContext = CIContext(options: [.cacheIntermediates: false])
+    private let context: CIContext
+    private let window: Bool
     private let frames = AsyncStream<Frame>.makeStream(bufferingPolicy: .bufferingOldest(1))
     private let closed = OSAllocatedUnfairLock(initialState: false)
     private let width: Int
     private let height: Int
 
-    init(width: Int, height: Int) {
+    init(width: Int, height: Int, window: Bool = false) {
+        self.window = window
+        context = window ? CIContext() : Self.screenContext
         self.width = width
         self.height = height
     }
@@ -23,6 +32,13 @@ final class SingleFrameOutput: NSObject, SCStreamOutput, SCStreamDelegate, Senda
     func capture(timeout: Duration = .seconds(5),
                  start: @escaping @MainActor () async throws -> Void,
                  stop: @escaping @MainActor () async throws -> Void) async throws -> CGImage {
+        try await captureSample(timeout: timeout, start: start, stop: stop).image
+    }
+
+    @MainActor
+    func captureSample(timeout: Duration = .seconds(5),
+                       start: @escaping @MainActor () async throws -> Void,
+                       stop: @escaping @MainActor () async throws -> Void) async throws -> Sample {
         try Task.checkCancellation()
         let result = AsyncStream<Frame>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let timer = Task {
@@ -74,17 +90,19 @@ final class SingleFrameOutput: NSObject, SCStreamOutput, SCStreamDelegate, Senda
         if status == .stopped { finish(.failure(Failure.stopped)); return }
         guard status == .complete, buffer.dataReadiness == .ready, let pixels = buffer.imageBuffer else { return }
         guard CVPixelBufferGetWidth(pixels) == width, CVPixelBufferGetHeight(pixels) == height,
+              !window || FinepinPixelSize.fits(width: width, height: height,
+                                               bytesPerRow: CVPixelBufferGetBytesPerRow(pixels)),
               let space = CGColorSpace(name: CGColorSpace.sRGB) else {
             finish(.failure(Failure.invalidFrame))
             return
         }
         let source = CIImage(cvPixelBuffer: pixels)
-        guard let image = Self.context.createCGImage(source, from: source.extent, format: .RGBA8,
+        guard let image = context.createCGImage(source, from: source.extent, format: .RGBA8,
                                                      colorSpace: space, deferred: false) else {
             finish(.failure(Failure.invalidFrame))
             return
         }
-        finish(.success(image))
+        finish(.success(Sample(image: image, geometry: items.first.flatMap(NativeWindowCapture.Geometry.init))))
     }
 
     private func finish(_ frame: Frame) {
