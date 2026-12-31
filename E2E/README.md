@@ -19,11 +19,15 @@ runner 不会构建 Finepin，也不会把未实现的场景当作通过。`read
 bash scripts/build.sh
 bash scripts/check.sh
 bash scripts/e2e.sh --case app.status-item.menu
+bash scripts/e2e.sh --case app.quit.menu-item
 ```
 
-用例校验 Finepin Signing 签名，分别以英文和简体中文启动指定应用包。语言参数只对本轮子进程生效。runner 核对 PID、应用路径和标识，在该进程的辅助功能树里找到屏幕上的 Finepin 状态项，执行 AXPress，验证菜单和直属退出项的屏幕位置、可用状态和中心命中。英文应显示「Quit Finepin」，简体中文应显示「退出 Finepin」。每轮结束只回收本轮启动的进程。用例不点击退出项，不需要屏幕录制或系统剪贴板。
+两个用例都校验 Finepin Signing 签名，分别以英文和简体中文启动指定应用包。语言参数只对本轮子进程生效。runner 核对 PID、应用路径和标识，在该进程的辅助功能树里找到屏幕上的 Finepin 状态项，执行 AXPress，验证菜单和直属退出项的屏幕位置、可用状态和中心命中。英文应显示「Quit Finepin」，简体中文应显示「退出 Finepin」。每轮结束只回收本轮启动的进程。两个用例都不需要屏幕录制或系统剪贴板。
 
-缺包、桌面不可用或 runner 缺少辅助功能权限时输出 `CASE_BLOCKED` 并返回 3。签名或菜单断言失败返回 1。两轮都成功且进程回收完成才输出 `CASE_PASS`。CI 仅发现这个用例，需单独运行上述命令验证桌面行为。
+- `app.status-item.menu` 只检查菜单，不点击退出项。
+- `app.quit.menu-item` 确认子进程仍在运行，点击已命中的退出项。AXPress 必须明确成功，同一进程须在点击后 4 秒内正常退出且退出码为 0。点击超时、信号终止和清理时才退出都不能通过。
+
+缺包、桌面不可用或 runner 缺少辅助功能权限时输出 `CASE_BLOCKED` 并返回 3。签名、菜单断言或退出断言失败返回 1。两轮都成功且进程回收完成才输出 `CASE_PASS`。CI 仅发现这两个用例，需单独运行上述命令验证桌面行为。
 
 ## 离屏验证与示例
 
