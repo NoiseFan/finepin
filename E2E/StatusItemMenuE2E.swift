@@ -4,7 +4,9 @@ import Security
 
 @MainActor
 enum StatusItemMenuE2E {
-    static func run(appURL: URL) throws {
+    enum Action { case inspect, quit }
+
+    static func run(_ action: Action, appURL: URL) throws {
         try verifySignature(appURL)
         for (language, expectedQuit) in [("en", "Quit Finepin"), ("zh-Hans", "退出 Finepin")] {
             try requireDesktop()
@@ -20,7 +22,10 @@ enum StatusItemMenuE2E {
                 try menu.waitForCandidate(appURL)
                 let item = try menu.statusItem(expected: "Finepin")
                 try menu.open(item)
-                try menu.expectVisibleQuit(in: item, title: expectedQuit)
+                let quit = try menu.visibleQuit(in: item, title: expectedQuit)
+                if action == .quit {
+                    try menu.pressQuitAndExpectExit(quit)
+                }
             } catch {
                 if !cleanUp(process) { fputs("CLEANUP_FAILED pid=\(pid) expected=exited actual=running\n", stderr) }
                 throw error
@@ -61,6 +66,7 @@ enum StatusItemMenuE2E {
     private static func cleanUp(_ process: Process) -> Bool {
         let pid = process.processIdentifier
         for signal in [SIGTERM, SIGKILL] where process.isRunning {
+            print("CLEANUP_SIGNAL pid=\(pid) signal=\(signal)")
             kill(pid, signal)
             let deadline = ProcessInfo.processInfo.systemUptime + 2
             while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
@@ -137,8 +143,8 @@ private struct StatusMenu {
         }
     }
 
-    func expectVisibleQuit(in item: AXUIElement, title: String) throws {
-        try wait("open-menu", expected: "visible AXMenu > enabled AXMenuItem title=\(title)") { actual -> Void? in
+    func visibleQuit(in item: AXUIElement, title: String) throws -> AXUIElement {
+        try wait("open-menu", expected: "visible AXMenu > enabled AXMenuItem title=\(title)") { actual in
             guard let menu = try children(item).first(where: { try role($0) == kAXMenuRole }),
                   let bounds = try onScreen(menu) else {
                 actual = "no on-screen AXMenu"
@@ -150,8 +156,46 @@ private struct StatusMenu {
             guard candidates.count == 1, let quit = candidates.first, try children(quit, allowLeaf: true).isEmpty,
                   let frame = try onScreen(quit), bounds.contains(frame),
                   try centerHits(quit, frame: frame, actual: &actual) else { return nil }
-            return ()
+            return quit
         }
+    }
+
+    func pressQuitAndExpectExit(_ quit: AXUIElement) throws {
+        try StatusItemMenuE2E.requireDesktop()
+        let pid = process.processIdentifier
+        let timeout = AXUIElementSetMessagingTimeout(quit, 1)
+        try checkAccess(timeout, operation: "quit-timeout")
+        guard timeout == .success else {
+            throw RunnerError.assertionFailed("quit-timeout pid=\(pid) expected=success actual=\(timeout.rawValue)")
+        }
+        guard process.isRunning else {
+            throw RunnerError.assertionFailed("before-quit pid=\(pid) expected=running actual=exited status=\(process.terminationStatus)")
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 4
+        let result = AXUIElementPerformAction(quit, kAXPressAction as CFString)
+        try checkAccess(result, operation: "quit-AXPress")
+        print("STEP_START name=quit-exit pid=\(pid) AXPress=\(result.rawValue)")
+        // A lost reply can precede normal exit. Observe before cleanup, never press twice.
+        while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        let timedOut = ProcessInfo.processInfo.systemUptime > deadline || process.isRunning
+        let actual: String
+        if timedOut {
+            actual = "timeout"
+        } else {
+            let reason = process.terminationReason == .exit ? "exit" : "signal"
+            actual = "\(reason)(\(process.terminationStatus))"
+        }
+        guard result == .success else {
+            try StatusItemMenuE2E.requireDesktop()
+            let detail = "expected=success actual=\(result.rawValue) observed=\(actual)"
+            throw RunnerError.assertionFailed("quit-AXPress pid=\(pid) \(detail)")
+        }
+        guard !timedOut, process.terminationReason == .exit, process.terminationStatus == 0 else {
+            throw RunnerError.assertionFailed("quit-exit pid=\(pid) expected=exit(0)-within-4s actual=\(actual)")
+        }
+        print("STEP_PASS name=quit-exit pid=\(pid) AXPress=success actual=\(actual)")
     }
 
     // A closed menu can expose the full AX subtree. Hit-test against this child only.

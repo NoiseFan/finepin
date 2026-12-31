@@ -39,14 +39,16 @@
     {
       "id": "app.quit.menu-item",
       "title": "通过退出菜单结束 Finepin",
-      "status": "planned",
+      "status": "ready",
       "requires": ["built-app", "accessibility", "desktop-session"],
       "steps": [
-        "从状态项菜单选择退出 Finepin",
-        "等待应用进程结束"
+        "分别以英文、简体中文启动具名签包，按本轮 PID 和包路径定位状态项",
+        "展开菜单，确认本轮进程仍在运行，点击可见且可用的直属退出项",
+        "在清理之前等待同一进程正常退出"
       ],
       "assertions": [
-        "退出动作结束了本轮应用进程",
+        "英文 Quit Finepin 或简体中文退出 Finepin 与启动语言一致，中心命中该项且 AXPress 成功",
+        "同一进程在点击后 4 秒内正常退出，退出码为 0",
         "没有留下由用例启动的 Finepin 进程"
       ]
     },
