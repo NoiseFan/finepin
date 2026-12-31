@@ -69,6 +69,24 @@
       ]
     },
     {
+      "id": "capture.settings.region",
+      "title": "从设置页进入区域截图，等待框选并取消",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events"],
+      "steps": [
+        "在授权的单屏隔离桌面启动英文签包，仅对本轮进程指定快捷操作，准备全屏色块",
+        "从状态栏打开设置，核对三个按钮及 Quick Actions，点击 Capture Region",
+        "等待选择浮层取得焦点，在框选前按 Esc，核对原设置窗口",
+        "从恢复的设置窗口再次进入，拖出 224 × 144 pt 的选区后按 Esc，再关闭设置"
+      ],
+      "assertions": [
+        "两次进入均隐藏设置，只出现同一进程的一个全屏浮层，连续两次检查均持有焦点且没有选区尺寸或输出控件",
+        "第二轮拖动后同一浮层出现预期宽高与可用的另存为按钮",
+        "按 Esc 后浮层消失，原设置窗口重新获得焦点，三个入口仍可用",
+        "关闭后候选窗口归零，隔离桌面和本轮临时目录在子进程退出后仍为空"
+      ]
+    },
+    {
       "id": "capture.settings.entries",
       "title": "截图设置页的三个入口与截图后行为",
       "status": "planned",
