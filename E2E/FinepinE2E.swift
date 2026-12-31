@@ -18,6 +18,7 @@ private struct E2ECase: Decodable {
 
 private enum ReadyCase: String {
     case launchIdentity = "app.launch.identity"
+    case statusItemMenu = "app.status-item.menu"
     case regionToolbarCopy = "capture.region.toolbar-copy"
 }
 
@@ -135,6 +136,8 @@ struct FinepinE2E {
             switch ReadyCase(rawValue: testCase.id) {
             case .launchIdentity:
                 try runLaunchIdentity(testCase, root: root)
+            case .statusItemMenu:
+                try StatusItemMenuE2E.run(appURL: validatedApp())
             case .regionToolbarCopy:
                 try RegionToolbarCopyE2E.run(appURL: validatedApp())
             case nil:

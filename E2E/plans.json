@@ -23,15 +23,17 @@
     {
       "id": "app.status-item.menu",
       "title": "在菜单栏打开 Finepin 菜单",
-      "status": "planned",
+      "status": "ready",
       "requires": ["built-app", "accessibility", "desktop-session"],
       "steps": [
-        "启动应用并定位菜单栏中的 Finepin 状态项",
-        "打开状态项菜单"
+        "分别以英文、简体中文启动具名签包，按本轮 PID 和包路径定位状态项",
+        "打开状态项菜单并检查直属退出项，不触发退出动作",
+        "每轮结束后回收本轮子进程"
       ],
       "assertions": [
-        "状态项显示 Finepin",
-        "菜单显示退出入口"
+        "可用状态项显示 Finepin 且位于屏幕内",
+        "展开菜单后，屏幕内可用的 Quit Finepin 或退出 Finepin 与启动语言一致，中心命中该项",
+        "本轮进程已退出"
       ]
     },
     {
