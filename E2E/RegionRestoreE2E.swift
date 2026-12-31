@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 enum RegionRestoreE2E {
-    static func run(appURL: URL) throws {
+    static func run(appURL: URL, cancelSavePanel: Bool = false) throws {
         var saved: [String: Data] = [:]
         try RegionCaptureFixture.withCandidate(appURL: appURL, selectionOffset: CGPoint(x: 27, y: 19), afterExit: { directory in
             try RegionSavePNGE2E.checkDirectory(directory, previous: saved, newName: nil)
@@ -22,6 +22,13 @@ enum RegionRestoreE2E {
             let second = try fixture.select(round: 2, rect: b)
             guard let confirmed = fixture.selectionFrames else {
                 throw RunnerError.assertionFailed("confirm-B expected=selection-controls actual=missing")
+            }
+            if cancelSavePanel {
+                print("STEP_START name=cancel-save-panel-B")
+                let panel = try fixture.openSavePanel()
+                try fixture.cancelSavePanel(panel, name: "Cancelled-\(UUID().uuidString).png")
+                try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: saved, newName: nil)
+                print("STEP_PASS name=cancel-save-panel-B selection=B only=\(original)")
             }
             try fixture.escapeOverlay()
             try fixture.expectClosed()

@@ -211,6 +211,22 @@
       ]
     },
     {
+      "id": "capture.region.restore-after-panel-cancel",
+      "title": "取消另存为并退出截图后，按 R 恢复最近确认的选区",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "从菜单进入区域截图，将 192 × 120 pt 的 A 另存到本轮临时目录",
+        "再次截图，确认位置不同的 224 × 144 pt 选区 B，按 ⌘S，在同一目录填写新的文件名，按 Esc 取消另存为",
+        "确认 B 仍在，再按 Esc 退出截图。换一幅底图，从菜单重新截图，单按 R 并另存为新文件"
+      ],
+      "assertions": [
+        "取消面板后 B 的宽高及输入框和另存按钮位置未变。此时及退出截图后，目录里都只有原始 A",
+        "按 R 后恢复 B 的尺寸和控件位置，PNG 的全部像素对应第三幅底图中的 B",
+        "候选退出后目录中只有两张 PNG，分别对应 A 和恢复后的 B，内容均未改变"
+      ]
+    },
+    {
       "id": "capture.region.editor",
       "title": "区域截图交给 Finepin 编辑器并导出",
       "status": "planned",
