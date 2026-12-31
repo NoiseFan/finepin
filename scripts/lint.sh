@@ -386,7 +386,8 @@ Fixture.swift:2
 Fixture.swift:4
 Fixture.swift:5
 Fixture.swift:6
-Fixture.swift:7'
+Fixture.swift:7
+LivePinStream.swift:6'
     if [[ "$force_status" == 1 && "$force_hits" == "$expected_hits" ]]; then
         printf 'PASS self-test/force: rejected each unsafe operation and repeated exception\n'
     else

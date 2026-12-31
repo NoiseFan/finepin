@@ -18,7 +18,6 @@ var existing: Set<String> = [
     "FinepinCore/ScrollStitcher.swift:(output + baseRow * width * 4).copyMemory(from: source.baseAddress!, byteCount: rows.count)",
     "FinepinCore/EditorDocument.swift:bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,",
     "FinepinCore/TextAnnotation.swift:let font = CTFontCreateUIFontForLanguage(.system, CGFloat(style.width) * captureScale, nil)!",
-    "LivePinStream.swift:colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) else {",
 ]
 
 let directory = CommandLine.arguments[1]
