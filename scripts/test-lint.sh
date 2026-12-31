@@ -56,6 +56,23 @@ sed '4s/ fixture/ changed/' "$scripts/fixtures/chinese/Sources/Fixture.swift" > 
 sed -n '4p' "$scripts/fixtures/chinese/Sources/Fixture.swift" >> fixtures/chinese/Sources/Fixture.swift
 check_self_test "Chinese match and content on different lines" chinese
 
+# A tool failure and a force violation can produce the same two FAIL headers
+# and an error on line 4, even though the source parses successfully.
+syntax_file=fixtures/syntax-error/Sources/Fixture.swift
+sed '4s/let title =$/let title = Int("1")!/' "$scripts/$syntax_file" > "$syntax_file"
+xcrun swiftc -frontend -parse -swift-version 6 "$syntax_file"
+cat > xcrun <<'WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == swiftc && "${!#}" == */syntax-error/Sources/Fixture.swift ]]; then
+    echo 'swiftc unavailable' >&2
+    exit 2
+fi
+exec /usr/bin/xcrun "$@"
+WRAPPER
+chmod +x xcrun
+PATH="$PWD:$PATH" check_self_test "force diagnostic after compiler failure" syntax-error
+
 # Keep the real failure headers, altering only the compiler detail or exit code.
 mv lint.sh driver.sh
 cat > lint.sh <<'WRAPPER'
@@ -64,7 +81,9 @@ set -euo pipefail
 status=0
 output=$(bash ./driver.sh "$@" 2>&1) || status=$?
 if [[ "$2" == */syntax-error && -f omit-diagnostic ]]; then
-    sed '/: error: /d' <<< "$output"
+    sed '/:4:[0-9]*: error: /d' <<< "$output"
+elif [[ "$2" == */syntax-error && -f omit-parser ]]; then
+    sed '/: error: SwiftParser /d' <<< "$output"
 else
     printf '%s\n' "$output"
 fi
@@ -76,7 +95,9 @@ WRAPPER
 chmod +x lint.sh
 touch omit-diagnostic
 check_self_test "missing compiler diagnostic" syntax-error
-mv omit-diagnostic wrong-exit
+mv omit-diagnostic omit-parser
+check_self_test "missing SwiftParser diagnostic" syntax-error
+mv omit-parser wrong-exit
 check_self_test "wrong exit with correct diagnostic" duplicate-key
 
 ((failures == 0))

@@ -357,8 +357,12 @@ if [[ "$self_test" == true ]]; then
                 grep -Fxq "PASS lint root: $fixtures_dir/valid" <<< "$output"
                 ;;
             syntax-error)
-                # A failed swiftc invocation also emits the Swift syntax header.
-                [[ "$output" =~ "$fixtures_dir/syntax-error/Sources/Fixture.swift:4:"[0-9]+": error: " ]]
+                # A tool failure followed by a force violation has both FAIL
+                # headers. Require swiftc and SwiftParser to agree on this file.
+                local file="$fixtures_dir/syntax-error/Sources/Fixture.swift"
+                [[ "$output" =~ "FAIL Sources/Fixture.swift: Swift syntax"$'\n'"$file:4:"[0-9]+": error: " &&
+                    "$output" != *": error: [no-force]"* ]] &&
+                    grep -Fxq "$file: error: SwiftParser could not check force operations" <<< "$output"
                 ;;
             chinese)
                 character=$(printf '\344\270\255')
