@@ -157,13 +157,13 @@ final class RegionCaptureFixture {
         }
     }
 
-    func cancelSavePanel(_ panel: AXUIElement) throws {
+    func cancelSavePanel(_ panel: AXUIElement, name: String? = nil) throws {
         // A cancelled write must be observable in the directory under test.
         let destination = RegionSaveDestination(self, panel)
-        let (field, initial) = try destination.chooseDirectoryAndVerify()
+        let (field, filename) = try destination.chooseDirectoryAndVerify(name: name)
         try sendKey(53) {
             do {
-                try destination.verifyDestination(field: field, filename: initial)
+                try destination.verifyDestination(field: field, filename: filename)
             } catch {
                 throw destination.panelError(error)
             }

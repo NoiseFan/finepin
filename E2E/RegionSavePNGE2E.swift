@@ -13,31 +13,38 @@ enum RegionSavePNGE2E {
             for round in 1...2 {
                 print("STEP_START name=select-and-save round=\(round)")
                 let palette = try fixture.select(round: round)
-                let panel = try fixture.openSavePanel()
                 let name = "Region-\(round)-\(UUID().uuidString).png"
-                try checkDirectory(fixture.directory, previous: saved, newName: nil)
-                let button = try RegionSaveDestination(fixture, panel).prepare(name: name, previous: saved)
-                let press = AXUIElementPerformAction(button, kAXPressAction as CFString)
-                try fixture.checkAccess(press, operation: "save-confirm")
-                guard press == .success else {
-                    throw RunnerError.assertionFailed("save-confirm expected=AXPress actual=AXError(\(press.rawValue))")
-                }
-                try fixture.expectClosed()
-
-                // Finepin completes its atomic write before closing the overlay.
-                try checkDirectory(fixture.directory, previous: saved, newName: name)
-                let png = try readPNG(fixture.directory.appendingPathComponent(name))
-                try verify(png, scale: fixture.scale, palette: palette)
+                let png = try saveAndVerify(fixture, name: name, palette: palette, previous: saved)
                 saved[name] = png
-                guard fixture.process.isRunning else {
-                    throw RunnerError.assertionFailed("after-save round=\(round) expected=running actual=exited")
-                }
                 print("STEP_PASS name=select-and-save round=\(round) file=\(name) bytes=\(png.count)")
             }
         }
     }
 
-    fileprivate static func checkDirectory(_ directory: URL, previous: [String: Data], newName: String?) throws {
+    // The pixel oracle expects the 224 x 144 pt selection offset by (27, 19) pt.
+    static func saveAndVerify(_ fixture: RegionCaptureFixture, name: String,
+                              palette: [RegionCopyFixture.RGB], previous: [String: Data]) throws -> Data {
+        let panel = try fixture.openSavePanel()
+        try checkDirectory(fixture.directory, previous: previous, newName: nil)
+        let button = try RegionSaveDestination(fixture, panel).prepare(name: name, previous: previous)
+        let press = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        try fixture.checkAccess(press, operation: "save-confirm")
+        guard press == .success else {
+            throw RunnerError.assertionFailed("save-confirm expected=AXPress actual=AXError(\(press.rawValue))")
+        }
+        try fixture.expectClosed()
+
+        // Finepin completes its atomic write before closing the overlay.
+        try checkDirectory(fixture.directory, previous: previous, newName: name)
+        let png = try readPNG(fixture.directory.appendingPathComponent(name))
+        try verify(png, scale: fixture.scale, palette: palette)
+        guard fixture.process.isRunning else {
+            throw RunnerError.assertionFailed("after-save file=\(name) expected=running actual=exited")
+        }
+        return png
+    }
+
+    static func checkDirectory(_ directory: URL, previous: [String: Data], newName: String?) throws {
         let metadata = try FileManager.default.attributesOfItem(atPath: directory.path)
         guard metadata[.type] as? FileAttributeType == .typeDirectory else {
             throw RunnerError.assertionFailed("save-directory expected=private-directory actual=changed")
@@ -119,18 +126,15 @@ enum RegionSavePNGE2E {
 
 private extension RegionSaveDestination {
     func prepare(name: String, previous: [String: Data]) throws -> AXUIElement {
-        let (field, initial) = try chooseDirectoryAndVerify()
+        let (field, filename) = try chooseDirectoryAndVerify(name: name)
         do {
-            // Preserve AppKit's extension visibility. The on-disk name must include .png.
-            let typed = initial.hasSuffix(".png") ? name : String(name.dropLast(4))
-            try set(field, to: typed)
             let saves = try visibleControls(in: panel).filter {
                 try ax.role($0) == kAXButtonRole && ax.attribute($0, kAXTitleAttribute, optional: true) as? String == "Save"
             }
             guard saves.count == 1, let save = saves.first,
                   try owned(save, by: panel), try hittable(save) else { throw blocked("save-controls") }
             try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: previous, newName: nil)
-            try verifyDestination(field: field, filename: typed)
+            try verifyDestination(field: field, filename: filename)
             print("STEP_PASS name=verified-save-destination file=\(name)")
             return save
         } catch {
