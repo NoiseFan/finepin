@@ -101,6 +101,16 @@ FINEPIN_E2E_ARTIFACTS=/path/to/results bash scripts/e2e.sh --case capture.region
 
 用例从菜单栏打开截图，在固定色块窗口拖出选区并点击可见的「复制」按钮。浮层关闭后，独立进程的窗口用 Cmd+V 接收 PNG，验证所有像素、尺寸和不透明度。第二轮更换色块位置，验证立即重开和粘贴新内容。两轮粘贴的 PNG 都会保存在结果目录。若省略 `FINEPIN_E2E_ARTIFACTS`，runner 使用临时目录并在步骤日志中打印路径。
 
+## 在截图画布按 Return 复制
+
+`capture.region.return-copy` 会采集整块屏幕并使用系统剪贴板。仅在[取消区域截图](#取消区域截图)所述的已授权一次性隔离桌面独占运行。关闭通用剪贴板同步和剪贴板管理器，确保测试剪贴板为空。仅在该会话内设置 `FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1`。缺少授权时在启动候选和访问剪贴板前返回 `CASE_BLOCKED` 和退出码 3。
+
+```sh
+bash scripts/e2e.sh --case capture.region.return-copy
+```
+
+从菜单进入区域截图，按[另存为 PNG](#区域截图另存为-png)的偏移量框选 224 × 144 pt，每轮为右下区域和定位色块换上同一种随机颜色。先核对选区、候选浮层的键盘焦点及剪贴板未变化，再向该 PID 发送一次无修饰键的 Return。焦点无法核实时阻断。浮层关闭、焦点回到色块窗口后，回读新写入的单张 PNG，核对尺寸和每个像素。仅清空已核验且代次未变的图像，保留来源不明的内容并报告失败。更换色块后再跑一轮。此用例检查剪贴板内容，未覆盖其他应用粘贴。CI 仅发现此用例。
+
 ## Finepin 编辑器
 
 ![编辑器中的马赛克选框和像素块大小滑杆](mosaic-editor.png)

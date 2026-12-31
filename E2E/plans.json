@@ -89,6 +89,22 @@
       ]
     },
     {
+      "id": "capture.region.return-copy",
+      "title": "在截图画布按 Return 复制选区",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "clipboard"],
+      "steps": [
+        "确认隔离剪贴板为空，从 Finepin 菜单进入区域截图，框选带本轮随机色标的 224 × 144 pt 区域",
+        "核对选区与画布焦点，向候选 PID 发送无修饰键的 Return，回读系统剪贴板",
+        "更换色块和随机色标，在同一进程再执行一轮"
+      ],
+      "assertions": [
+        "每轮按键前剪贴板未变，按键后截图浮层关闭，焦点回到色块窗口",
+        "新写入的单张 PNG 尺寸符合显示倍率，逐像素核对四个色块、裁切位置、本轮色标和不透明度",
+        "只清理已核验且未被替换的本轮图像"
+      ]
+    },
+    {
       "id": "capture.region.save-png",
       "title": "选择屏幕区域并保存 PNG",
       "status": "ready",

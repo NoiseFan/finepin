@@ -179,6 +179,40 @@ final class RegionCaptureFixture {
         try sendKey(53)
     }
 
+    func selectForReturnCopy(round: Int) throws -> [RegionCopyFixture.RGB] {
+        guard let grid = window.contentView as? ColorGrid else {
+            throw RunnerError.assertionFailed("return-selection expected=color-grid actual=missing")
+        }
+        // The crop marker and bottom-right quadrant share a fresh color for this capture.
+        grid.returnCopyMarker = .init(red: .random(in: 64...191), green: .random(in: 0...255),
+                                      blue: .random(in: 0...255))
+        defer { grid.returnCopyMarker = nil }
+        return try select(round: round)
+    }
+
+    func pressReturnOnCanvas(checkClipboard: () throws -> Void) throws {
+        guard let selectionFrames, try waitForSelection() == selectionFrames, let overlay else {
+            throw RunnerError.assertionFailed("return-selection expected=stable-selection actual=changed")
+        }
+        // The unannotated canvas is an NSView. AppKit can expose its enclosing
+        // window as the focused AX element. Do not send Return into a control.
+        guard let value = try attribute(application, kAXFocusedUIElementAttribute, optional: true),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            throw RunnerError.desktopBlocked("return-focus expected=focused-canvas actual=not-exposed")
+        }
+        let focused = value as! AXUIElement
+        if !CFEqual(focused, overlay) {
+            guard try owned(focused), try menu.role(focused) == kAXGroupRole,
+                  try menu.onScreen(focused) == screen.frame,
+                  let owner = try attribute(focused, kAXTopLevelUIElementAttribute, optional: true),
+                  CFEqual(owner, overlay) else {
+                throw RunnerError.desktopBlocked("return-focus expected=focused-canvas actual=unexpected-control")
+            }
+        }
+        try checkClipboard()
+        try sendKey(36)
+    }
+
     func expectClosed() throws {
         try menu.wait("region-closed", expected: "no-candidate-windows,fixture-focused") { actual -> Void? in
             self.pumpEvents()
@@ -389,11 +423,13 @@ private final class ColorGrid: NSView {
     private var colors: [RegionCopyFixture.RGB] = []
     private var center = CGPoint.zero
     private var showCropMarker = false
+    var returnCopyMarker: RegionCopyFixture.RGB?
 
     func prepare(round: Int, selection: CGRect) -> [RegionCopyFixture.RGB] {
         colors = [.init(red: 220, green: 38, blue: 38), .init(red: 23, green: 182, blue: 77),
                   .init(red: 23, green: 85, blue: 212), .init(red: 238, green: 191, blue: 27)]
         if round.isMultiple(of: 2) { colors.reverse() }
+        if let returnCopyMarker { colors[3] = returnCopyMarker }
         center = CGPoint(x: floor(bounds.midX), y: floor(bounds.midY))
         showCropMarker = selection.midX != center.x || selection.midY != center.y
         needsDisplay = true

@@ -24,6 +24,7 @@ private enum ReadyCase: String {
     case regionCancel = "capture.region.cancel"
     case regionSavePNG = "capture.region.save-png"
     case regionToolbarCopy = "capture.region.toolbar-copy"
+    case regionReturnCopy = "capture.region.return-copy"
 }
 
 enum RunnerError: Error, CustomStringConvertible {
@@ -152,6 +153,8 @@ struct FinepinE2E {
                 try RegionSavePNGE2E.run(appURL: validatedApp())
             case .regionToolbarCopy:
                 try RegionToolbarCopyE2E.run(appURL: validatedApp())
+            case .regionReturnCopy:
+                try RegionReturnCopyE2E.run(appURL: validatedApp())
             case nil:
                 throw RunnerError.invalidManifest("Ready E2E case has no runner: \(testCase.id)")
             }
