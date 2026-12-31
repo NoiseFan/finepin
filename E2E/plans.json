@@ -53,6 +53,22 @@
       ]
     },
     {
+      "id": "capture.settings.buttons",
+      "title": "从菜单打开并重开设置，核对三个截图按钮",
+      "status": "ready",
+      "requires": ["built-app", "accessibility", "desktop-session"],
+      "steps": [
+        "分别以英文和简体中文启动具名签包，按 PID 和包路径确认候选，确认没有窗口",
+        "从 Finepin 状态栏菜单点击设置，在前台设置窗口核对区域截图、窗口截图和全屏截图按钮",
+        "点击窗口关闭按钮，等窗口消失，再从同一进程的菜单打开设置重验并关闭"
+      ],
+      "assertions": [
+        "每次只有一个聚焦的设置窗口，三个按钮的标识与对应语言的标题一一匹配",
+        "每个按钮均可用、支持 AXPress、位于屏幕和窗口内且中心命中自身，不点击截图按钮",
+        "每次关闭后候选窗口归零，结束时已回收本轮子进程"
+      ]
+    },
+    {
       "id": "capture.settings.entries",
       "title": "截图设置页的三个入口与截图后行为",
       "status": "planned",
