@@ -107,36 +107,71 @@ struct WindowScene {
                 window.orderFront(nil)
                 window.display()
             }
+            let backID = back.windowNumber, frontID = front.windowNumber
+            guard backID > 0, frontID > 0, backID != frontID else {
+                throw RunnerError.desktopBlocked("window-scene expected=distinct-window-ids")
+            }
+            // Only wait for the original windows to settle. Never re-order,
+            // redraw or send input in response to an unready observation.
             try fixture.expectClosed()
-            let bounds = back.convertToScreen(view.convert(view.bounds, to: nil))
-            let frontBounds = front.contentRect(forFrameRect: front.frame)
-            guard bounds == content, frontBounds == cover, back.frame.height > bounds.height,
-                  back.frame.width == bounds.width, back.frame.minY == bounds.minY,
-                  back.hasShadow, back.styleMask.contains(.titled), back.titleVisibility == .visible,
-                  windows.allSatisfy({ $0.level == .normal && $0.isVisible && $0.isOnActiveSpace
-                      && $0.occlusionState.contains(.visible) && screen.visibleFrame.contains($0.frame) }) else {
-                throw RunnerError.desktopBlocked("window-scene expected=two-normal-windows actual=back:\(bounds) cover:\(frontBounds)")
+            let start = ProcessInfo.processInfo.systemUptime
+            var previous: (target: WindowCaptureTarget, cover: CGRect)?
+            var ready: WindowScene?
+            var last = "not-observed"
+            for attempt in 1...30 {
+                if attempt > 1 { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
+                try StatusItemMenuE2E.requireDesktop()
+                guard fixture.process.isRunning, NSScreen.screens == [screen], back.windowNumber == backID,
+                      front.windowNumber == frontID, NSApp.window(withWindowNumber: backID) === back,
+                      NSApp.window(withWindowNumber: frontID) === front, back.contentView === view else {
+                    throw RunnerError.desktopBlocked("window-scene original-pair-or-session-changed")
+                }
+                let bounds = back.convertToScreen(view.convert(view.bounds, to: nil))
+                let frontBounds = front.contentRect(forFrameRect: front.frame)
+                let rect = back.convertToScreen(stamp.convert(stamp.patch, to: nil))
+                let titleStamp = CGRect(x: rect.minX - back.frame.minX, y: back.frame.maxY - rect.maxY,
+                                        width: rect.width, height: rect.height)
+                let target = WindowCaptureTarget(frame: back.frame, contentSize: bounds.size,
+                                                 scale: fixture.scale, titleStamp: titleStamp)
+                let exposed = back.convertToScreen(view.convert(target.markers[0].rect, to: nil))
+                let covered = back.convertToScreen(view.convert(target.markers[3].rect, to: nil))
+                let scene = WindowScene(back: back, front: front, target: target,
+                                        click: CGPoint(x: exposed.midX, y: screen.frame.maxY - exposed.midY),
+                                        exposed: CGPoint(x: exposed.midX, y: exposed.midY),
+                                        covered: CGPoint(x: covered.midX, y: covered.midY))
+                let normal = windows.allSatisfy { $0.level == .normal && $0.isVisible && $0.isOnActiveSpace
+                    && $0.occlusionState.contains(.visible) && screen.visibleFrame.contains($0.frame) }
+                let layout = bounds == content && frontBounds == cover && back.frame.height > bounds.height
+                    && back.frame.width == bounds.width && back.frame.minY == bounds.minY
+                    && back.hasShadow && back.styleMask.contains(.titled) && back.titleVisibility == .visible
+                let titleOK = stamp.window === back && !stamp.isHiddenOrHasHiddenAncestor && back.frame.contains(rect)
+                    && rect.minY >= bounds.maxY && stamp.visibleRect.contains(stamp.patch)
+                let overlap = frontBounds.contains(covered) && !front.frame.intersects(exposed)
+                let backHit = NSWindow.windowNumber(at: scene.exposed, belowWindowWithWindowNumber: 0) == backID
+                let frontHit = NSWindow.windowNumber(at: scene.covered, belowWindowWithWindowNumber: 0) == frontID
+                let valid = normal && layout && titleOK && overlap && backHit && frontHit
+                let stable = valid && previous?.target.frame == target.frame && previous?.cover == front.frame
+                    && previous?.target.titleStamp == titleStamp && previous?.target.scale == target.scale
+                let detail = "normal=\(normal) layout=\(layout) stamp=\(titleOK) overlap=\(overlap) hits=\(backHit),\(frontHit)"
+                    + " visible=\(back.isVisible),\(front.isVisible) activeSpace=\(back.isOnActiveSpace),\(front.isOnActiveSpace)"
+                    + " unoccluded=\(back.occlusionState.contains(.visible)),\(front.occlusionState.contains(.visible))"
+                    + " back=\(bounds) cover=\(frontBounds) titleStamp=\(titleStamp)"
+                let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                if last != detail || stable || attempt == 30 {
+                    print("WINDOW_SCENE frame=\(attempt) elapsedMs=\(ms) stable=\(stable) \(detail)")
+                }
+                last = detail
+                if stable {
+                    try scene.checkOrder(below: 0)
+                    ready = scene
+                    break
+                }
+                previous = valid ? (target, front.frame) : nil
             }
-            let rect = back.convertToScreen(stamp.convert(stamp.patch, to: nil))
-            guard stamp.window === back, !stamp.isHiddenOrHasHiddenAncestor, back.frame.contains(rect),
-                  rect.minY >= bounds.maxY, stamp.visibleRect.contains(stamp.patch) else {
-                throw RunnerError.desktopBlocked("window-title expected=native-bar-stamp actual=\(rect)")
+            guard let scene = ready else {
+                throw RunnerError.desktopBlocked("window-scene expected=two-stable-normal-windows actual=\(last)")
             }
-            let titleStamp = CGRect(x: rect.minX - back.frame.minX, y: back.frame.maxY - rect.maxY,
-                                    width: rect.width, height: rect.height)
-            let target = WindowCaptureTarget(frame: back.frame, contentSize: bounds.size,
-                                             scale: fixture.scale, titleStamp: titleStamp)
-            let exposed = back.convertToScreen(view.convert(target.markers[0].rect, to: nil))
-            let covered = back.convertToScreen(view.convert(target.markers[3].rect, to: nil))
-            guard frontBounds.contains(covered), !front.frame.intersects(exposed) else {
-                throw RunnerError.desktopBlocked("window-scene incorrect-occlusion")
-            }
-            let scene = WindowScene(back: back, front: front, target: target,
-                                    click: CGPoint(x: exposed.midX, y: screen.frame.maxY - exposed.midY),
-                                    exposed: CGPoint(x: exposed.midX, y: exposed.midY),
-                                    covered: CGPoint(x: covered.midX, y: covered.midY))
-            try scene.checkOrder(below: 0)
-            print("STEP_PASS name=window-scene frame=\(back.frame) content=\(bounds) cover=\(frontBounds) titleStamp=\(titleStamp) click=\(scene.click)")
+            print("STEP_PASS name=window-scene frame=\(scene.target.frame) content=\(content) cover=\(cover) titleStamp=\(scene.target.titleStamp) click=\(scene.click) stableFrames=2")
             try body(scene)
         } catch {
             _ = closeWindows()
