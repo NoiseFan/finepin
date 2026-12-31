@@ -163,6 +163,22 @@
       ]
     },
     {
+      "id": "capture.region.restore-after-cancel",
+      "title": "确认新选区后取消，按 R 恢复新选区并另存当前画面",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "从菜单进入区域截图，拖出 192 × 120 pt 的 A，用 ⌘S 另存到本轮临时目录",
+        "再次截图，确认位置不同的 224 × 144 pt 选区 B，按 Esc 取消",
+        "换一幅色块底图，第三次从菜单进入，等待选择时单按 R，再用 ⌘S 另存新文件"
+      ],
+      "assertions": [
+        "取消后回到色块窗口，临时目录仍只有已核对的 A，内容不变",
+        "按 R 后出现 B 的宽高数值，输入框与另存按钮位置和取消前一致",
+        "恢复图的尺寸、色块分界、定位标记和全部像素对应本次画面中的 B，候选退出后两张 PNG 完整且未被改写"
+      ]
+    },
+    {
       "id": "capture.region.editor",
       "title": "区域截图交给 Finepin 编辑器并导出",
       "status": "planned",

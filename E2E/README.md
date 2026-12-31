@@ -65,6 +65,16 @@ bash scripts/e2e.sh --case capture.region.save-png
 
 每轮检查浮层和面板关闭、色块窗口恢复焦点以及新文件的 PNG 格式、像素尺寸和逐像素 sRGB 颜色与不透明度。第二轮调换色块位置，用同一进程重新截图。候选退出后、清理前再核对临时目录只含两张已验图片且内容未变。测试仅读取本轮临时目录中的输出，不操作剪贴板。CI 仅发现此用例，真实桌面需单独验收。
 
+## 取消后按 R 恢复最近确认的选区
+
+仅在[取消区域截图](#取消区域截图)所述的授权隔离桌面运行。此用例会采集整屏，沿用[另存为 PNG](#区域截图另存为-png)的签包、权限、系统面板和逐像素检查。未授权时返回 `CASE_BLOCKED` 和退出码 3。
+
+```sh
+bash scripts/e2e.sh --case capture.region.restore-after-cancel
+```
+
+按 Finepin #63 修订后的 R06，先另存 A（192 × 120 pt），再确认 B（左上角相对 A 向右 24 pt、向下 16 pt，224 × 144 pt）并按 Esc 取消。第三次从菜单截图时换成与前两轮都不同的底图，单按 R。核对 B 的宽高、输入框与另存按钮位置，另存后逐像素验证 B 在新底图中的裁切范围。候选退出后再次核对临时目录中的两张图。取消另存、写入失败及多屏等场景仍在 `capture.region.restore-last-selection` 计划中。
+
 ## 离屏验证与示例
 
 运行 `bash scripts/test-pin-isolated.sh` 只执行白名单内的纯计算验证。运行 `bash scripts/render-pin-showcase.sh` 使用程序化湖景及产品控件生成[五张贴图示例](Showcase.md)。示例使用独立离屏布局，不代表实际桌面验收。
