@@ -348,62 +348,64 @@ fi
 
 if [[ "$self_test" == true ]]; then
     fixtures_dir="$script_dir/fixtures"
-    valid_fixture="$fixtures_dir/valid"
-    invalid_fixture="$fixtures_dir/invalid"
-    duplicate_fixture="$fixtures_dir/duplicate-key"
-    syntax_fixture="$fixtures_dir/syntax-error"
-    chinese_fixture="$fixtures_dir/chinese"
 
-    run_fixture() {
-        local name="$1"
-        local fixture_root="$2"
-        local expected_status="$3"
-        local output
-        local status=0
-
-        output=$("$script_dir/lint.sh" --root "$fixture_root" --config "$config" 2>&1) || status=$?
-        if [[ "$expected_status" == success && "$status" -eq 0 ]]; then
-            printf 'PASS self-test/%s: accepted\n' "$name"
-        elif [[ "$expected_status" == failure && "$status" -ne 0 ]]; then
-            printf 'PASS self-test/%s: rejected\n' "$name"
-        else
-            printf '%s\n' "$output" >&2
-            fail "self-test/$name: expected $expected_status (exit=$status)"
-        fi
-    }
-
-    run_fixture valid "$valid_fixture" success
-    run_fixture invalid "$invalid_fixture" failure
-    run_fixture duplicate-key "$duplicate_fixture" failure
-    run_fixture syntax-error "$syntax_fixture" failure
-    run_fixture chinese "$chinese_fixture" failure
-
-    force_status=0
-    force_output=$("$script_dir/lint.sh" --root "$fixtures_dir/force" --config "$config" 2>&1) || force_status=$?
-    force_hits=$(printf '%s\n' "$force_output" | sed -n 's/^.*Sources\/\([^:]*:[0-9]*\):[0-9]*: error: \[no-force\].*/\1/p')
-    expected_hits='CaptureSettingsView.swift:5
+    check_fixture_details() {
+        local name="$1" output="$2"
+        local character phrase force_hits
+        case "$name" in
+            valid)
+                grep -Fxq "PASS lint root: $fixtures_dir/valid" <<< "$output"
+                ;;
+            syntax-error)
+                # A failed swiftc invocation also emits the Swift syntax header.
+                [[ "$output" =~ "$fixtures_dir/syntax-error/Sources/Fixture.swift:4:"[0-9]+": error: " ]]
+                ;;
+            chinese)
+                character=$(printf '\344\270\255')
+                phrase=$(printf '\344\270\255\346\226\207 fixture')
+                grep -Fxq "Sources/Fixture.swift:4 match=$character content=    let title = \"$phrase\"" <<< "$output"
+                ;;
+            force)
+                force_hits=$(sed -n 's/^.*Sources\/\([^:]*:[0-9]*\):[0-9]*: error: \[no-force\].*/\1/p' <<< "$output")
+                [[ "$force_hits" == 'CaptureSettingsView.swift:5
 Fixture.swift:2
 Fixture.swift:4
 Fixture.swift:5
 Fixture.swift:6
 Fixture.swift:7
-LivePinStream.swift:6'
-    if [[ "$force_status" == 1 && "$force_hits" == "$expected_hits" ]]; then
-        printf 'PASS self-test/force: rejected each unsafe operation and repeated exception\n'
-    else
-        printf '%s\n' "$force_output" >&2
-        fail "self-test/force: unexpected exit or diagnostics"
-    fi
+LivePinStream.swift:6' ]]
+                ;;
+        esac
+    }
 
-    chinese_output=$("$script_dir/lint.sh" --root "$chinese_fixture" --config "$config" 2>&1 || true)
-    chinese_character=$(printf '\344\270\255')
-    chinese_phrase=$(printf '\344\270\255\346\226\207 fixture')
-    if [[ "$chinese_output" == *"Sources/Fixture.swift:4 match=$chinese_character content="* && "$chinese_output" == *"$chinese_phrase"* ]]; then
-        printf 'PASS self-test/chinese-diagnostic: includes file, line, match, and content\n'
-    else
-        printf '%s\n' "$chinese_output" >&2
-        fail "self-test/chinese-diagnostic: missing file, line, match, or content"
-    fi
+    run_fixture() {
+        local name="$1" expected_failures="${2:-}" expected_status=1
+        local output failures status=0
+        if [[ "$name" == valid ]]; then
+            expected_status=0
+        fi
+
+        output=$("$script_dir/lint.sh" --root "$fixtures_dir/$name" --config "$config" 2>&1) || status=$?
+        failures=$(sed -n '/^FAIL /p' <<< "$output")
+        if [[ "$status" != "$expected_status" || "$failures" != "$expected_failures" ]] ||
+            ! check_fixture_details "$name" "$output"; then
+            printf '%s\n' "$output" >&2
+            fail "self-test/$name: unexpected exit or diagnostics (expected=$expected_status, exit=$status)"
+        elif [[ "$name" == valid ]]; then
+            printf 'PASS self-test/%s: accepted\n' "$name"
+        else
+            printf 'PASS self-test/%s: rejected\n' "$name"
+        fi
+    }
+
+    run_fixture valid
+    run_fixture invalid 'FAIL Sources/Fixture.swift: tab character
+FAIL Resources/Localizable.strings: locale key mismatch (en.lproj/zh-Hans.lproj)'
+    run_fixture duplicate-key 'FAIL Resources/en.lproj/Localizable.strings: duplicate localization key(s): fixture.title'
+    run_fixture syntax-error 'FAIL Sources/Fixture.swift: Swift syntax
+FAIL Sources: Swift force check failed'
+    run_fixture chinese 'FAIL Sources/Fixture.swift: Han ideograph found'
+    run_fixture force 'FAIL Sources: Swift force check failed'
 
     if ((failure_count == 0)); then
         printf 'Self-test passed.\n'
