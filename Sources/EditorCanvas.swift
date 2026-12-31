@@ -121,20 +121,20 @@ final class EditorCanvas: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard !drawing, let viewport, window?.attachedSheet == nil, document != nil else { return }
-        guard finishText() else { return }
+        guard !drawing, viewport != nil, window?.attachedSheet == nil, finishText() else { return }
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
-        guard viewport.frame.contains(point) else { return }
+        // Committing text can replace or close the document through onChange.
+        guard let viewport, viewport.frame.contains(point), var current = document else { return }
         let pixel = viewport.pixel(at: point)
-        let size = document!.size
-        let hit = document!.markup.hit(at: pixel, scale: viewport.scale, imageSize: size, toolActive: toolActive)
-        if let index = hit?.index, document!.markup.marks[index].step != nil, event.clickCount >= 2 {
+        let size = current.size
+        let hit = current.markup.hit(at: pixel, scale: viewport.scale, imageSize: size, toolActive: toolActive)
+        if let index = hit?.index, current.markup.marks[index].step != nil, event.clickCount >= 2 {
             document?.markup.selected = index
             beginStep()
             return
         }
-        if let index = hit?.index, document!.markup.marks[index].text != nil, selectedTool != .number {
+        if let index = hit?.index, current.markup.marks[index].text != nil, selectedTool != .number {
             if event.clickCount >= 2 || selectedTool == .text || !toolActive {
                 chooseText(index, editAt: event.clickCount >= 2 ? event.locationInWindow : nil)
                 return
@@ -143,14 +143,14 @@ final class EditorCanvas: NSView {
         } else if selectedTool == .text, hit == nil {
             document?.markup.selected = nil
             beginText(PendingText(originalID: nil, origin: pixel, content: "",
-                                  selection: NSRange(location: 0, length: 0), style: document!.markup.style))
+                                  selection: NSRange(location: 0, length: 0), style: current.markup.style))
             return
         }
         let canCreate = toolActive && selectedTool != .text
-        let captureScale = document!.scale
-        gesture = ShapeGesture(at: pixel, scale: viewport.scale, markup: &document!.markup,
+        gesture = ShapeGesture(at: pixel, scale: viewport.scale, markup: &current.markup,
                                canCreate: canCreate, imageSize: size, overText: pendingTextTap != nil,
-                               toolActive: toolActive, captureScale: captureScale)
+                               toolActive: toolActive, captureScale: current.scale)
+        document = current
         onChange?()
     }
 
@@ -169,15 +169,15 @@ final class EditorCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard drawing, document != nil else { return }
+        guard drawing, var current = document else { return }
         mouseDragged(with: event)
         if let index = pendingTextTap, gesture?.preview == nil {
             cancelStroke()
             chooseText(index, editAt: nil)
         } else {
             let placed = gesture?.placesStep == true
-            let source = document!.mosaic
-            let committed = gesture?.commit(to: &document!.markup, source: source)
+            let committed = gesture?.commit(to: &current.markup, source: current.mosaic)
+            document = current
             cancelStroke()
             if placed, committed == true { beginStep() }
             if committed == false, let window {

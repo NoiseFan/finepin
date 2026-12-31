@@ -7,14 +7,13 @@ private final class FinepinAppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settings = CaptureSettingsWindow(pinMenu: pinMode) { [weak self] kind, window in
         self?.regionCapture.capture(kind, from: window)
     }
-    private var statusItem: NSStatusItem!
+    private lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menuConfiguration = MenuBarConfiguration.default
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = String(localized: .init(menuConfiguration.appNameLocalizationKey))
 
         let menu = NSMenu()

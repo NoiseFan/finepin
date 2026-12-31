@@ -239,6 +239,21 @@ struct TextEditingShowcase {
         print("PASS 2x five remaining points, no wrap, padding hit clip and left/top recrop")
     }
 
+    static func closeDuringTextCommit(_ embedded: Bool) throws {
+        let view = canvas(embedded: embedded)
+        click(view, start)
+        guard let input = view.textInput else { throw Failure(message: "Missing text input") }
+        input.insertText("Draft", replacementRange: input.selectedRange())
+        var committed: String?
+        view.onChange = { [weak view] in
+            committed = view?.document?.markup.marks.first?.text?.content
+            view?.document = nil
+        }
+        click(view, CGPoint(x: 220, y: 110))
+        try check(committed == "Draft" && view.document == nil && view.textInput == nil && !view.drawing)
+        print("PASS closing the document on text commit stops the pending click")
+    }
+
     static func compositionAndHandoff() throws {
         let quick = canvas(embedded: true, density: 2)
         click(quick, start)
@@ -325,6 +340,7 @@ struct TextEditingShowcase {
         for embedded in [true, false] {
             try states(canvas(embedded: embedded), label: embedded ? "quick" : "editor")
             try clipping(embedded)
+            try closeDuringTextCommit(embedded)
             try outputs(embedded, density: 1)
             try outputs(embedded, density: 2)
         }
