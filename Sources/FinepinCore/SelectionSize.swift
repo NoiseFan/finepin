@@ -45,6 +45,34 @@ struct SelectionSize {
         return value
     }
 
+    // Round the extent, not the two edges. The normalized anchor is the
+    // stationary corner or the midpoint opposite a dragged side.
+    static func rounded(_ rect: CGRect, anchor: CGPoint, in bounds: CGRect) -> CGRect {
+        let width = min(floor(bounds.width), max(1, rect.width.rounded()))
+        let height = min(floor(bounds.height), max(1, rect.height.rounded()))
+        let x = rect.minX + (rect.width - width) * anchor.x
+        let y = rect.minY + (rect.height - height) * anchor.y
+        return CGRect(x: max(bounds.minX, min(x, bounds.maxX - width)),
+                      y: max(bounds.minY, min(y, bounds.maxY - height)),
+                      width: width, height: height)
+    }
+
+    // Centered resizing can put an odd-sized region between pixels. Align the
+    // committed origin so outward crop rounding doesn't add a row or column.
+    static func aligned(_ rect: CGRect, in bounds: CGRect, image: CGSize, from start: CGPoint = .zero) -> CGRect {
+        guard rect.width == rect.width.rounded(), rect.height == rect.height.rounded() else { return rect }
+        // Round displacement from the original pixel. A half-pixel tie must
+        // be reversible when the same edge is dragged back to its old size.
+        func origin(_ value: CGFloat, _ initial: CGFloat, _ edge: CGFloat, _ scale: CGFloat) -> CGFloat {
+            let base = ((initial - edge) * scale).rounded()
+            return edge + (base + ((value - edge) * scale - base).rounded(.toNearestOrEven)) / scale
+        }
+        let x = origin(rect.minX, start.x, bounds.minX, image.width / bounds.width)
+        let y = origin(rect.minY, start.y, bounds.minY, image.height / bounds.height)
+        return CGRect(x: min(bounds.maxX - rect.width, x), y: min(bounds.maxY - rect.height, y),
+                      width: rect.width, height: rect.height)
+    }
+
     struct Adjustment {
         let selection: CGRect
         let start: CGPoint
@@ -71,7 +99,8 @@ struct SelectionSize {
         return Adjustment(selection: selection, start: point, handle: handle)
     }
 
-    func adjusted(_ adjustment: Adjustment, to point: CGPoint, in bounds: CGRect, image: CGSize) -> CGRect? {
+    func adjusted(_ adjustment: Adjustment, to point: CGPoint, in bounds: CGRect, image: CGSize,
+                  committing: Bool = false) -> CGRect? {
         let rect = adjustment.selection
         guard frozenPoints == nil, !bounds.isEmpty, !rect.isEmpty, image.width > 0, image.height > 0,
               point.x.isFinite, point.y.isFinite else { return nil }
@@ -79,9 +108,10 @@ struct SelectionSize {
         let dx = point.x - adjustment.start.x
         let dy = point.y - adjustment.start.y
         guard let handle = adjustment.handle else {
-            return CGRect(x: max(bounds.minX, min(rect.minX + dx, bounds.maxX - rect.width)),
-                          y: max(bounds.minY, min(rect.minY + dy, bounds.maxY - rect.height)),
-                          width: rect.width, height: rect.height)
+            let moved = CGRect(x: max(bounds.minX, min(rect.minX + dx, bounds.maxX - rect.width)),
+                               y: max(bounds.minY, min(rect.minY + dy, bounds.maxY - rect.height)),
+                               width: rect.width, height: rect.height)
+            return committing ? Self.aligned(moved, in: bounds, image: image, from: rect.origin) : moved
         }
 
         // A corner fixes its opposite corner. A side fixes the opposite
@@ -110,8 +140,11 @@ struct SelectionSize {
             size = CGSize(width: min(maxWidth, max(minWidth, rect.width + dw)),
                           height: min(maxHeight, max(minHeight, rect.height + dh)))
         }
-        return CGRect(x: anchor.x - size.width * (1 - unit.x), y: anchor.y - size.height * (1 - unit.y),
-                      width: size.width, height: size.height)
+        let next = CGRect(x: anchor.x - size.width * (1 - unit.x), y: anchor.y - size.height * (1 - unit.y),
+                          width: size.width, height: size.height)
+        guard committing, next != rect else { return next }
+        let rounded = Self.rounded(next, anchor: CGPoint(x: 1 - unit.x, y: 1 - unit.y), in: bounds)
+        return Self.aligned(rounded, in: bounds, image: image, from: rect.origin)
     }
 
     /// Edits keep the lower left fixed unless the new extent needs more room.
@@ -129,9 +162,7 @@ struct SelectionSize {
             size.height = min(value, bounds.height)
         }
         guard size.width >= Self.minimumPoints, size.height >= Self.minimumPoints else { return nil }
-        return CGRect(x: max(bounds.minX, min(selection.minX, bounds.maxX - size.width)),
-                      y: max(bounds.minY, min(selection.minY, bounds.maxY - size.height)),
-                      width: size.width, height: size.height)
+        return Self.rounded(CGRect(origin: selection.origin, size: size), anchor: .zero, in: bounds)
     }
 
     static func points(for pixels: CGRect, in bounds: CGRect, image: CGSize) -> CGRect {
@@ -139,6 +170,14 @@ struct SelectionSize {
         let y = bounds.height / image.height
         return CGRect(x: bounds.minX + pixels.minX * x, y: bounds.maxY - pixels.maxY * y,
                       width: pixels.width * x, height: pixels.height * y)
+    }
+
+    // An odd point length at 1.5x covers a final half pixel. Recover the
+    // whole-point size only if it reproduces the exact stored pixel region.
+    static func restored(from crop: CGRect, in bounds: CGRect, image: CGSize) -> CGRect {
+        let rect = points(for: crop, in: bounds, image: image)
+        let candidate = CGRect(origin: rect.origin, size: CGSize(width: floor(rect.width), height: floor(rect.height)))
+        return pixels(for: candidate, in: bounds, image: image) == crop ? candidate : rect
     }
 
     static func pixels(for rect: CGRect, in bounds: CGRect, image: CGSize) -> CGRect? {

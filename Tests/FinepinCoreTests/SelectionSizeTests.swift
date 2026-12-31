@@ -43,7 +43,7 @@ struct SelectionSizeTests {
         #expect(state.resizing(narrow, axis: .width, value: 0.01, in: bounds) == nil)
         #expect(state.resizing(narrow, axis: .height, value: 0.001, in: bounds) == nil)
         let accepted = try #require(state.resizing(narrow, axis: .height, value: 0.01, in: bounds))
-        #expect(accepted.size == CGSize(width: 16, height: 0.01))
+        #expect(accepted.size == CGSize(width: 16, height: 1))
         #expect(SelectionSize.pixels(for: accepted, in: bounds, image: image) != nil)
         let huge = try #require(state.resizing(narrow, axis: .height, value: .greatestFiniteMagnitude, in: bounds))
         #expect(bounds.contains(huge) && huge.width == bounds.width && huge.height > 0)
@@ -63,25 +63,25 @@ struct SelectionSizeTests {
         #expect(SelectionSize.pixels(for: rounded, in: bounds, image: image)?.width == 494)
     }
 
-    @Test func unlockedEditsKeepLogicalChangesWithinTheSameBitmapCrop() throws {
+    @Test func unlockedEditsCommitWholePointsBeforePixelConversion() throws {
         let state = SelectionSize()
         let retina = CGSize(width: bounds.width * 2, height: bounds.height * 2)
         let first = try #require(state.resizing(region, axis: .width, value: 300.1, in: bounds))
         let second = try #require(state.resizing(first, axis: .width, value: 300.4, in: bounds))
-        #expect(first.width == 300.1 && second.width == 300.4)
+        #expect(first == region && second == region)
         #expect(second.origin == region.origin && second.height == region.height)
-        #expect(SelectionSize.pixels(for: first, in: bounds, image: retina)?.width == 601)
-        #expect(SelectionSize.pixels(for: second, in: bounds, image: retina)?.width == 601)
+        #expect(SelectionSize.pixels(for: first, in: bounds, image: retina)?.width == 600)
+        #expect(SelectionSize.pixels(for: second, in: bounds, image: retina)?.width == 600)
         for value in [CGFloat.zero, -.infinity, .nan, .infinity] {
             #expect(state.resizing(region, axis: .height, value: value, in: bounds) == nil)
         }
     }
 
-    @Test func lockedEditsRetainExactRatioAcrossFractionalScalesAndUnlock() throws {
+    @Test func lockedEditsRoundBothDimensionsWithoutChangingTheRatioUsedForTheNextEdit() throws {
         var state = SelectionSize()
         state.toggleLock(for: region.size)
         let small = try #require(state.resizing(region, axis: .width, value: 5.5, in: bounds))
-        #expect(abs(small.height - 3.3) < 1e-10)
+        #expect(small.size == CGSize(width: 6, height: 3))
         let big = try #require(state.resizing(small, axis: .height, value: 240, in: bounds))
         #expect(big == CGRect(x: 100, y: 180, width: 400, height: 240))
         #expect(state.resizing(region, axis: .width, value: 400, in: bounds) == big)
@@ -122,6 +122,42 @@ struct SelectionSizeTests {
                 }
             }
         }
+    }
+
+    @Test func committingEachHandleKeepsItsOppositeEdgeInsideTheDisplay() throws {
+        let state = SelectionSize()
+        for handle in RectangleHandle.allCases {
+            let start = handle.point(in: region)
+            let drag = SelectionSize.Adjustment(selection: region, start: start, handle: handle)
+            let end = CGPoint(x: start.x + 7.5, y: start.y - 12.25)
+            let preview = try #require(state.adjusted(drag, to: end, in: bounds, image: bounds.size))
+            let result = try #require(state.adjusted(drag, to: end, in: bounds, image: bounds.size, committing: true))
+            #expect(preview.size != result.size)
+            #expect(result.width == preview.width.rounded() && result.height == preview.height.rounded())
+            #expect(start.x == region.minX ? result.maxX == region.maxX : result.minX == region.minX)
+            #expect(start.y == region.minY ? result.maxY == region.maxY : result.minY == region.minY)
+            let outside = CGPoint(x: start.x + 2000, y: start.y - 2000)
+            let clamped = try #require(state.adjusted(drag, to: outside, in: bounds, image: bounds.size, committing: true))
+            #expect(bounds.contains(clamped) && clamped.width >= 1 && clamped.height >= 1)
+        }
+    }
+
+    @Test func fractionalOriginsAlignWithoutAddingPixelsOrChangingOldRestores() throws {
+        for scale: CGFloat in [1, 2] {
+            let bitmap = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            let rect = region.offsetBy(dx: 0.5 / scale, dy: 0.5 / scale)
+            let adjusted = SelectionSize.aligned(rect, in: bounds, image: bitmap)
+            let pixels = try #require(SelectionSize.pixels(for: adjusted, in: bounds, image: bitmap))
+            #expect(abs(adjusted.minX - rect.minX) <= 0.5 / scale && abs(adjusted.minY - rect.minY) <= 0.5 / scale)
+            #expect(pixels.size == CGSize(width: region.width * scale, height: region.height * scale))
+            #expect(SelectionSize.restored(from: pixels, in: bounds, image: bitmap) == adjusted)
+        }
+        let legacy = CGRect(x: 201, y: 61, width: 815, height: 345)
+        let retina = CGSize(width: bounds.width * 2, height: bounds.height * 2)
+        let restored = SelectionSize.restored(from: legacy, in: bounds, image: retina)
+        #expect(restored.size == CGSize(width: 407.5, height: 172.5))
+        let handle = SelectionSize.Adjustment(selection: restored, start: restored.origin, handle: .bottomLeft)
+        #expect(SelectionSize().adjusted(handle, to: restored.origin, in: bounds, image: retina, committing: true) == restored)
     }
 
     @Test func scrollFreezeRestoresEitherModeWithoutLosingLogicalPrecision() throws {

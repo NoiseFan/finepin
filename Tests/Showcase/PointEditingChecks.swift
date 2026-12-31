@@ -65,7 +65,7 @@ extension ScrollRegionSmoke {
         let w = fields(h)[0]
         for value in [300.1, 300.4] {
             submit(w, String(value), in: h.size)
-            precondition(view.selection!.width == value && view.selectedPixels!.width == 601)
+            precondition(view.selection?.width == 300 && view.selectedPixels?.width == 600 && w.stringValue == "300")
         }
         let odd = CGRect(x: 201, y: 61, width: 815, height: 345)
         set(view, SelectionSize.points(for: odd, in: screen, image: signature.pixels))
@@ -107,7 +107,7 @@ extension ScrollRegionSmoke {
         view.keyDown(with: key(53))
         try checkHistory()
         precondition(view.selection?.size == CGSize(width: 300, height: 180))
-        precondition(stages == [.committed, .committed, .adjustmentPreview, .adjustmentPreview])
+        precondition(stages == [.adjustmentPreview, .adjustmentPreview])
         h.entry!.performClick(nil)
         try await awaitCondition("first frame overlay") { h.starts == 1 }
         precondition(h.size.isDisabled && canvas.isHidden && fields(h).isEmpty)
@@ -128,14 +128,14 @@ extension ScrollRegionSmoke {
         let source = CGImageSourceCreateWithData(before as CFData, nil)!
         let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil)!
         precondition(decoded.width == 600 && decoded.height == 360)
-        print("PASS same 601px edit, odd crop, drag Escape, failed freeze, ratio, history, output routes and native PNG")
+        print("PASS rounded 600px edit, odd crop, drag Escape, failed freeze, ratio, history, output routes and native PNG")
 
         view.mouseDown(with: mouse(.leftMouseDown, 500))
         view.mouseDragged(with: mouse(.leftMouseDragged, 550))
         view.mouseUp(with: mouse(.leftMouseUp, 600))
         precondition(stages.suffix(2) == [.adjustmentPreview, .committed])
         precondition(view.selection == CGRect(x: 200, y: 120, width: 400, height: 240))
-        print("PASS two distinct 601px edits committed, drag and Escape preview only, mouse-up committed")
+        print("PASS two rounded edits kept the same crop, drag and Escape preview only, mouse-up committed")
 
         let small = Harness(directory)
         small.select(CGRect(x: 10, y: 10, width: 15, height: 16))

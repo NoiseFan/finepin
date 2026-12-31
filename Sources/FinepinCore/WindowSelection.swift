@@ -249,8 +249,15 @@ struct FinepinWindowSelectionController {
         let shouldConfirm = pointerDown.shiftHeld && (!shiftHeld || shiftReleasePending)
         shiftReleasePending = false
         if let region {
-            if region.isEmpty { updatePointer(at: point, display: display, displayID: displayID) }
-            return .region(region)
+            let bounds = CGRect(origin: .zero, size: display.size)
+            let visible = region.intersection(bounds)
+            guard !visible.isEmpty else {
+                updatePointer(at: point, display: display, displayID: displayID)
+                return .region(region)
+            }
+            let anchor = CGPoint(x: point.x < pointerDown.point.x ? 1 : 0,
+                                 y: point.y < pointerDown.point.y ? 1 : 0)
+            return .region(SelectionSize.rounded(visible, anchor: anchor, in: bounds))
         }
         let target = targets.target(at: point, from: display)
         if !pointerDown.shiftHeld, pointerDown.displayID == displayID,

@@ -378,7 +378,9 @@ final class RegionCaptureController: NSObject {
     private func updateSelection(_ rect: CGRect, on panel: SelectionOverlayPanel?,
                                  update: SelectionOverlayView.SelectionUpdate = .committed) {
         guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
-        let nextRect = rect.standardized.intersection(view.bounds)
+        // Intersecting an already-contained rect recomputes its width and
+        // height from the edges and can lose exact whole points at 1.5x.
+        let nextRect = view.bounds.contains(rect) ? rect : rect.standardized.intersection(view.bounds)
         guard nextRect.width > 0, nextRect.height > 0 else {
             clearSelection()
             return
@@ -470,7 +472,9 @@ final class RegionCaptureController: NSObject {
         case .ignored, .toggled:
             return
         case let .region(rect):
-            updateSelection(rect, on: panel)
+            guard let view = panel?.contentView as? SelectionOverlayView else { return }
+            let image = CGSize(width: view.image.width, height: view.image.height)
+            updateSelection(SelectionSize.aligned(rect, in: view.bounds, image: image), on: panel)
         case let .desktop(point):
             guard !regionOnly, selectedRect == nil, let panel, isExposedDesktopPoint(point, below: panel) else { return }
             selectFullScreen(on: panel)
@@ -782,7 +786,7 @@ final class RegionCaptureController: NSObject {
               let candidate = captureSession.restoreCandidate(for: display) else { return }
         let pixels = CGRect(x: candidate.x, y: candidate.y, width: candidate.width, height: candidate.height)
         let image = CGSize(width: display.pixelWidth, height: display.pixelHeight)
-        updateSelection(SelectionSize.points(for: pixels, in: view.bounds, image: image), on: panel)
+        updateSelection(SelectionSize.restored(from: pixels, in: view.bounds, image: image), on: panel)
     }
 
     private func performOutput(_ output: ShotToolbarOutput, on panel: SelectionOverlayPanel?,

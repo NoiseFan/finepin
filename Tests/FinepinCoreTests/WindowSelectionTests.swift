@@ -229,6 +229,23 @@ struct WindowSelectionTests {
                                       shiftHeld: true) == .toggled([2]))
     }
 
+    @Test func onlyMouseUpRoundsClippedDimensionsFromTheFixedCorner() {
+        var picker = FinepinWindowSelectionController(targets: .init(frontToBack: []))
+        let start = CGPoint(x: 120, y: 80)
+        for dx: CGFloat in [-40.5, 40.5] {
+            for dy: CGFloat in [-21.25, 21.25] {
+                let end = CGPoint(x: start.x + dx, y: start.y + dy)
+                picker.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
+                #expect(picker.movePointer(to: end, displayID: 1)?.size == CGSize(width: 40.5, height: 21.25))
+                let expected = CGRect(x: dx < 0 ? 79 : 120, y: dy < 0 ? 59 : 80, width: 41, height: 21)
+                #expect(picker.endPointer(at: end, display: display, displayID: 1, shiftHeld: false) == .region(expected))
+            }
+        }
+        picker.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
+        #expect(picker.endPointer(at: CGPoint(x: 280, y: 79.9), display: display, displayID: 1, shiftHeld: false)
+            == .region(CGRect(x: 120, y: 79, width: 120, height: 1)))
+    }
+
     @Test func ordinaryDragStartsAtMouseDownEvenOverBlockedWindows() {
         let start = CGPoint(x: 80, y: 50)
         let end = CGPoint(x: 60, y: 80)
