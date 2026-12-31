@@ -1532,6 +1532,23 @@ extension RegionCaptureFixture {
         return number
     }
 
+    // A nil target means the synthetic grid owned by this fixture. Resolve
+    // the overlay through the same AX and single-window checks as a click.
+    func hoverOverlay(at point: CGPoint, above target: NSWindow?, stable: Bool = false) throws -> Int? {
+        func read() throws -> Int? {
+            let backing = target ?? window
+            let location = CGPoint(x: point.x, y: screen.frame.maxY - point.y)
+            guard backing.isVisible, backing.isOnActiveSpace, backing.frame.contains(location),
+                  backing.windowNumber > 0, NSApp.window(withWindowNumber: backing.windowNumber) === backing,
+                  let number = try windowOverlay(at: point),
+                  NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: number) == backing.windowNumber
+            else { return nil }
+            return number
+        }
+        if stable { return try stableOverlayNumber(step: "hover-grid", read: read) }
+        return try read()
+    }
+
     func clickWindow(at point: CGPoint, checkTarget: (Int) throws -> Void) throws {
         try verifyOutputDirectory()
         let number = try stableOverlayNumber(step: "window-click") { try windowOverlay(at: point) }

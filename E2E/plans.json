@@ -621,6 +621,22 @@
       ]
     },
     {
+      "id": "capture.window.overlap-hover-save",
+      "title": "从底图连续移入重叠窗口，两轮切换前后窗高亮并保存完整后窗",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "runner-screen-recording", "accessibility", "post-events", "save-panel", "macos-15.2", "single-3840x2160-1x"],
+      "steps": [
+        "用黑色前窗遮住后窗的金色色标，在前窗独有区域添加青色参照标。从英文菜单进入 Capture Region",
+        "从合成底图空白点核对两窗均无高亮，分段进入前窗重叠点，再移到后窗露出的红色色标。沿原路径返回重叠点，再移回红色色标，全程不重置指针",
+        "第二轮结束后在原位单击后窗，检查同一浮层的固定画布和另存按钮，在受保护目录保存一张 PNG"
+      ],
+      "assertions": [
+        "只读已核验的原浮层内 328 × 40 条带，底图、前窗、后窗、前窗、后窗各连续两帧。初始前后窗均无轮廓且两标记亮度状态相同",
+        "前窗命中时青色原色、蓝色压暗，后窗命中时蓝色原色、青色压暗。两轮均只在当前候选边缘显示 2 px 黄色虚线，两侧均无实线，重叠处始终保持前窗黑色",
+        "输出按原倍率包含后窗标题栏、背景和四块完整色标，包括原来被遮挡的金色色标。退出后目录只含原 PNG，回收窗口和目录"
+      ]
+    },
+    {
       "id": "capture.window.single-save-png",
       "title": "从区域截图单击被部分遮挡的窗口，使用固定画布工具栏另存 PNG",
       "status": "ready",
