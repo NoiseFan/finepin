@@ -6,7 +6,9 @@ private final class SelectionSizeField: NSTextField {
 
     override func mouseDown(with event: NSEvent) {
         guard isEditable, let control = superview as? SelectionSizeControl, control.canEdit() else { return }
-        if currentEditor() == nil { selectText(nil) } else { super.mouseDown(with: event) }
+        // AppKit can install the editor between hit testing and this first mouseDown.
+        // Subsequent clicks hit the editor itself and place the caret normally.
+        selectText(nil)
     }
 }
 
