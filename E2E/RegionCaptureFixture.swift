@@ -156,7 +156,7 @@ final class RegionCaptureFixture {
     }
 
     func dragAndCheckSettingsSelection() throws {
-        try drag(from: selection.origin, to: CGPoint(x: selection.maxX, y: selection.maxY))
+        try dragSettingsSelection(from: selection.origin, to: CGPoint(x: selection.maxX, y: selection.maxY))
         _ = try waitForSelection()
     }
 
@@ -164,7 +164,9 @@ final class RegionCaptureFixture {
 
     func expectScreenSelection(_ size: CGSize, step: String) throws {
         selection = CGRect(origin: .zero, size: size)
-        let frames = try waitForSelection(step: step + "-dimensions")
+        // AX may report a full-screen panel while its WindowServer frame is animating.
+        let center = CGPoint(x: screen.frame.midX, y: screen.frame.midY)
+        let windowNumber = try stableSettingsOverlay(at: center, step: step)
         let panels = try windows()
         guard let overlay, panels.count == 1, CFEqual(panels[0], overlay),
               try find("selection.fixed", in: overlay) == nil else {
@@ -174,16 +176,52 @@ final class RegionCaptureFixture {
         // AX uses a top-left origin. Keep the controls clear of both the menu bar and Dock.
         var visible = screen.visibleFrame
         visible.origin.y = screen.frame.maxY - visible.maxY
-        for (id, frame) in [("selection.width", frames.widthField), ("selection.height", frames.heightField),
-                            ("output.saveAs", frames.saveButton)] {
-            var actual = "frame=\(frame) visible=\(visible)"
-            guard visible.contains(frame), let control = try find(id, in: overlay), try owned(control),
-                  try menu.onScreen(control) == frame,
-                  let owner = try attribute(control, kAXTopLevelUIElementAttribute), CFEqual(owner, overlay),
-                  try attribute(control, kAXEnabledAttribute) as? Bool == true,
-                  try menu.centerHits(control, frame: frame, actual: &actual) else {
-                throw RunnerError.assertionFailed("\(step) expected=usable-\(id) actual=\(actual)")
+        let system = AXUIElementCreateSystemWide()
+        var previous: SelectionFrames?
+        let frames: SelectionFrames = try menu.wait("\(step)-controls", expected: "stable dimensions and exact center hits") { actual in
+            let prior = previous
+            previous = nil
+            actual = "visible=\(visible)"
+            let current = try self.windows()
+            guard current.count == 1, CFEqual(current[0], overlay), try self.focusedOverlay(overlay),
+                  try self.find("selection.fixed", in: overlay) == nil else { return nil }
+            guard try self.settingsOverlay(at: center) == windowNumber else {
+                throw RunnerError.assertionFailed("\(step) expected=stable-overlay actual=target-changed")
             }
+            @MainActor func checkedFrame(_ id: String) throws -> CGRect? {
+                guard let control = try self.find(id, in: overlay), try self.owned(control),
+                      let frame = try self.menu.onScreen(control), visible.contains(frame),
+                      let owner = try self.attribute(control, kAXTopLevelUIElementAttribute), CFEqual(owner, overlay),
+                      try self.attribute(control, kAXEnabledAttribute) as? Bool == true else { return nil }
+                actual += " \(id)=\(frame)"
+                if id != "output.saveAs" {
+                    guard try self.menu.role(control) == kAXTextFieldRole,
+                          let value = try self.attribute(control, kAXValueAttribute) as? String,
+                          Int(value) == Int(id == "selection.width" ? size.width : size.height) else { return nil }
+                } else if try self.menu.role(control) != kAXButtonRole { return nil }
+                // App-scoped hit testing can return AXError.notImplemented for a text field.
+                // Require the exact candidate element at the topmost screen position.
+                @MainActor func hit(_ scope: AXUIElement, _ label: String) throws -> (AXError, Bool) {
+                    var element: AXUIElement?
+                    let code = AXUIElementCopyElementAtPosition(scope, Float(frame.midX), Float(frame.midY), &element)
+                    try self.checkAccess(code, operation: "settings-control-hit")
+                    let same = code == .success && element.map { CFEqual($0, control) } == true
+                    actual += " \(label)=\(code.rawValue) same=\(same)"
+                    return (code, same)
+                }
+                let (status, local) = try hit(self.application, "app")
+                let (systemStatus, topmost) = try hit(system, "system")
+                if (status == .success && !local) || (systemStatus == .success && !topmost) {
+                    throw RunnerError.assertionFailed("\(step) expected=exact-center-hit actual=\(actual)")
+                }
+                guard topmost, local || (id != "output.saveAs" && status == .notImplemented) else { return nil }
+                return frame
+            }
+            guard let width = try checkedFrame("selection.width"), let height = try checkedFrame("selection.height"),
+                  let save = try checkedFrame("output.saveAs") else { return nil }
+            let observed = SelectionFrames(saveButton: save, widthField: width, heightField: height)
+            previous = observed
+            return prior == observed ? observed : nil
         }
         print("STEP_PASS name=\(step) size=\(size) controls=\(frames)")
     }
@@ -193,7 +231,115 @@ final class RegionCaptureFixture {
         let start = CGPoint(x: displaySize.width - 2, y: displaySize.height - 2)
         let end = CGPoint(x: start.x - inwardX, y: start.y - inwardY)
         print("STEP_START name=drag-bottom-right from=\(start) to=\(end)")
-        try drag(from: start, to: end)
+        try dragSettingsSelection(from: start, to: end)
+    }
+
+    // The single display and borderless overlay share Quartz's top-left coordinates.
+    // AppKit hit testing uses the bottom-left origin.
+    private func settingsOverlay(at point: CGPoint) throws -> Int? {
+        let pid = process.processIdentifier
+        let system = AXUIElementCreateSystemWide()
+        try requireOverlayFocus()
+        guard screen.frame.contains(point) else { return nil }
+        let location = CGPoint(x: point.x, y: screen.frame.maxY - point.y)
+        let number = NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0)
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let panels = try windows()
+        guard let overlay, panels.count == 1, CFEqual(panels[0], overlay), number > 0,
+              let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let fullScreen = windows.filter { item in
+            guard item[kCGWindowOwnerPID as String] as? Int == Int(pid),
+                  let frame = item[kCGWindowBounds as String] as? NSDictionary else { return false }
+            return CGRect(dictionaryRepresentation: frame) == screen.frame
+        }
+        guard fullScreen.count == 1, fullScreen[0][kCGWindowNumber as String] as? Int == number else { return nil }
+        var hit: AXUIElement?
+        let result = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)
+        try checkAccess(result, operation: "settings-overlay-hit")
+        guard result == .success, let hit, try owned(hit) else { return nil }
+        return number
+    }
+
+    private func stableSettingsOverlay(at point: CGPoint, step: String) throws -> Int {
+        // The AX window can become focused before it receives mouse events.
+        var windowNumber: Int?
+        var stable = 0
+        for _ in 0...30 {
+            pumpEvents()
+            let current = try settingsOverlay(at: point)
+            stable = current == nil ? 0 : (current == windowNumber ? stable + 1 : 1)
+            windowNumber = current
+            if stable == 5 { break }
+        }
+        guard let windowNumber, stable == 5 else {
+            throw RunnerError.desktopBlocked("\(step) expected=stable-full-screen-overlay actual=consecutive:\(stable)")
+        }
+        print("STEP_PASS name=\(step)-geometry pid=\(process.processIdentifier) window=\(windowNumber) bounds=\(screen.frame) stable=\(stable)")
+        return windowNumber
+    }
+
+    private func dragSettingsSelection(from start: CGPoint, to end: CGPoint) throws {
+        let pid = process.processIdentifier
+        let windowNumber = try stableSettingsOverlay(at: start, step: "settings-drag")
+        guard NSEvent.pressedMouseButtons == 0,
+              let original = CGEvent(source: nil)?.location else {
+            throw RunnerError.desktopBlocked("region-drag expected=stable-candidate-overlay-and-pointer actual=unverified")
+        }
+        func checkTarget(_ point: CGPoint) throws {
+            guard try settingsOverlay(at: point) == windowNumber else {
+                throw RunnerError.desktopBlocked("region-drag expected=same-overlay-at-\(point) actual=target-changed")
+            }
+        }
+
+        func mouse(_ kind: CGEventType, _ point: CGPoint) throws -> CGEvent {
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
+                                      mouseButton: .left) else {
+                throw RunnerError.assertionFailed("region-input expected=mouse-event actual=creation-failed")
+            }
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            return event
+        }
+
+        func performDrag() throws {
+            pumpEvents()
+            try checkTarget(start)
+            guard NSEvent.pressedMouseButtons == 0 else {
+                throw RunnerError.desktopBlocked("region-drag expected=no-buttons-down actual=pointer-in-use")
+            }
+            var up = try mouse(.leftMouseUp, start)
+            try mouse(.leftMouseDown, start).post(tap: .cghidEventTap)
+            // Release even if the candidate exits or loses focus mid-gesture.
+            defer {
+                up.timestamp = DispatchTime.now().uptimeNanoseconds
+                up.post(tap: .cghidEventTap)
+                pumpEvents()
+            }
+            for step in 1...4 {
+                pumpEvents()
+                let fraction = CGFloat(step) / 4
+                let point = CGPoint(x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction)
+                try checkTarget(point)
+                let dragged = try mouse(.leftMouseDragged, point)
+                up = try mouse(.leftMouseUp, point)
+                dragged.post(tap: .cghidEventTap)
+            }
+            pumpEvents()
+            try checkTarget(end)
+        }
+
+        try checkTarget(start)
+        print("STEP_START name=region-drag pid=\(pid) window=\(windowNumber) from=\(start) to=\(end)")
+        try mouse(.mouseMoved, start).post(tap: .cghidEventTap)
+        do {
+            try performDrag()
+        } catch {
+            if CGWarpMouseCursorPosition(original) != .success { fputs("CLEANUP_FAILED region-pointer\n", stderr) }
+            throw error
+        }
+        guard CGWarpMouseCursorPosition(original) == .success else {
+            throw RunnerError.assertionFailed("CLEANUP_FAILED region-pointer")
+        }
     }
 
     func prepareGrid(round: Int) throws -> [RegionCopyFixture.RGB] {
