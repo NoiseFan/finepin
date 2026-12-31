@@ -693,6 +693,40 @@ final class RegionCaptureFixture {
         selectionFrames = adjusted
     }
 
+    func pressFWhileWaiting() throws {
+        guard let overlay else {
+            throw RunnerError.assertionFailed("before-F expected=waiting-for-selection actual=missing-overlay")
+        }
+        for id in ["selection.width", "selection.height", "selection.fixed", "output.saveAs", "output.copy"] {
+            if try find(id, in: overlay) != nil {
+                throw RunnerError.assertionFailed("before-F expected=no-selection actual=\(id)")
+            }
+        }
+        try sendKey(3) // Plain F.
+    }
+
+    func dragAndCheckSelection(from start: CGPoint, to end: CGPoint, expected: CGRect,
+                               pinSize: CGSize, step: String) throws {
+        guard pinSize.width == pinSize.height, pinSize.width == 32 || pinSize.width == 34 else {
+            throw RunnerError.assertionFailed("\(step) expected=32-or-34-pt-square-AX-pin actual=\(pinSize)")
+        }
+        print("STEP_START name=\(step) from=\(start) to=\(end) expected=\(expected)")
+        let resizing = selection.size != expected.size
+        try drag(from: start, to: end)
+        selection = expected
+        if resizing { _ = try waitForSelection(step: step + "-dimensions") }
+
+        // The 32 pt pin sits 8 pt to the right. AX can expand its frame by 1 pt
+        // per side. Keep the exact center and the same AX size observed after F.
+        // While the selection touches the top edge the pin clears the menu bar.
+        let pinTop = max(expected.minY, screen.frame.maxY - screen.visibleFrame.maxY)
+        let pin = CGRect(x: expected.maxX + 24 - pinSize.width / 2, y: pinTop + 16 - pinSize.height / 2,
+                         width: pinSize.width, height: pinSize.height)
+        try rightEdgePin(matching: pin)
+        // A move preserves both dimensions. Read fresh frames only after the pin moved.
+        selectionFrames = try waitForSelection(step: step + "-settled")
+    }
+
     func restoreSelection(matching expected: SelectionFrames) throws {
         guard let overlay, try saveButton(in: overlay) == nil else {
             throw RunnerError.assertionFailed("before-R expected=waiting-for-selection actual=missing-overlay-or-already-selected")
