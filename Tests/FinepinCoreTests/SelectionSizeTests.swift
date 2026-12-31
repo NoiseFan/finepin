@@ -128,6 +128,52 @@ struct SelectionSizeTests {
         }
     }
 
+    @Test func steppedResizesKeepTheSamePixelAnchorAsOneDrag() throws {
+        let display = CGRect(x: 0, y: 0, width: 800, height: 500)
+        for scale: CGFloat in [1, 1.5, 2] {
+            let bitmap = CGSize(width: display.width * scale, height: display.height * scale)
+            for locked in [false, true] {
+                for handle in [RectangleHandle.left, .right, .bottom, .top] {
+                    let horizontal = handle == .left || handle == .right
+                    let direction: CGFloat = handle == .left || handle == .top ? -1 : 1
+                    let initial = CGRect(x: scale == 1 ? 100 : 133 / scale, y: 100, width: 100, height: 100)
+                    var state = SelectionSize()
+                    if locked { state.toggleLock(for: initial.size) }
+                    func resize(_ rect: CGRect, by delta: CGFloat) throws -> CGRect {
+                        let start = handle.point(in: rect)
+                        let drag = SelectionSize.Adjustment(selection: rect, start: start, handle: handle)
+                        let end = CGPoint(x: start.x + (horizontal ? delta * direction : 0),
+                                          y: start.y + (horizontal ? 0 : delta * direction))
+                        return try #require(state.adjusted(drag, to: end, in: display, image: bitmap, committing: true))
+                    }
+                    var stepped = initial
+                    for distance: CGFloat in [1, 2, 0, -1, -2, 0, 1, 2, 3, 4, 3, 2, 1, 0] {
+                        let extent = horizontal ? stepped.width : stepped.height
+                        stepped = try resize(stepped, by: 100 + distance - extent)
+                        let direct = try resize(initial, by: distance)
+                        let crop = try #require(SelectionSize.pixels(for: stepped, in: display, image: bitmap))
+                        #expect(stepped.size == direct.size)
+                        #expect(crop == SelectionSize.pixels(for: direct, in: display, image: bitmap))
+                        if scale == 1.5, !locked, handle == .left {
+                            let width = ceil((100 + distance) * scale)
+                            #expect(crop == CGRect(x: 283 - width, y: 450, width: width, height: 150))
+                        }
+                        if scale == 1, locked, handle == .right {
+                            let side = 100 + distance
+                            #expect(crop == CGRect(x: 100, y: 350 - ceil(side / 2), width: side, height: side))
+                        }
+                        let restored = SelectionSize.restored(from: crop, in: display, image: bitmap)
+                        #expect(restored.size == stepped.size)
+                        #expect(SelectionSize.pixels(for: restored, in: display, image: bitmap) == crop)
+                        stepped = restored
+                    }
+                    #expect(stepped.size == initial.size && abs(stepped.minX - initial.minX) < 1e-9
+                            && abs(stepped.minY - initial.minY) < 1e-9)
+                }
+            }
+        }
+    }
+
     @Test func pointEditsClampBothAxesOnANonzeroDisplay() throws {
         let display = CGRect(x: -800, y: -200, width: 800, height: 500)
         let square = CGRect(x: -250, y: 80, width: 200, height: 200)

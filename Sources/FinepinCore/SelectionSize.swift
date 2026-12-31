@@ -52,11 +52,15 @@ struct SelectionSize {
         return abs(value - half) <= 2 * precision ? half : value
     }
 
-    // Round the extent, not the two edges. The normalized anchor is the
-    // stationary corner or the midpoint opposite a dragged side.
+    private static func wholePoints(_ size: CGSize, in bounds: CGRect) -> CGSize {
+        CGSize(width: min(floor(bounds.width), max(1, size.width.rounded())),
+               height: min(floor(bounds.height), max(1, size.height.rounded())))
+    }
+
+    // Round the extent, not the two edges.
     static func rounded(_ rect: CGRect, anchor: CGPoint, in bounds: CGRect) -> CGRect {
-        let width = min(floor(bounds.width), max(1, rect.width.rounded()))
-        let height = min(floor(bounds.height), max(1, rect.height.rounded()))
+        let size = wholePoints(rect.size, in: bounds)
+        let width = size.width, height = size.height
         let x = rect.minX + (rect.width - width) * anchor.x
         let y = rect.minY + (rect.height - height) * anchor.y
         return CGRect(x: max(bounds.minX, min(x, bounds.maxX - width)),
@@ -64,8 +68,7 @@ struct SelectionSize {
                       width: width, height: height)
     }
 
-    // Centered resizing can put an odd-sized region between pixels. Align the
-    // committed origin so outward crop rounding doesn't add a row or column.
+    // Keep a new or moved selection on the pixel grid without enlarging its crop.
     static func aligned(_ rect: CGRect, in bounds: CGRect, image: CGSize, from start: CGPoint = .zero) -> CGRect {
         guard rect.width == rect.width.rounded(), rect.height == rect.height.rounded() else { return rect }
         // Round displacement from the original pixel. A half-pixel tie must
@@ -156,8 +159,17 @@ struct SelectionSize {
         let next = CGRect(x: anchor.x - size.width * (1 - unit.x), y: anchor.y - size.height * (1 - unit.y),
                           width: size.width, height: size.height)
         guard committing, next != rect else { return next }
-        let rounded = Self.rounded(next, anchor: CGPoint(x: 1 - unit.x, y: 1 - unit.y), in: bounds)
-        return Self.aligned(rounded, in: bounds, image: image, from: rect.origin)
+        let committed = Self.wholePoints(size, in: bounds)
+        guard let old = Self.pixels(for: rect, in: bounds, image: image),
+              let new = Self.pixels(for: CGRect(origin: bounds.origin, size: committed),
+                                   in: bounds, image: image) else { return nil }
+        // Match the same pixel edge or midpoint before and after each resize.
+        // Rounding each gesture's displacement instead would accumulate ties.
+        let x = old.minX + floor(old.width * (1 - unit.x)) - floor(new.width * (1 - unit.x))
+        let y = image.height - old.maxY + floor(old.height * (1 - unit.y)) - floor(new.height * (1 - unit.y))
+        let origin = CGPoint(x: bounds.minX + max(0, min(x, image.width - new.width)) * bounds.width / image.width,
+                             y: bounds.minY + max(0, min(y, image.height - new.height)) * bounds.height / image.height)
+        return CGRect(origin: origin, size: committed)
     }
 
     /// Edits keep the lower left fixed unless the new extent needs more room.
