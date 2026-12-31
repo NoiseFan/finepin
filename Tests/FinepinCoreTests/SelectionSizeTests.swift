@@ -89,6 +89,45 @@ struct SelectionSizeTests {
         #expect(state.resizing(big, axis: .height, value: 350, in: bounds)?.width == 400)
     }
 
+    @Test func lockedHalfPointsRoundUpAfterScaling() throws {
+        let square = CGRect(x: 100, y: 100, width: 100, height: 100)
+        var state = SelectionSize()
+        state.toggleLock(for: square.size)
+        let below = CGFloat(100.5).nextDown
+        for policy in [SelectionSize(), state] {
+            let edited = try #require(policy.resizing(square, axis: .width, value: below, in: bounds))
+            #expect(edited.size == square.size)
+        }
+        let start = RectangleHandle.right.point(in: square)
+        let drag = SelectionSize.Adjustment(selection: square, start: start, handle: .right)
+        for (width, expected): (CGFloat, CGFloat) in [(100.5, 101), (100.499999999, 100), (99.5, 100), (99.499999999, 99)] {
+            let edited = try #require(state.resizing(square, axis: .width, value: width, in: bounds))
+            let end = CGPoint(x: square.minX + width, y: start.y)
+            let resized = try #require(state.adjusted(drag, to: end, in: bounds, image: bounds.size, committing: true))
+            #expect(edited.size == CGSize(width: expected, height: expected))
+            #expect(resized.size == edited.size)
+        }
+    }
+
+    @Test func returningAFractionalScaleEdgeDoesNotMoveTheOppositeSide() throws {
+        let display = CGRect(x: 0, y: 0, width: 800, height: 500)
+        let bitmap = CGSize(width: 1200, height: 750)
+        let original = CGRect(x: 133 / 1.5, y: 100, width: 100, height: 100)
+        var rect = original
+        for _ in 0..<8 {
+            for offset: CGFloat in [-1, 1] {
+                let start = RectangleHandle.left.point(in: rect)
+                let drag = SelectionSize.Adjustment(selection: rect, start: start, handle: .left)
+                let end = CGPoint(x: start.x + offset, y: start.y)
+                rect = try #require(SelectionSize().adjusted(drag, to: end, in: display, image: bitmap, committing: true))
+                let pixels = try #require(SelectionSize.pixels(for: rect, in: display, image: bitmap))
+                #expect(pixels.maxX == 283)
+                #expect(pixels.minX == (offset < 0 ? 131 : 133))
+            }
+            #expect(rect == original)
+        }
+    }
+
     @Test func pointEditsClampBothAxesOnANonzeroDisplay() throws {
         let display = CGRect(x: -800, y: -200, width: 800, height: 500)
         let square = CGRect(x: -250, y: 80, width: 200, height: 200)
