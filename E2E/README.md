@@ -85,7 +85,15 @@ bash scripts/e2e.sh --case capture.region.save-png
 bash scripts/e2e.sh --case capture.region.restore-after-cancel
 ```
 
-按 Finepin #63 修订后的 R06，先另存 A（192 × 120 pt），再确认 B（左上角相对 A 向右 24 pt、向下 16 pt，224 × 144 pt）并按 Esc 取消。第三次从菜单截图时换成与前两轮都不同的底图，单按 R。核对 B 的宽高、输入框与另存按钮位置，另存后逐像素验证 B 在新底图中的裁切范围。候选退出后再次核对临时目录中的两张图。取消另存、写入失败及多屏等场景仍在 `capture.region.restore-last-selection` 计划中。
+按 Finepin #63 修订后的 R06，先另存 A（192 × 120 pt），再确认 B（左上角相对 A 向右 24 pt、向下 16 pt，224 × 144 pt）并按 Esc 取消。第三次从菜单截图时换成与前两轮都不同的底图，单按 R。核对 B 的宽高、输入框与另存按钮位置，另存后逐像素验证 B 在新底图中的裁切范围。候选退出后再次核对临时目录中的两张图。写入失败及多屏等场景仍在 `capture.region.restore-last-selection` 计划中。
+
+### 先取消另存为，再退出截图
+
+在上述授权隔离桌面上单独运行 R13。它会独立准备 A 和 B。确认 B 后按 ⌘S，在本轮目录中填入唯一文件名，再按 Esc 取消面板。核对 B 的宽高和控件位置未变，目录中只有原始 A。再按 Esc 退出截图，复查目录后换底图重开。按 Finepin #63 的规则，按 R 应恢复 B，另存的 PNG 应来自新底图。
+
+```sh
+bash scripts/e2e.sh --case capture.region.restore-after-panel-cancel
+```
 
 ## 离屏验证与示例
 
