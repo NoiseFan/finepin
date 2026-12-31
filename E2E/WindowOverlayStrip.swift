@@ -7,9 +7,9 @@ import ScreenCaptureKit
 @MainActor
 enum WindowOverlayStrip {
     static func capture(_ strip: CGRect, fixture: RegionCaptureFixture, overlay: AXUIElement,
-                        id: CGWindowID, above anchor: NSWindow) throws -> CGImage {
+                        id: CGWindowID, above anchor: NSWindow,
+                        display frame: CGRect = CGRect(x: 0, y: 0, width: 3840, height: 2160)) throws -> CGImage {
         guard #available(macOS 15.2, *) else { throw blocked("filter-verification-unavailable") }
-        let frame = CGRect(x: 0, y: 0, width: 3840, height: 2160)
         guard strip.size.width > 0, strip.size.height > 0, strip.width <= 512, strip.height <= 40,
               strip == strip.integral, frame.contains(strip), id != kCGNullWindowID,
               let anchorID = CGWindowID(exactly: anchor.windowNumber), anchorID != kCGNullWindowID,

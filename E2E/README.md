@@ -408,7 +408,7 @@ FINEPIN_CONFIRM_PIN=1 bash scripts/test-region-toolbar.sh
 
 ## 窗口截图计划
 
-以下三个用例为 `ready`，均从英文菜单的 Capture Region 进入快捷操作，通过工具栏 Save as 保存 PNG。请在已登录、解锁、明确授权的一次性隔离桌面上独占单屏，清空桌面目录，关闭其他 Finepin 实例和私人窗口。Finepin 会采集整屏，只允许使用夹具创建的合成素材。运行时保持键鼠空闲，每次只跑一条。
+以下五个用例为 `ready`，均从英文菜单的 Capture Region 进入快捷操作，通过工具栏或原生编辑器的 Save As 保存 PNG。请在已登录、解锁、明确授权的一次性隔离桌面上独占单屏，清空桌面目录，关闭其他 Finepin 实例和私人窗口。Finepin 会采集整屏，只允许使用夹具创建的合成素材。运行时保持键鼠空闲，每次只跑一条。
 
 将 `FINEPIN_APP` 指向使用 Finepin Signing 签名的候选应用。应用须有屏幕录制权限，runner 须有辅助功能和投递事件权限。下表中额外的屏幕录制权限属于 runner，应用和 runner 的授权分别核对。只在上述隔离会话内设置 `FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1`。该变量不会授予系统权限。
 
@@ -417,6 +417,8 @@ FINEPIN_CONFIRM_PIN=1 bash scripts/test-region-toolbar.sh
 | `capture.window.single-save-png` | macOS 13 及以上，单屏至少 1024 × 768 pt，实际可见区须能容纳两扇样窗，倍率为 1× 或 2×。单击后窗露出区，检查固定画布、原生标题栏和四个原尺寸色标，包括被前窗遮住的色标。 |
 | `capture.window.overlap-hover-save` | macOS 15.2 及以上，单屏 3840 × 2160、1×，runner 另需屏幕录制权限。只在已核验的候选浮层内取样，验证两轮前后窗悬停切换及后窗成图。 |
 | `capture.window.shadow-white-background` | macOS 14.4 及以上，单屏 3840 × 2160、1×，runner 另需屏幕录制权限。使用隐藏标准按钮的原生标题栏，只取本进程自建后窗的几何和两份稳定参考图，逐像素核对阴影、白底和内容。 |
+| `capture.window.failure-recovery` | macOS 15.2 及以上，单屏至少 1024 × 768 pt、1×，屏幕中线左侧至少有 456 × 224 pt 可见区域，runner 另需屏幕录制权限。普通单击确认前窗，松手后关闭它，检查专属提示、选择器恢复、原位重选和下一轮输出。 |
+| `capture.window.complete-image` | 同上，左侧可见区至少 526 × 384 pt。先从固定画布进入原生编辑器，不作编辑直接另存，核对标题栏、四个色标及完整内容。第一轮回收后再用独立进程和目录执行失败恢复。 |
 
 在满足对应条件的隔离会话内，从仓库根目录任选一条执行。
 
@@ -424,8 +426,22 @@ FINEPIN_CONFIRM_PIN=1 bash scripts/test-region-toolbar.sh
 FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1 bash scripts/e2e.sh --case capture.window.single-save-png
 FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1 bash scripts/e2e.sh --case capture.window.overlap-hover-save
 FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1 bash scripts/e2e.sh --case capture.window.shadow-white-background
+FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1 bash scripts/e2e.sh --case capture.window.failure-recovery
+FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1 bash scripts/e2e.sh --case capture.window.complete-image
 ```
 
-另存面板只能写入本轮受保护的临时目录。三例均不操作系统剪贴板。结束后检查焦点、文件内容及进程、窗口、临时目录的清理记录。阴影用例先校验应用路径与包信息，再只读检查系统版本、隔离授权、runner 屏幕录制权限和显示条件。预检条件不足时在启动应用前返回 `CASE_BLOCKED`，退出码为 3，不请求授权。
+另存面板只能写入本轮受保护的临时目录。五例均不操作系统剪贴板。结束后检查焦点、文件内容及进程、窗口、临时目录的清理记录。阴影用例先校验应用路径与包信息，再只读检查系统版本、隔离授权、runner 屏幕录制权限和显示条件。预检条件不足时在启动应用前返回 `CASE_BLOCKED`，退出码为 3，不请求授权。
 
-`ready` 表示可执行。通过须同时有 `CASE_PASS`、退出码 0 和清理证据。三例不覆盖完整预选规则、Shift 多选、跨屏、编辑器导出、复制或失败恢复。`capture.window.complete-image` 等其余窗口计划仍为 `planned`。
+失败恢复和完整成图两例在开始、结束和两个阶段之间各采样两次。HID 与 combined 两路都须确认修饰键、左右 Shift、其他按键和鼠标均已释放，计数稳定，指针回到原位。阶段失败也检查结束状态。任一项未证实就停止，不补发输入。
+
+样窗及移动路径按可见区左半侧居中，保留屏幕中心的夹具焦点检查点。通过绑定 PID 和窗口号的 368 × 16 px 条带核对前窗色标和高亮。先核原选择面板的 AXHelp 空闲。只投递一次无修饰键单击，松手后在同一面板上只读轮询，限 200 ms 和 2048 次。仅当精确读到 `Capturing the selected windows…` 或 `正在截取所选窗口…` 才立即关闭原前窗一次。超时或读错即阻断，不补发手势，清理关窗单列。必须观察到前窗消失、后窗仍在、原浮层无部分预览、受保护目录为空和指定错误提示，提示出现和关闭后均复核 AXHelp 已清除。只接受原选择器下唯一附属的失败面板，核验双向父子关系、标题、说明和唯一可按的默认 OK。应用和系统焦点须同时指向面板。连续三轮核对 OK 五点双侧精确命中，面板与选择器同层，前后物理顺序和面板外框一致。操作前再完整复核一次，任一变化即停止。只按一次 OK，在任何移动前核对原选择器焦点与原重叠点后窗高亮。随后在同一重叠点重选后窗，核对新图案的每个像素，再在同一进程开启新会话，检查反转配色和前一份 PNG 未变。
+
+`ready` 表示可执行。通过须同时有 `CASE_PASS`、退出码 0 和清理证据。失败路径只证明单窗确认后的拒绝与恢复。完整预选规则、Shift 多选、跨屏和复制仍为 `planned`。
+
+离线反例只依赖策略源码和内存中的合成条带，不启动应用或读取真实输入。
+
+```sh
+mkdir -p .build
+xcrun swiftc -swift-version 6 -parse-as-library E2E/WindowRecoveryPolicy.swift E2E/Checks/WindowRecoverySmoke.swift -o .build/window-recovery-smoke
+.build/window-recovery-smoke
+```

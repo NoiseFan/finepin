@@ -655,12 +655,13 @@
     {
       "id": "capture.window.complete-image",
       "title": "确认窗口后生成完整窗口图",
-      "status": "planned",
-      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session"],
+      "status": "ready",
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session", "built-app", "authorized-fixture-desktop", "accessibility", "post-events", "save-panel", "runner-screen-recording", "macos-15.2", "single-1x", "visible-left-526x384", "editor"],
       "steps": [
         "准备带标题栏、内容区和已知颜色标记的测试窗口",
         "进入窗口截图并确认单个窗口",
-        "等待窗口图生成后检查 Finepin 预览及原生编辑器未编辑时导出的 PNG"
+        "等待窗口图生成后检查 Finepin 预览及原生编辑器未编辑时导出的 PNG",
+        "回收第一轮进程和目录，复核键鼠后用独立夹具执行 failure-recovery，确认取图失败时无部分成图"
       ],
       "assertions": [
         "输出覆盖窗口完整边界而不是冻结桌面上的矩形裁剪",
@@ -721,12 +722,12 @@
     {
       "id": "capture.window.failure-recovery",
       "title": "窗口关闭或取图失败后恢复",
-      "status": "planned",
-      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session"],
+      "status": "ready",
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session", "built-app", "authorized-fixture-desktop", "accessibility", "post-events", "save-panel", "runner-screen-recording", "macos-15.2", "single-1x", "visible-left-456x224"],
       "steps": [
-        "确认一个窗口后在成图前关闭其中一扇窗口，观察失败提示",
-        "触发一次取图失败并记录选择状态、焦点和窗口高亮",
-        "重新选择窗口并完成一次成功输出"
+        "核对前窗高亮及原选择器 AXHelp 空闲，普通单击一次，松手后确认原选择器已在取图才关闭前窗，检查本轮专属失败提示和 AXHelp 清除",
+        "确认无部分画布或输出，验证原选择器附属失败面板，按一次 OK，在移动前核对原焦点和重叠点后窗高亮",
+        "在同一重叠点重新选择后窗，逐像素核对新图案。在同一进程新开截图，再核对另一图案及原文件"
       ],
       "assertions": [
         "关闭或失败会整组拒绝，不生成部分窗口图",
