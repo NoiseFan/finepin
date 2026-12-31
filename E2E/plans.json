@@ -359,6 +359,22 @@
       ]
     },
     {
+      "id": "capture.region.aspect-lock",
+      "title": "锁定 4∶3 选区后提交宽度并按比例扩展高度",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "从英文菜单进入区域截图，框选 224 × 144 pt，向右和上方留出扩展空间",
+        "解锁状态下依次把宽度改为 400、高度改为 300，各按一次 Return，单击比例锁",
+        "仅把宽度改为 800 并按 Return，检查锁与选区后按 ⌘S，将 PNG 另存到本轮目录"
+      ],
+      "assertions": [
+        "每次按 Return 前核对焦点和逐键草稿，提交后结束编辑，依次显示 400 × 144、400 × 300 和 800 × 600 pt",
+        "锁按钮从 Lock aspect ratio 变为 Unlock aspect ratio 并保持，最后一次提交后图钉向右 400 pt、向上 300 pt，另存按钮可命中",
+        "左下角不变，唯一 PNG 的尺寸和逐像素内容与扩展范围相符，候选退出后文件未变，回收本轮目录和窗口"
+      ]
+    },
+    {
       "id": "capture.region.rectangle",
       "title": "矩形编辑、历史交接与干净输出",
       "status": "planned",

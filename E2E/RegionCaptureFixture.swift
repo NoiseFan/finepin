@@ -639,48 +639,59 @@ extension RegionCaptureFixture {
         guard label == "Lock aspect ratio" else {
             throw RunnerError.assertionFailed("width-lock expected=unlocked actual=\(label)")
         }
-        let frame = frames.widthField
-        var actual = "unverified-width-field"
-        guard let width = try find("selection.width", in: overlay), try owned(width),
-              try menu.onScreen(width) == frame, try attribute(width, kAXEnabledAttribute) as? Bool == true,
-              try attribute(width, kAXFocusedAttribute) as? Bool == false,
-              try menu.centerHits(width, frame: frame, actual: &actual) else {
-            throw RunnerError.assertionFailed("width-click expected=enabled-field-at-center actual=\(actual)")
+        let field = try idleSizeField(.width, frame: frames.widthField, in: overlay)
+        try clickSizeControl(frames.widthField, name: "click-unlocked-width")
+        return field
+    }
+
+    enum SizeAxis: String { case width, height }
+
+    private func idleSizeField(_ axis: SizeAxis, frame: CGRect, in overlay: AXUIElement) throws -> AXUIElement {
+        var actual = "unverified-\(axis)-field"
+        guard let field = try find("selection.\(axis.rawValue)", in: overlay), try owned(field),
+              try menu.onScreen(field) == frame, try attribute(field, kAXEnabledAttribute) as? Bool == true,
+              try attribute(field, kAXFocusedAttribute) as? Bool == false,
+              try menu.centerHits(field, frame: frame, actual: &actual) else {
+            throw RunnerError.assertionFailed("\(axis)-click expected=enabled-field-at-center actual=\(actual)")
         }
+        return field
+    }
+
+    private func clickSizeControl(_ frame: CGRect, name: String) throws {
         let point = CGPoint(x: frame.midX, y: frame.midY)
         guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
               let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
-            throw RunnerError.assertionFailed("width-click expected=mouse-pair actual=creation-failed")
+            throw RunnerError.assertionFailed("\(name) expected=mouse-pair actual=creation-failed")
         }
         try requireOverlayFocus()
-        print("STEP_START name=click-unlocked-width pid=\(process.processIdentifier) frame=\(frame)")
+        print("STEP_START name=\(name) pid=\(process.processIdentifier) frame=\(frame)")
         for event in [down, up] {
             event.flags = []
             event.setIntegerValueField(.mouseEventClickState, value: 1)
             event.postToPid(process.processIdentifier)
         }
-        return width
     }
 
     func typeWidth200(in field: AXUIElement) throws {
         // The first click selects the whole value. Observe every edit before the next key.
-        try pressWidthKey(19, digit: "2", field: field, draft: "224")
-        try pressWidthKey(29, digit: "0", field: field, draft: "2")
-        try pressWidthKey(29, digit: "0", field: field, draft: "20")
+        try pressSizeKey(19, digit: "2", field: field, draft: "224")
+        try pressSizeKey(29, digit: "0", field: field, draft: "2")
+        try pressSizeKey(29, digit: "0", field: field, draft: "20")
     }
 
     func typeWidth450(in field: AXUIElement) throws {
-        try pressWidthKey(21, digit: "4", field: field, draft: "400")
-        try pressWidthKey(23, digit: "5", field: field, draft: "4")
-        try pressWidthKey(29, digit: "0", field: field, draft: "45")
+        try pressSizeKey(21, digit: "4", field: field, draft: "400")
+        try pressSizeKey(23, digit: "5", field: field, draft: "4")
+        try pressSizeKey(29, digit: "0", field: field, draft: "45")
     }
 
-    private func pressWidthKey(_ key: CGKeyCode, digit: String? = nil, field: AXUIElement, draft: String) throws {
+    private func pressSizeKey(_ key: CGKeyCode, digit: String? = nil, field: AXUIElement, draft: String,
+                              axis: SizeAxis = .width) throws {
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else {
-            throw RunnerError.assertionFailed("width-input expected=key-pair actual=creation-failed")
+            throw RunnerError.assertionFailed("\(axis)-input expected=key-pair actual=creation-failed")
         }
-        try menu.wait("width-draft", expected: "focused-width-\(draft)") { actual -> Void? in
+        try menu.wait("\(axis)-draft", expected: "focused-\(axis)-\(draft)") { actual -> Void? in
             try self.requireOverlayFocus()
             guard let overlay = self.overlay, try self.owned(field),
                   let owner = try self.attribute(field, kAXTopLevelUIElementAttribute), CFEqual(owner, overlay),
@@ -691,7 +702,7 @@ extension RegionCaptureFixture {
                 actual = "unverified-field"
                 return nil
             }
-            actual = "width=\(value) focused=\(CFEqual(focused, field))"
+            actual = "\(axis)=\(value) focused=\(CFEqual(focused, field))"
             guard value == draft, CFEqual(focused, field) else { return nil }
             return ()
         }
@@ -706,16 +717,16 @@ extension RegionCaptureFixture {
 
     func commitWidthWithReturn(in field: AXUIElement, expected: CGSize) throws {
         print("STEP_START name=return-in-width")
-        try pressWidthKey(36, field: field, draft: "200")
-        try waitForWidthEditEnd(field)
+        try pressSizeKey(36, field: field, draft: "200")
+        try waitForSizeEditEnd(field)
         selection.size = expected
         selectionFrames = try waitForSelection()
     }
 
     func discardWidthWithEscape(in field: AXUIElement) throws {
         print("STEP_START name=escape-in-width")
-        try pressWidthKey(53, field: field, draft: "450")
-        try waitForWidthEditEnd(field)
+        try pressSizeKey(53, field: field, draft: "450")
+        try waitForSizeEditEnd(field)
         guard let overlay, try canvasHasFocus(in: overlay, step: "escape-focus") else {
             throw RunnerError.assertionFailed("escape-focus expected=focused-canvas actual=unexpected-control")
         }
@@ -726,15 +737,84 @@ extension RegionCaptureFixture {
         print("STEP_PASS name=escape-in-width focus=canvas frames=\(restored)")
     }
 
-    private func waitForWidthEditEnd(_ field: AXUIElement) throws {
+    private func waitForSizeEditEnd(_ field: AXUIElement, axis: SizeAxis = .width) throws {
         // AXValue also exposes drafts. Require the editor to resign before Save As
         // can change focus and commit a draft itself.
-        try menu.wait("width-edit-ended", expected: "width-unfocused") { actual -> Void? in
+        try menu.wait("\(axis)-edit-ended", expected: "\(axis)-unfocused") { actual -> Void? in
             try self.requireOverlayFocus()
             let focused = try self.attribute(field, kAXFocusedAttribute) as? Bool
             actual = "focused=\(String(describing: focused))"
             guard focused == false else { return nil }
             return ()
         }
+    }
+
+    func requireExpansionRoom(from initial: CGRect, to size: CGSize) throws {
+        var visible = screen.visibleFrame
+        visible.origin.y = screen.frame.maxY - visible.maxY
+        // Reserve the right-hand pin and its gap in addition to the entire expanded crop.
+        let required = CGRect(x: initial.minX, y: initial.maxY - size.height, width: size.width + 40, height: size.height)
+        guard visible.contains(required) else {
+            throw RunnerError.desktopBlocked("aspect-expansion expected=\(required) actual=visible:\(visible)")
+        }
+    }
+
+    private func aspectLockFrame(locked: Bool) throws -> CGRect {
+        let expected = locked ? "Unlock aspect ratio" : "Lock aspect ratio"
+        return try menu.wait("aspect-lock", expected: expected) { actual in
+            try self.requireOverlayFocus()
+            guard let overlay = self.overlay, let lock = try self.find("selection.lock", in: overlay),
+                  try self.owned(lock), try self.menu.role(lock) == kAXButtonRole,
+                  let owner = try self.attribute(lock, kAXTopLevelUIElementAttribute), CFEqual(owner, overlay),
+                  let frame = try self.menu.onScreen(lock),
+                  try self.attribute(lock, kAXEnabledAttribute) as? Bool == true,
+                  let label = try self.attribute(lock, kAXDescriptionAttribute, optional: true) as? String
+                      ?? self.attribute(lock, kAXHelpAttribute, optional: true) as? String else { return nil }
+            actual = label
+            guard label == expected, try self.menu.centerHits(lock, frame: frame, actual: &actual) else { return nil }
+            return frame
+        }
+    }
+
+    func clickAspectLock() throws {
+        let frame = try aspectLockFrame(locked: false)
+        try clickSizeControl(frame, name: "click-aspect-lock")
+        guard try aspectLockFrame(locked: true) == frame, try waitForSelection() == selectionFrames else {
+            throw RunnerError.assertionFailed("aspect-lock expected=unchanged-controls actual=moved")
+        }
+    }
+
+    func submitSize(_ axis: SizeAxis, value: Int, locked: Bool, expected: CGSize) throws {
+        guard let frames = selectionFrames, try waitForSelection() == frames, let overlay else {
+            throw RunnerError.assertionFailed("edit-\(axis) expected=stable-selection actual=changed")
+        }
+        _ = try aspectLockFrame(locked: locked)
+        let frame = axis == .width ? frames.widthField : frames.heightField
+        let field = try idleSizeField(axis, frame: frame, in: overlay)
+        try clickSizeControl(frame, name: "click-\(locked ? "locked" : "unlocked")-\(axis)")
+        let initial = String(Int(axis == .width ? selection.width : selection.height))
+        let keys: [CGKeyCode] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
+        var draft = ""
+        for character in String(value) {
+            guard let digit = character.wholeNumberValue else {
+                throw RunnerError.assertionFailed("edit-\(axis) expected=decimal-digit actual=\(character)")
+            }
+            try pressSizeKey(keys[digit], digit: String(character), field: field,
+                             draft: draft.isEmpty ? initial : draft, axis: axis)
+            draft.append(character)
+        }
+        print("STEP_START name=return-in-\(axis) value=\(value) locked=\(locked)")
+        try pressSizeKey(36, field: field, draft: draft, axis: axis)
+        try waitForSizeEditEnd(field, axis: axis)
+        guard try canvasHasFocus(in: overlay, step: "return-focus") else {
+            throw RunnerError.assertionFailed("return-focus expected=focused-canvas actual=unexpected-control")
+        }
+        selection = CGRect(x: selection.minX, y: selection.maxY - expected.height,
+                           width: expected.width, height: expected.height)
+        let committed = try waitForSelection(step: "committed-\(axis)")
+        _ = try idleSizeField(.width, frame: committed.widthField, in: overlay)
+        _ = try idleSizeField(.height, frame: committed.heightField, in: overlay)
+        _ = try aspectLockFrame(locked: locked)
+        selectionFrames = committed
     }
 }
