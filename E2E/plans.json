@@ -105,6 +105,22 @@
       ]
     },
     {
+      "id": "capture.region.save-as-retry",
+      "title": "填写文件名并取消另存为后，重新保存原选区",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "从菜单进入区域截图，在带定位色块的底图上框选一次，选区为 224 × 144 pt，中心向右偏移 27 pt、向下偏移 19 pt",
+        "按 ⌘S，在系统面板中选定本轮空目录，填写并回读唯一文件名后按 Esc",
+        "在原选区直接再次按 ⌘S，向同一目录另存为另一唯一文件名"
+      ],
+      "assertions": [
+        "取消后同一浮层恢复焦点，选区宽高、两个尺寸输入框和可用的另存按钮位置不变",
+        "取消后和重试确认前目录为空，保存后和候选进程退出后仅有重试文件，内容不变",
+        "重试后面板和浮层关闭，焦点回到色块窗口，新 PNG 的尺寸、四色分界、定位色块与每个像素均符合原选区"
+      ]
+    },
+    {
       "id": "capture.region.cancel",
       "title": "取消区域截图而不生成文件",
       "status": "ready",

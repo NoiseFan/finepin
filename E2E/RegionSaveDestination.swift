@@ -16,7 +16,7 @@ struct RegionSaveDestination {
     }
 
     @discardableResult
-    func chooseDirectoryAndVerify() throws -> (field: AXUIElement, initial: String) {
+    func chooseDirectoryAndVerify(name: String? = nil) throws -> (field: AXUIElement, filename: String) {
         do {
             try requirePanelFocus()
             let field = try focused(in: panel)
@@ -27,7 +27,16 @@ struct RegionSaveDestination {
             try chooseDirectory(filename: field)
             try verifyDestination(field: field, filename: initial)
             print("STEP_PASS name=verified-save-directory")
-            return (field, initial)
+            guard let name else { return (field, initial) }
+            guard name.hasSuffix(".png"), !name.hasPrefix("."), !name.contains("/"), !name.contains(":") else {
+                throw RunnerError.assertionFailed("save-name expected=PNG-basename actual=invalid")
+            }
+            // Keep the panel's extension visibility while targeting a PNG on disk.
+            let filename = initial.hasSuffix(".png") ? name : String(name.dropLast(4))
+            try set(field, to: filename)
+            try verifyDestination(field: field, filename: filename)
+            print("STEP_PASS name=verified-save-name file=\(name)")
+            return (field, filename)
         } catch {
             throw panelError(error)
         }
