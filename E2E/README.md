@@ -11,6 +11,20 @@ scripts/e2e.sh --build-root /tmp/finepin-build --worktree-name review --case app
 
 runner 不会构建 Finepin，也不会把未实现的场景当作通过。`ready` 用例需要一个已构建的应用包，脚本默认把 `FINEPIN_APP` 指向由 `scripts/build-path.sh` 解析的外置构建产物 `/Users/noisefan/code/oss/p/f/build/<worktree_name>.app`，也可以显式指定 `FINEPIN_APP`。`planned` 用例会输出 `CASE_BLOCKED` 并返回退出码 3。
 
+## 状态栏菜单
+
+在已登录、解锁且菜单栏有可用空间的 macOS 桌面上，使用已有辅助功能权限的运行环境，单独运行以下命令。测试会短暂展开菜单，请勿同时操作桌面。
+
+```sh
+bash scripts/build.sh
+bash scripts/check.sh
+bash scripts/e2e.sh --case app.status-item.menu
+```
+
+用例校验 Finepin Signing 签名，分别以英文和简体中文启动指定应用包。语言参数只对本轮子进程生效。runner 核对 PID、应用路径和标识，在该进程的辅助功能树里找到屏幕上的 Finepin 状态项，执行 AXPress，验证菜单和直属退出项的屏幕位置、可用状态和中心命中。英文应显示「Quit Finepin」，简体中文应显示「退出 Finepin」。每轮结束只回收本轮启动的进程。用例不点击退出项，不需要屏幕录制或系统剪贴板。
+
+缺包、桌面不可用或 runner 缺少辅助功能权限时输出 `CASE_BLOCKED` 并返回 3。签名或菜单断言失败返回 1。两轮都成功且进程回收完成才输出 `CASE_PASS`。CI 仅发现这个用例，需单独运行上述命令验证桌面行为。
+
 ## 离屏验证与示例
 
 运行 `bash scripts/test-pin-isolated.sh` 只执行白名单内的纯计算验证。运行 `bash scripts/render-pin-showcase.sh` 使用程序化湖景及产品控件生成[五张贴图示例](Showcase.md)。示例使用独立离屏布局，不代表实际桌面验收。
