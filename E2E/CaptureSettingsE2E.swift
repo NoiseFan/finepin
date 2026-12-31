@@ -23,15 +23,12 @@ struct CaptureSettingsE2E {
             do {
                 let menu = StatusMenu(process: process)
                 try menu.waitForCandidate(appURL)
-                let chinese = language == "zh-Hans"
-                let settings = CaptureSettingsE2E(menu: menu, title: chinese ? "设置" : "Settings", buttons: [
-                    "settings.capture.region": chinese ? "区域截图" : "Capture Region",
-                    "settings.capture.window": chinese ? "窗口截图" : "Capture Window",
-                    "settings.capture.fullScreen": chinese ? "全屏截图" : "Capture Full Screen"
-                ])
+                let settings = CaptureSettingsE2E(menu: menu, chinese: language == "zh-Hans")
                 try settings.expectClosed("initial")
-                try settings.openCheckAndClose("first")
-                try settings.openCheckAndClose("reopen")
+                for phase in ["first", "reopen"] {
+                    let controls = try settings.open(phase)
+                    try settings.close(controls, phase: phase)
+                }
             } catch {
                 if !StatusItemMenuE2E.cleanUp(process) {
                     fputs("CLEANUP_FAILED pid=\(pid) expected=exited actual=running\n", stderr)
@@ -44,13 +41,58 @@ struct CaptureSettingsE2E {
         }
     }
 
-    private func openCheckAndClose(_ phase: String) throws {
+    static func runRegion(appURL: URL) throws {
+        try RegionCaptureFixture.withCandidate(appURL: appURL, afterExit: { directory in
+            try RegionCancelE2E.expectEmpty([URL.desktopDirectory, directory], step: "after-candidate-exit")
+        }) { fixture in
+            let outputs = [URL.desktopDirectory, fixture.directory]
+            try RegionCancelE2E.expectEmpty(outputs, step: "baseline")
+            _ = try fixture.prepareGrid(round: 1)
+
+            let settings = CaptureSettingsE2E(menu: StatusMenu(process: fixture.process), chinese: false)
+            let controls = try settings.open("region")
+            try fixture.enterRegionFromSettings(button: controls.region, settings: controls.window)
+            try fixture.escapeOverlay()
+            let restored = try settings.check("after-escape", restoring: controls.window)
+            try RegionCancelE2E.expectEmpty(outputs, step: "escape-before-selection")
+
+            // The hint is drawn, not exposed to AX. Prove the waiting panel accepts a selection.
+            try fixture.enterRegionFromSettings(button: restored.region, settings: restored.window)
+            try fixture.dragAndCheckSettingsSelection()
+            try fixture.escapeOverlay()
+            let final = try settings.check("after-selection-escape", restoring: controls.window)
+            try settings.close(final, phase: "after-selection-escape")
+            try RegionCancelE2E.expectEmpty(outputs, step: "cancel-settings-region")
+        }
+    }
+
+    private init(menu: StatusMenu, chinese: Bool) {
+        self.menu = menu
+        title = chinese ? "设置" : "Settings"
+        buttons = [
+            "settings.capture.region": chinese ? "区域截图" : "Capture Region",
+            "settings.capture.window": chinese ? "窗口截图" : "Capture Window",
+            "settings.capture.fullScreen": chinese ? "全屏截图" : "Capture Full Screen"
+        ]
+    }
+
+    private struct Controls {
+        let window: AXUIElement
+        let region: AXUIElement
+        let close: AXUIElement
+    }
+
+    private func open(_ phase: String) throws -> Controls {
         let item = try menu.statusItem(expected: "Finepin")
         try menu.open(item)
         let settings = try menu.visibleEntry(in: item, title: title + "…")
         try press(settings, step: "\(phase)-open-settings")
 
-        let close = try menu.wait("\(phase)-settings", expected: "\(title) enabled AXPress buttons=\(buttons)") { actual -> AXUIElement? in
+        return try check(phase)
+    }
+
+    private func check(_ phase: String, restoring original: AXUIElement? = nil) throws -> Controls {
+        try menu.wait("\(phase)-settings", expected: "\(title) enabled AXPress buttons=\(buttons)") { actual -> Controls? in
             guard let windows = try menu.attribute(menu.application, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
             actual = "windows=\(windows.count)"
             guard windows.count == 1, let window = windows.first, try owned(window),
@@ -60,14 +102,20 @@ struct CaptureSettingsE2E {
                   let focused = try menu.attribute(menu.application, kAXFocusedWindowAttribute), CFEqual(focused, window),
                   let bounds = try menu.onScreen(window) else { return nil }
 
+            if let original, !CFEqual(window, original) {
+                actual += " replaced-settings-window"
+                return nil
+            }
             var found: [String: String] = [:]
+            var region: AXUIElement?
             for (button, id, label) in try captureButtons(in: window) {
                 actual += " \(id)=\(label)"
                 guard found[id] == nil, buttons[id] == label,
                       try usable(button, in: window, bounds: bounds, actual: &actual) else { return nil }
                 found[id] = label
+                if id == "settings.capture.region" { region = button }
             }
-            guard found == buttons else { return nil }
+            guard found == buttons, let region else { return nil }
 
             actual += " close"
             guard let value = try menu.attribute(window, kAXCloseButtonAttribute),
@@ -76,9 +124,12 @@ struct CaptureSettingsE2E {
             guard try menu.role(close) == kAXButtonRole,
                   try menu.attribute(close, kAXSubroleAttribute) as? String == kAXCloseButtonSubrole,
                   try usable(close, in: window, bounds: bounds, actual: &actual) else { return nil }
-            return close
+            return Controls(window: window, region: region, close: close)
         }
-        try press(close, step: "\(phase)-close-settings")
+    }
+
+    private func close(_ controls: Controls, phase: String) throws {
+        try press(controls.close, step: "\(phase)-close-settings")
         try expectClosed(phase)
     }
 
