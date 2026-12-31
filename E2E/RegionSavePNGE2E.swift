@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 enum RegionSavePNGE2E {
     static func run(appURL: URL) throws {
         var saved: [String: Data] = [:]
-        try RegionCaptureFixture.withCandidate(appURL: appURL, selectionOffset: CGPoint(x: 27, y: 19), afterExit: { directory in
+        try RegionCaptureFixture.withCandidate(appURL: appURL, selectionOffset: CGPoint(x: 27, y: 19),
+                                               guardedSavePanel: true, afterExit: { directory in
             try checkDirectory(directory, previous: saved, newName: nil)
         }) { fixture in
             for round in 1...2 {
@@ -25,10 +26,17 @@ enum RegionSavePNGE2E {
     static func saveAndVerify(_ fixture: RegionCaptureFixture, name: String,
                               palette: [RegionCopyFixture.RGB], previous: [String: Data],
                               expectedCrop: CGRect? = nil) throws -> Data {
+        if fixture.guardedSavePanel { try fixture.verifyOutputDirectory() }
         let panel = try fixture.openSavePanel()
+        if fixture.guardedSavePanel { try fixture.verifyOutputDirectory() }
         try checkDirectory(fixture.directory, previous: previous, newName: nil)
-        let button = try RegionSaveDestination(fixture, panel).prepare(name: name, previous: previous)
-        let press = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        let press: AXError
+        if fixture.guardedSavePanel {
+            press = try RegionSaveDestination(fixture, panel).saveInPrivateDirectory(name: name, previous: previous)
+        } else {
+            let button = try RegionSaveDestination(fixture, panel).prepare(name: name, previous: previous)
+            press = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        }
         try fixture.checkAccess(press, operation: "save-confirm")
         guard press == .success else {
             throw RunnerError.assertionFailed("save-confirm expected=AXPress actual=AXError(\(press.rawValue))")
@@ -36,6 +44,7 @@ enum RegionSavePNGE2E {
         try fixture.expectClosed()
 
         // Finepin completes its atomic write before closing the overlay.
+        if fixture.guardedSavePanel { try fixture.verifyOutputDirectory() }
         try checkDirectory(fixture.directory, previous: previous, newName: name)
         let png = try readPNG(fixture.directory.appendingPathComponent(name))
         if let expectedCrop {
@@ -46,6 +55,7 @@ enum RegionSavePNGE2E {
         guard fixture.process.isRunning else {
             throw RunnerError.assertionFailed("after-save file=\(name) expected=running actual=exited")
         }
+        if fixture.guardedSavePanel { fixture.recordOutput(png, name: name) }
         return png
     }
 
@@ -60,6 +70,10 @@ enum RegionSavePNGE2E {
         guard Set(entries) == expected else {
             throw RunnerError.assertionFailed("save-files expected=\(expected.count)-exact-names actual=\(entries.count)-mismatch")
         }
+        try checkPreviousFiles(directory, previous: previous)
+    }
+
+    static func checkPreviousFiles(_ directory: URL, previous: [String: Data]) throws {
         for (name, data) in previous {
             guard try readPNG(directory.appendingPathComponent(name)) == data else {
                 throw RunnerError.assertionFailed("save-files expected=previous-unchanged actual=modified")

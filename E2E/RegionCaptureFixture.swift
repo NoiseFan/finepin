@@ -8,6 +8,62 @@ final class RegionCaptureFixture {
     private let screen: NSScreen
     private var overlay: AXUIElement?
     private(set) var selectionFrames: SelectionFrames?
+    let guardedSavePanel: Bool
+    private let directoryFD: Int32?
+
+    func verifyOutputDirectory() throws {
+        guard let directoryFD else {
+            throw RunnerError.desktopBlocked("save-directory expected=protected-directory actual=missing-handle")
+        }
+        try Self.verifyDirectory(directoryFD, at: directory)
+    }
+
+    private static func verifyPrivateTempRoot() throws {
+        var root = stat()
+        guard lstat("/private/tmp", &root) == 0, root.st_uid == 0,
+              (root.st_mode & S_IFMT) == S_IFDIR, (root.st_mode & S_ISVTX) != 0 else {
+            throw RunnerError.desktopBlocked("save-directory expected=sticky-temporary-root actual=unverified")
+        }
+    }
+
+    private static func verifyDirectory(_ descriptor: Int32, at url: URL) throws {
+        try verifyPrivateTempRoot()
+        var opened = stat()
+        var current = stat()
+        guard url.deletingLastPathComponent().path == "/private/tmp",
+              url.lastPathComponent.wholeMatch(of: /^AX6-[a-f0-9]{24}$/) != nil,
+              fstat(descriptor, &opened) == 0, lstat(url.path, &current) == 0,
+              (current.st_mode & S_IFMT) == S_IFDIR, current.st_mode & 0o7777 == 0o700, current.st_uid == geteuid(),
+              opened.st_dev == current.st_dev,
+              opened.st_ino == current.st_ino else {
+            throw RunnerError.desktopBlocked("save-directory expected=original-directory actual=unverified")
+        }
+    }
+
+    private(set) var verifiedOutputs: [String: Data] = [:]
+
+    // Refuse existing names, including dangling symlinks, relative to the
+    // held directory rather than a second absolute-path lookup.
+    func requireNewOutput(_ filename: String) throws {
+        try verifyOutputDirectory()
+        var item = stat()
+        guard let directoryFD, filename.wholeMatch(of: /^[A-Za-z0-9-]+\.png$/) != nil,
+              fstatat(directoryFD, filename, &item, AT_SYMLINK_NOFOLLOW) == -1, errno == ENOENT else {
+            throw RunnerError.desktopBlocked("save-target expected=unused-PNG-name actual=unverified")
+        }
+    }
+
+    func recordOutput(_ data: Data, name: String) {
+        verifiedOutputs[name] = data
+    }
+
+    private func reportPrivateOutputs() throws {
+        try verifyOutputDirectory()
+        try RegionSavePNGE2E.checkPreviousFiles(directory, previous: verifiedOutputs)
+        print("SAVE_CHECK previous=\(verifiedOutputs.count) unchanged=true")
+        let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        print("SAVE_CHECK entries=\(entries.count) expected=\(Set(entries) == Set(verifiedOutputs.keys))")
+    }
 
     struct SelectionFrames: Equatable {
         let saveButton: CGRect
@@ -24,6 +80,7 @@ final class RegionCaptureFixture {
     enum Destination: String { case quickActions, editor }
 
     static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero, destination: Destination = .quickActions,
+                              guardedSavePanel: Bool = false,
                               afterExit: (URL) throws -> Void = { _ in },
                               _ body: (RegionCaptureFixture) throws -> Void) throws {
         try StatusItemMenuE2E.verifySignature(appURL)
@@ -40,17 +97,38 @@ final class RegionCaptureFixture {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         app.finishLaunching()
-        let directory = URL.temporaryDirectory.appendingPathComponent("AX5-\(UUID().uuidString)", isDirectory: true)
+        let directory: URL
+        if guardedSavePanel {
+            try verifyPrivateTempRoot()
+            let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(24)
+            directory = URL(fileURLWithPath: "/private/tmp/AX6-\(token)", isDirectory: true)
+        } else {
+            directory = URL.temporaryDirectory.appendingPathComponent("AX5-\(UUID().uuidString)", isDirectory: true)
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
+        // Keep the original inode live until cleanup. Never follow a replacement link.
+        let descriptor: Int32?
+        if guardedSavePanel {
+            let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else {
+                fputs("CLEANUP_FAILED directory=unverified-handle\n", stderr)
+                throw RunnerError.desktopBlocked("save-directory expected=open-directory actual=unavailable")
+            }
+            descriptor = fd
+        } else {
+            descriptor = nil
+        }
         let process = Process()
         process.executableURL = appURL.appendingPathComponent("Contents/MacOS/Finepin")
         process.arguments = ["-AppleLanguages", "(en)", "-capture.destination", destination.rawValue]
         var fixture: RegionCaptureFixture?
         var failure: Error?
         do {
+            if let descriptor { try verifyDirectory(descriptor, at: directory) }
             try process.run()
             let session = RegionCaptureFixture(process: process, screen: screen, directory: directory,
+                                               guardedSavePanel: guardedSavePanel, directoryFD: descriptor,
                                                selectionOffset: selectionOffset)
             fixture = session
             try session.menu.waitForCandidate(appURL)
@@ -66,29 +144,52 @@ final class RegionCaptureFixture {
         // A late output from the candidate must be observed before removing the directory.
         if cleaned, failure == nil {
             do {
+                if let descriptor { try verifyDirectory(descriptor, at: directory) }
                 try afterExit(directory)
             } catch {
                 failure = error
             }
         }
+        if let descriptor, failure != nil {
+            do {
+                guard cleaned else { throw RunnerError.desktopBlocked("candidate-still-running") }
+                try verifyDirectory(descriptor, at: directory)
+                let empty = try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty
+                try verifyDirectory(descriptor, at: directory)
+                print("GO_CHECK afterFailure=true empty=\(empty)")
+                do { try fixture?.reportPrivateOutputs() }
+                catch { fputs("SAVE_CHECK previous=unverified-or-changed\n", stderr) }
+            } catch {
+                fputs("GO_CHECK afterFailure=true empty=unverified\n", stderr)
+            }
+        }
         fixture?.window.close()
         if fixture?.window.isVisible == true { cleaned = false }
         do {
+            if let descriptor { try verifyDirectory(descriptor, at: directory) }
             try FileManager.default.removeItem(at: directory)
         } catch {
             cleaned = false
-            fputs("CLEANUP_FAILED directory=\(directory.path) error=\(error)\n", stderr)
+            fputs("CLEANUP_FAILED directory=unverified-or-not-removed\n", stderr)
+        }
+        if let descriptor, close(descriptor) != 0 {
+            cleaned = false
+            fputs("CLEANUP_FAILED directory=handle-not-closed\n", stderr)
         }
         if !cleaned { fputs("CLEANUP_FAILED expected=child-window-and-directory-released\n", stderr) }
+        if cleaned, descriptor != nil { print("CLEANUP_PASS region-private-directory") }
         if let failure { throw failure }
         guard cleaned else { throw RunnerError.assertionFailed("CLEANUP_FAILED region-fixture") }
         print("CLEANUP_PASS region-fixture")
     }
 
-    private init(process: Process, screen: NSScreen, directory: URL, selectionOffset: CGPoint) {
+    private init(process: Process, screen: NSScreen, directory: URL, guardedSavePanel: Bool,
+                 directoryFD: Int32?, selectionOffset: CGPoint) {
         menu = StatusMenu(process: process)
         self.screen = screen
         self.directory = directory
+        self.guardedSavePanel = guardedSavePanel
+        self.directoryFD = directoryFD
         let frame = screen.frame
         selection = CGRect(x: floor(frame.midX) - 112, y: floor(frame.midY) - 72, width: 224, height: 144)
             .offsetBy(dx: selectionOffset.x, dy: selectionOffset.y)
@@ -256,25 +357,30 @@ final class RegionCaptureFixture {
         return nil
     }
 
-    private func verifyEditorCancelHit(_ button: AXUIElement, panel: AXUIElement, editor: AXUIElement) throws {
+    enum PendingLocationHit: Error { case unavailable }
+
+    private func verifyEditorCancelHit(_ button: AXUIElement, panel: AXUIElement, editor: AXUIElement,
+                                       step: String = "editor-cancel-hit", returningFromGo: Bool = false) throws {
         guard let bounds = try menu.onScreen(panel), let frame = try menu.onScreen(button), bounds.contains(frame) else {
-            throw RunnerError.desktopBlocked("editor-cancel-hit expected=button-inside-sheet actual=unverified")
+            throw RunnerError.desktopBlocked("\(step) expected=button-inside-sheet actual=unverified")
         }
         // Only describe the verified control and its own ancestry. Never inspect a foreign window.
         guard let chain = try editorSaveChain(button, panel: panel, editor: editor) else {
-            throw RunnerError.desktopBlocked("editor-cancel-hit expected=verified-parent-chain actual=unverified")
+            throw RunnerError.desktopBlocked("\(step) expected=verified-parent-chain actual=unverified")
         }
         let roles = try chain.map { try menu.role($0) }
         var controlPID: pid_t = 0
         guard AXUIElementGetPid(button, &controlPID) == .success else {
-            throw RunnerError.desktopBlocked("editor-cancel-hit expected=known-control-owner actual=unverified")
+            throw RunnerError.desktopBlocked("\(step) expected=known-control-owner actual=unverified")
         }
         var detail = "frame=\(frame) chain=\(roles)"
+        var unavailable = 0
         func hit(_ source: AXUIElement, label: String) throws -> (button: Bool, ancestor: Bool) {
             var target: AXUIElement?
             let code = AXUIElementCopyElementAtPosition(source, Float(frame.midX), Float(frame.midY), &target)
-            try checkAccess(code, operation: "editor-cancel-hit")
+            try checkAccess(code, operation: step)
             detail += " \(label)=\(code.rawValue)"
+            if code == .notImplemented, target == nil { unavailable += 1 }
             guard code == .success, let target else { return (false, false) }
             if let index = chain.firstIndex(where: { CFEqual($0, target) }) {
                 detail += " role=\(roles[index]) index=\(index)"
@@ -300,9 +406,12 @@ final class RegionCaptureFixture {
         }
         let local = try hit(application, label: "application")
         let global = try hit(AXUIElementCreateSystemWide(), label: "system")
-        print("STEP_START name=editor-cancel-hit \(detail)")
+        print("STEP_START name=\(step) \(detail)")
+        if returningFromGo, unavailable == 2, roles.first == kAXPopUpButtonRole {
+            throw PendingLocationHit.unavailable
+        }
         guard global.button && (local.button || local.ancestor) else {
-            throw RunnerError.desktopBlocked("editor-cancel-hit expected=verified-button actual=unverified")
+            throw RunnerError.desktopBlocked("\(step) expected=verified-button actual=unverified")
         }
     }
 
@@ -644,6 +753,35 @@ final class RegionCaptureFixture {
         print("STEP_PASS name=restore-selection frames=\(restored)")
     }
 
+    func cancelGuardedPanel(_ panel: AXUIElement) throws {
+        guard guardedSavePanel, let original = overlay, let frames = selectionFrames else {
+            throw RunnerError.desktopBlocked("save-cancel expected=original-overlay actual=missing")
+        }
+        try RegionSaveDestination(self, panel).cancelInPrivateDirectory()
+        try menu.wait("save-cancel-return", expected: "same focused overlay without sheet") { actual -> Void? in
+            let windows = try self.windows()
+            let same = windows.count == 1 && CFEqual(windows[0], original)
+            actual = "windows=\(windows.count) sameOverlay=\(same)"
+            guard same else { return nil }
+            if let attached = try self.sheet(in: original) {
+                actual += " sameSheet=\(CFEqual(attached, panel))"
+                guard CFEqual(attached, panel) else {
+                    throw RunnerError.assertionFailed("save-cancel expected=original-sheet-or-none actual=\(actual)")
+                }
+                return nil
+            }
+            let focused = try self.focusedOverlay(original)
+            actual += " sheet=false overlayFocused=\(focused)"
+            return focused ? () : nil
+        }
+        try verifyOutputDirectory()
+        let restored = try waitForSelection()
+        guard restored == frames, restored == selectionFrames else {
+            throw RunnerError.assertionFailed("restore-selection expected=\(String(describing: selectionFrames)) actual=\(restored)")
+        }
+        print("STEP_PASS name=restore-selection frames=\(restored)")
+    }
+
     func escapeOverlay() throws {
         try sendKey(53)
     }
@@ -778,13 +916,19 @@ final class RegionCaptureFixture {
               try attribute(application, kAXFrontmostAttribute) as? Bool == true,
               let window = try attribute(application, kAXFocusedWindowAttribute),
               CFEqual(window, panel) else { return nil }
-        // A system save panel can host remote controls. Verify the top-level
-        // owner of the focused field, not the PID of the remote view service.
         guard let focused = try attribute(application, kAXFocusedUIElementAttribute, optional: true),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else {
             throw RunnerError.desktopBlocked("save-as expected=focused-control actual=not-exposed")
         }
         let field = focused as! AXUIElement
+        if guardedSavePanel {
+            guard try saveControl(field, belongsTo: panel, in: panel) else {
+                throw RunnerError.desktopBlocked("save-as expected=verified-control-owner actual=unverified")
+            }
+            guard try menu.role(field) == kAXTextFieldRole,
+                  try attribute(field, kAXEnabledAttribute) as? Bool == true else { return nil }
+            return field
+        }
         guard let owner = try attribute(field, kAXTopLevelUIElementAttribute, optional: true),
               let role = try attribute(field, kAXRoleAttribute, optional: true) as? String else {
             throw RunnerError.desktopBlocked("save-as expected=control-ownership actual=not-exposed")
@@ -792,6 +936,56 @@ final class RegionCaptureFixture {
         guard CFEqual(owner, panel), role == kAXTextFieldRole,
               try attribute(field, kAXEnabledAttribute) as? Bool == true else { return nil }
         return field
+    }
+
+    // Require the exact focused panel and its overlay before using the same
+    // local-ancestor/system-control hit rule as the editor's remote panel.
+    func verifyRegionHit(_ control: AXUIElement, panel: AXUIElement, returningFromGo: Bool = false) throws {
+        guard let overlay, try saveControl(control, belongsTo: panel, in: panel) else {
+            throw RunnerError.desktopBlocked("region-panel-hit expected=verified-owner actual=unverified")
+        }
+        try verifyEditorCancelHit(control, panel: panel, editor: overlay, step: "region-panel-hit",
+                                  returningFromGo: returningFromGo)
+    }
+
+    // Remote controls can omit AXTopLevelUIElement and AXWindow. Follow AXParent
+    // to the exact focused sheet, rejecting any conflicting owner along the way.
+    func saveControl(_ control: AXUIElement, belongsTo target: AXUIElement, in panel: AXUIElement,
+                     under prompt: AXUIElement? = nil) throws -> Bool {
+        guard let overlay, try owned(overlay), try owned(panel),
+              let attached = try sheet(in: overlay), CFEqual(attached, panel),
+              try attribute(application, kAXFrontmostAttribute) as? Bool == true,
+              let focused = try attribute(application, kAXFocusedWindowAttribute), CFEqual(focused, prompt ?? target) else {
+            return false
+        }
+        if let prompt {
+            guard CFEqual(target, panel), let child = try sheet(in: panel), CFEqual(child, prompt),
+                  let parent = try attribute(prompt, kAXParentAttribute), CFEqual(parent, panel) else { return false }
+        }
+        if !CFEqual(target, panel) {
+            guard let child = try sheet(in: panel), CFEqual(child, target),
+                  let parent = try attribute(target, kAXParentAttribute, optional: true),
+                  CFEqual(parent, panel) else { return false }
+        }
+
+        var node = control
+        var seen: [AXUIElement] = []
+        // Match the maximum container depth of RegionSaveDestination.visibleControls.
+        for _ in 0...6 {
+            if let top = try attribute(node, kAXTopLevelUIElementAttribute, optional: true),
+               !CFEqual(top, target) { return false }
+            if let window = try attribute(node, kAXWindowAttribute, optional: true),
+               !CFEqual(window, overlay) { return false }
+            guard let value = try attribute(node, kAXParentAttribute, optional: true),
+                  CFGetTypeID(value) == AXUIElementGetTypeID() else { return false }
+            let parent = value as! AXUIElement
+            if CFEqual(parent, target) { return true }
+            seen.append(node)
+            guard !seen.contains(where: { CFEqual($0, parent) }),
+                  try [kAXGroupRole, kAXSplitGroupRole, kAXToolbarRole].contains(menu.role(parent)) else { return false }
+            node = parent
+        }
+        return false
     }
 
     private func containsPermissionAlert(_ node: AXUIElement, depth: Int) throws -> Bool {
@@ -865,6 +1059,10 @@ final class RegionCaptureFixture {
     }
 
     private func drag(from start: CGPoint, to end: CGPoint) throws {
+        if guardedSavePanel {
+            try dragSettingsSelection(from: start, to: end)
+            return
+        }
         func mouse(_ kind: CGEventType, _ point: CGPoint) throws -> CGEvent {
             guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
                                       mouseButton: .left) else {
