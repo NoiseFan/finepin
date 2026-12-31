@@ -2,12 +2,16 @@ import AppKit
 
 @MainActor
 enum RegionRestoreE2E {
-    static func run(appURL: URL, cancelSavePanel: Bool = false) throws {
+    enum Action { case cancel, cancelSavePanel, returnCopy }
+
+    static func run(appURL: URL, action: Action = .cancel) throws {
         var saved: [String: Data] = [:]
+        var copy: ReturnCopy?
+        defer { copy?.checkLateWrite() }
         try RegionCaptureFixture.withCandidate(appURL: appURL, selectionOffset: CGPoint(x: 27, y: 19), afterExit: { directory in
             try RegionSavePNGE2E.checkDirectory(directory, previous: saved, newName: nil)
         }) { fixture in
-            // Finepin #63 records a confirmed rectangle even when the capture is cancelled.
+            if action == .returnCopy { copy = try ReturnCopy() }
             let b = fixture.selection
             let a = CGRect(x: b.minX - 24, y: b.minY - 16, width: 192, height: 120)
             print("STEP_START name=save-A")
@@ -18,20 +22,28 @@ enum RegionRestoreE2E {
                 expectedCrop: CGRect(x: -109, y: -69, width: 192, height: 120)
             )
 
-            print("STEP_START name=confirm-and-cancel-B")
-            let second = try fixture.select(round: 2, rect: b)
-            guard let confirmed = fixture.selectionFrames else {
-                throw RunnerError.assertionFailed("confirm-B expected=selection-controls actual=missing")
+            let second: [RegionCopyFixture.RGB]
+            let confirmed: RegionCaptureFixture.SelectionFrames
+            if let copy {
+                (second, confirmed) = try copy.selectAndCopy(fixture, round: 2, rect: b)
+            } else {
+                // Finepin #63 records a confirmed rectangle even when the capture is cancelled.
+                print("STEP_START name=confirm-and-cancel-B")
+                second = try fixture.select(round: 2, rect: b)
+                guard let frames = fixture.selectionFrames else {
+                    throw RunnerError.assertionFailed("confirm-B expected=selection-controls actual=missing")
+                }
+                confirmed = frames
+                if action == .cancelSavePanel {
+                    print("STEP_START name=cancel-save-panel-B")
+                    let panel = try fixture.openSavePanel()
+                    try fixture.cancelSavePanel(panel, name: "Cancelled-\(UUID().uuidString).png")
+                    try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: saved, newName: nil)
+                    print("STEP_PASS name=cancel-save-panel-B selection=B only=\(original)")
+                }
+                try fixture.escapeOverlay()
+                try fixture.expectClosed()
             }
-            if cancelSavePanel {
-                print("STEP_START name=cancel-save-panel-B")
-                let panel = try fixture.openSavePanel()
-                try fixture.cancelSavePanel(panel, name: "Cancelled-\(UUID().uuidString).png")
-                try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: saved, newName: nil)
-                print("STEP_PASS name=cancel-save-panel-B selection=B only=\(original)")
-            }
-            try fixture.escapeOverlay()
-            try fixture.expectClosed()
             try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: saved, newName: nil)
 
             print("STEP_START name=restore-B-on-new-grid")
