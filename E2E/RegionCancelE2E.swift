@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 enum RegionCancelE2E {
     static func run(appURL: URL) throws {
-        try RegionCaptureFixture.withCandidate(appURL: appURL, afterExit: { directory in
+        try RegionCaptureFixture.withCandidate(appURL: appURL, guardedSavePanel: true, afterExit: { directory in
             try expectEmpty([URL.desktopDirectory, directory], step: "after-candidate-exit")
         }) { fixture in
             // Observe only the isolated Desktop and this run's private directory.
@@ -16,8 +16,10 @@ enum RegionCancelE2E {
             try expectEmpty(outputs, step: "escape-before-drag")
 
             _ = try fixture.select(round: 2)
+            try fixture.verifyOutputDirectory()
             let panel = try fixture.openSavePanel()
-            try fixture.cancelSavePanel(panel)
+            try fixture.cancelGuardedPanel(panel)
+            try fixture.verifyOutputDirectory()
             try expectEmpty(outputs, step: "escape-save-panel")
             try fixture.escapeOverlay()
             try fixture.expectClosed()

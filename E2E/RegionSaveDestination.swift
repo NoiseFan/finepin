@@ -61,7 +61,7 @@ struct RegionSaveDestination {
         return RunnerError.desktopBlocked("save-panel expected=verified-controls actual=\(error)")
     }
 
-    private func requirePanelFocus() throws {
+    func requirePanelFocus() throws {
         do {
             try fixture.requirePanelFocus(panel)
         } catch RunnerError.assertionFailed {
@@ -126,7 +126,7 @@ struct RegionSaveDestination {
         }
     }
 
-    private func sheets() throws -> [AXUIElement] {
+    func sheets() throws -> [AXUIElement] {
         try ax.children(panel).filter { try ax.role($0) == kAXSheetRole }
     }
 
@@ -158,12 +158,16 @@ struct RegionSaveDestination {
     }
 
     func owned(_ control: AXUIElement, by sheet: AXUIElement) throws -> Bool {
+        if fixture.guardedSavePanel {
+            return try fixture.saveControl(control, belongsTo: sheet, in: panel)
+                && ax.attribute(control, kAXEnabledAttribute) as? Bool == true
+        }
         guard let owner = try ax.attribute(control, kAXTopLevelUIElementAttribute),
               CFEqual(owner, sheet), try ax.attribute(control, kAXEnabledAttribute) as? Bool == true else { return false }
         return true
     }
 
-    private func focused(in sheet: AXUIElement) throws -> AXUIElement {
+    func focused(in sheet: AXUIElement) throws -> AXUIElement {
         try StatusItemMenuE2E.requireDesktop()
         guard fixture.process.isRunning,
               try ax.attribute(fixture.application, kAXFrontmostAttribute) as? Bool == true,
@@ -182,7 +186,7 @@ struct RegionSaveDestination {
         return try ax.centerHits(control, frame: frame, actual: &detail)
     }
 
-    private func value(_ element: AXUIElement) throws -> String? {
+    func value(_ element: AXUIElement) throws -> String? {
         try ax.attribute(element, kAXValueAttribute, optional: true) as? String
     }
 
