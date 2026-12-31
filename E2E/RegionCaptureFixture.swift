@@ -7,6 +7,8 @@ final class RegionCaptureFixture {
     private let window: FixtureWindow
     private let screen: NSScreen
     private var overlay: AXUIElement?
+    private var clickedOverlayNumber: Int?
+    private var lastCanvasHit: String?
     private(set) var selectionFrames: SelectionFrames?
     let guardedSavePanel: Bool
     private let directoryFD: Int32?
@@ -550,12 +552,16 @@ final class RegionCaptureFixture {
     }
 
     private func stableSettingsOverlay(at point: CGPoint, step: String, exact control: AXUIElement? = nil) throws -> Int {
+        try stableOverlayNumber(step: step) { try settingsOverlay(at: point, exact: control) }
+    }
+
+    private func stableOverlayNumber(step: String, read: () throws -> Int?) throws -> Int {
         // The AX window can become focused before it receives mouse events.
         var windowNumber: Int?
         var stable = 0
         for _ in 0...30 {
             pumpEvents()
-            let current = try settingsOverlay(at: point, exact: control)
+            let current = try read()
             stable = current == nil ? 0 : (current == windowNumber ? stable + 1 : 1)
             windowNumber = current
             if stable == 5 { break }
@@ -749,6 +755,10 @@ final class RegionCaptureFixture {
             throw RunnerError.assertionFailed("save-as expected=stable-selection-controls actual=moved-or-missing")
         }
         try sendKey(1, flags: .maskCommand)
+        return try waitForSavePanel()
+    }
+
+    private func waitForSavePanel() throws -> AXUIElement {
         return try menu.wait("save-as", expected: "focused Save As sheet with Finepin filename") { actual in
             guard let overlay = self.overlay, let panel = try self.sheet(in: overlay) else { return nil }
             actual = "sheet-without-matching-focus"
@@ -870,6 +880,7 @@ final class RegionCaptureFixture {
             return ()
         }
         overlay = nil
+        clickedOverlayNumber = nil
         selectionFrames = nil
     }
 
@@ -1261,7 +1272,12 @@ extension RegionCaptureFixture {
                 && self.settingsOverlay(at: point, exact: control) == number && NSEvent.pressedMouseButtons == 0
         }
 
-        // Keep the exact control stable as well as its enclosing full-screen panel.
+        try clickOverlayOnce(at: point, frame: frame, number: number, name: name, ready: ready)
+    }
+
+    private func clickOverlayOnce(at point: CGPoint, frame: CGRect, number: Int, name: String,
+                                  ready: () throws -> Bool) throws {
+        // Keep the exact target stable as well as its enclosing full-screen panel.
         for _ in 0..<5 {
             pumpEvents()
             guard try ready() else {
@@ -1477,5 +1493,294 @@ extension RegionCaptureFixture {
         _ = try idleSizeField(.height, frame: committed.heightField, in: overlay)
         _ = try aspectLock(locked: locked)
         selectionFrames = committed
+    }
+}
+
+extension RegionCaptureFixture {
+    // The AX application and physical hit must agree before requesting
+    // metadata for exactly one WindowServer ID. Never enumerate the desktop.
+    private func windowOverlay(at point: CGPoint, exact control: AXUIElement? = nil) throws -> Int? {
+        try requireOverlayFocus()
+        let panels = try windows()
+        guard let overlay, panels.count == 1, CFEqual(panels[0], overlay),
+              screen.frame.contains(point) else { return nil }
+        let location = CGPoint(x: point.x, y: screen.frame.maxY - point.y)
+        let number = NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0)
+        guard number > 0, let id = CGWindowID(exactly: number),
+              clickedOverlayNumber == nil || clickedOverlayNumber == number else { return nil }
+
+        var hit: AXUIElement?
+        let result = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
+        try checkAccess(result, operation: "window-overlay-hit")
+        if let control, result == .success || hit != nil, hit.map({ CFEqual($0, control) }) != true {
+            throw RunnerError.assertionFailed("window-overlay expected=exact-button actual=conflicting-hit")
+        }
+        guard result == .success, let hit, try owned(hit) else { return nil }
+        if !CFEqual(hit, overlay) {
+            guard let owner = try attribute(hit, kAXWindowAttribute), CFEqual(owner, overlay) else { return nil }
+        }
+        guard NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0) == number,
+              let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+              entries.count == 1, let item = entries.first,
+              item[kCGWindowNumber as String] as? Int == number,
+              item[kCGWindowOwnerPID as String] as? Int == Int(process.processIdentifier),
+              item[kCGWindowLayer as String] as? Int == NSWindow.Level.screenSaver.rawValue,
+              item[kCGWindowIsOnscreen as String] as? Bool == true,
+              let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+              CGRect(dictionaryRepresentation: bounds) == screen.frame,
+              NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0) == number else { return nil }
+        return number
+    }
+
+    func clickWindow(at point: CGPoint, checkTarget: (Int) throws -> Void) throws {
+        try verifyOutputDirectory()
+        let number = try stableOverlayNumber(step: "window-click") { try windowOverlay(at: point) }
+        guard let overlay else { throw RunnerError.assertionFailed("window-click missing-overlay") }
+        for id in ["selection.width", "selection.height", "output.saveAs", "output.copy"] {
+            if try find(id, in: overlay) != nil {
+                throw RunnerError.assertionFailed("window-click expected=waiting actual=\(id)")
+            }
+        }
+        let modifiers: CGEventFlags = [.maskShift, .maskAlternate, .maskCommand, .maskControl, .maskSecondaryFn]
+        try clickOverlayOnce(at: point, frame: CGRect(origin: point, size: .zero), number: number,
+                             name: "window-click") {
+            try checkTarget(number)
+            return try self.windowOverlay(at: point) == number && NSEvent.pressedMouseButtons == 0
+                && CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty
+                && CGEventSource.flagsState(.hidSystemState).intersection(modifiers).isEmpty
+        }
+        clickedOverlayNumber = number
+    }
+
+    // An idle embedded EditorCanvas deliberately passes empty-space hits to
+    // WindowActionsView. This exception never applies to an output button.
+    private func windowCanvasHits(_ canvas: AXUIElement, frame: CGRect, window: AXUIElement,
+                                  label: String, actual: inout String) throws -> Bool {
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        var detail = "stage=preview expected=AXImage frame=\(frame) pid=\(process.processIdentifier)"
+        var accepted = false
+        defer {
+            actual += " canvasCenter=\(accepted)"
+            if !accepted { actual += " \(detail)" }
+            if lastCanvasHit != detail {
+                print("CANVAS_HIT \(detail) accepted=\(accepted)")
+                lastCanvasHit = detail
+            }
+        }
+
+        func parent(_ element: AXUIElement) throws -> AXUIElement? {
+            guard let value = try attribute(element, kAXParentAttribute, optional: true),
+                  CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return (value as! AXUIElement)
+        }
+        func sameWindow(_ node: AXUIElement) throws -> Bool {
+            if CFEqual(node, window) { return true }
+            if let top = try attribute(node, kAXTopLevelUIElementAttribute, optional: true),
+               !CFEqual(top, window) { return false }
+            if let owner = try attribute(node, kAXWindowAttribute, optional: true),
+               !CFEqual(owner, window) { return false }
+            return true
+        }
+
+        // Only follow verified candidate parents. Never read labels or values
+        // from the hit, or inspect a foreign process beyond its PID.
+        var chain = [canvas]
+        var roles = [kAXImageRole]
+        for _ in 0...6 {
+            guard let node = try parent(chain[chain.count - 1]), try owned(node),
+                  !chain.contains(where: { CFEqual($0, node) }), try sameWindow(node) else { break }
+            let role = try menu.role(node)
+            guard CFEqual(node, window) ? role == kAXWindowRole : role == kAXGroupRole else { break }
+            chain.append(node)
+            roles.append(role)
+            if CFEqual(node, window) { break }
+        }
+        detail += " chain=\(roles.joined(separator: ">"))"
+        // Zero is the image, positive levels are its parents. Only an
+        // immediate, noninteractive image/text child is a valid descendant.
+        func probe(_ scope: AXUIElement, side: String) throws -> Int? {
+            var target: AXUIElement?
+            let code = AXUIElementCopyElementAtPosition(scope, Float(point.x), Float(point.y), &target)
+            var report = " \(side)={code=\(code.rawValue)"
+            defer { detail += report + "}" }
+            try checkAccess(code, operation: "window-canvas-\(side)")
+            guard code == .success, let target else { report += " no-target"; return nil }
+            guard try owned(target) else { report += " pidSame=false redacted"; return nil }
+            report += " pidSame=true"
+            let role = try menu.role(target)
+            report += " role=\(role)"
+            guard try sameWindow(target), role != kAXWindowRole || CFEqual(target, window) else {
+                report += " windowSame=false redacted"; return nil
+            }
+            let bounds = try menu.onScreen(target)
+            report += " frame=\(bounds.map(String.init(describing:)) ?? "-")"
+            if let level = chain.firstIndex(where: { CFEqual($0, target) }) {
+                report += " relation=\(level == 0 ? "self" : "ancestor") depth=\(level)"
+                guard let bounds, role == roles[level], bounds.contains(frame),
+                      level > 0 || bounds == frame else { return nil }
+                return level
+            }
+            var seen = [target]
+            for depth in 1...7 {
+                guard let next = try parent(seen[seen.count - 1]), try owned(next), try sameWindow(next),
+                      !seen.contains(where: { CFEqual($0, next) }) else { break }
+                if CFEqual(next, canvas) {
+                    report += " relation=descendant depth=\(depth)"
+                    guard depth == 1, role == kAXImageRole || role == kAXStaticTextRole,
+                          let bounds, frame.contains(bounds), bounds.contains(point),
+                          try menu.children(canvas, allowLeaf: true).contains(where: { CFEqual($0, target) }) else { return nil }
+                    return -1
+                }
+                if let level = chain.firstIndex(where: { CFEqual($0, next) }) {
+                    report += " relation=other commonAncestor=\(level) depth=\(depth)"
+                    return nil
+                }
+                seen.append(next)
+            }
+            report += " relation=unverified"
+            return nil
+        }
+        let appHit = Result { try probe(application, side: "app") }
+        let systemHit = Result { try probe(AXUIElementCreateSystemWide(), side: "system") }
+        let local = try appHit.get()
+        let global = try systemHit.get()
+        guard let local, let global, let root = chain.last, CFEqual(root, window),
+              try owned(canvas), try owned(window), try menu.role(canvas) == kAXImageRole,
+              try attribute(canvas, kAXDescriptionAttribute) as? String == label,
+              let owner = try attribute(canvas, kAXWindowAttribute), CFEqual(owner, window),
+              try sameWindow(canvas), try menu.onScreen(canvas) == frame,
+              let focused = try attribute(application, kAXFocusedWindowAttribute), CFEqual(focused, window),
+              try sheet(in: window) == nil else { return false }
+        let front = try windowOverlay(at: point)
+        detail += " overlaySame=\(front != nil && front == clickedOverlayNumber)"
+        guard let overlay, CFEqual(overlay, window), let front, front == clickedOverlayNumber else { return false }
+        if global <= 0 {
+            // As in the scoped sheet check, a verified local ancestor is
+            // admissible only with independent confirmation of the content.
+            accepted = true
+        } else if local == global {
+            // Both APIs can return the pass-through container. Prove the
+            // reverse path too, excluding any sibling covering the midpoint.
+            for index in 1..<chain.count {
+                let container = chain[index]
+                guard let bounds = try menu.onScreen(container), bounds.contains(frame) else { return false }
+                var matches = 0
+                for child in try menu.children(container) {
+                    guard try owned(child) else { return false }
+                    if CFEqual(child, chain[index - 1]) { matches += 1; continue }
+                    if let sibling = try menu.onScreen(child), sibling.contains(point) {
+                        detail += " overlapping-sibling=true level=\(index)"
+                        return false
+                    }
+                }
+                guard matches == 1 else { return false }
+            }
+            detail += " unique-center-path=true"
+            accepted = true
+        }
+        return accepted
+    }
+
+    private struct WindowControls {
+        let canvas: AXUIElement
+        let image: CGRect
+        let button: AXUIElement
+        let frame: CGRect
+    }
+
+    // Only inspect a focused candidate window without a sheet. In particular,
+    // never recurse into a Save panel's file browser.
+    private func windowControls(in window: AXUIElement, actual: inout String) throws -> WindowControls? {
+        let label = "Window screenshot canvas"
+        let action = "output.saveAs"
+        var canvas: AXUIElement?
+        var button: AXUIElement?
+        var images = 0
+        func inspect(_ node: AXUIElement) throws {
+            for child in try menu.children(node, allowLeaf: true) {
+                let identifier = try attribute(child, kAXIdentifierAttribute, optional: true) as? String
+                if let identifier, ["selection.width", "selection.height", "selection.lock", "scroll"].contains(identifier) {
+                    throw RunnerError.assertionFailed("window-preview expected=fixed-canvas actual=\(identifier)")
+                }
+                switch try menu.role(child) {
+                case kAXSheetRole:
+                    throw RunnerError.desktopBlocked("window-controls unexpected-sheet")
+                case kAXImageRole:
+                    images += 1
+                    if try attribute(child, kAXDescriptionAttribute, optional: true) as? String == label {
+                        guard canvas == nil else { throw RunnerError.assertionFailed("window-controls duplicate-canvas") }
+                        canvas = child
+                    }
+                case kAXButtonRole:
+                    if identifier == action {
+                        guard button == nil else { throw RunnerError.assertionFailed("window-controls duplicate-\(action)") }
+                        button = child
+                    }
+                default:
+                    try inspect(child)
+                }
+            }
+        }
+        try inspect(window)
+        actual += " images=\(images) canvas=\(canvas != nil) \(action)=\(button != nil)"
+        guard images == 1, let canvas, let button, try owned(canvas), try owned(button),
+              let imageOwner = try attribute(canvas, kAXWindowAttribute), CFEqual(imageOwner, window),
+              let owner = try attribute(button, kAXWindowAttribute), CFEqual(owner, window),
+              let bounds = try menu.onScreen(window), let image = try menu.onScreen(canvas), bounds.contains(image),
+              let frame = try menu.onScreen(button), bounds.contains(frame), !image.intersects(frame),
+              try attribute(button, kAXEnabledAttribute) as? Bool == true,
+              try windowCanvasHits(canvas, frame: image, window: window, label: label, actual: &actual),
+              try menu.centerHits(button, frame: frame, actual: &actual) else { return nil }
+        return WindowControls(canvas: canvas, image: image, button: button, frame: frame)
+    }
+
+    private func pressWindowSaveAs(_ controls: WindowControls, in window: AXUIElement, overlayNumber: Int) throws {
+        let id = "output.saveAs"
+        try requireSession()
+        try verifyOutputDirectory()
+        let button = controls.button, frame = controls.frame
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        var actual = "canvas=\(controls.image) button=\(frame)"
+        guard try owned(window), try sheet(in: window) == nil,
+              let current = try windowControls(in: window, actual: &actual),
+              CFEqual(current.canvas, controls.canvas), current.image == controls.image,
+              CFEqual(current.button, button), current.frame == frame,
+              let original = try find(id, in: window), CFEqual(original, button),
+              try controlCenterHits(button, frame: frame, isField: false, step: id, actual: &actual) else {
+            throw RunnerError.desktopBlocked("\(id) expected=stable-focused-toolbar actual=\(actual)")
+        }
+        guard try windowOverlay(at: center, exact: button) == overlayNumber else {
+            throw RunnerError.desktopBlocked("window-save-as changed-overlay")
+        }
+        guard NSEvent.pressedMouseButtons == 0, try owned(button),
+              try attribute(button, kAXIdentifierAttribute) as? String == id,
+              try attribute(button, kAXEnabledAttribute) as? Bool == true,
+              AXUIElementSetMessagingTimeout(button, 4) == .success else {
+            throw RunnerError.desktopBlocked("\(id) target-unavailable")
+        }
+        let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        print("STEP_START name=window-\(id) overlay=\(overlayNumber) AXPress=\(result.rawValue) \(actual)")
+        try checkAccess(result, operation: id)
+        guard result == .success else {
+            throw RunnerError.assertionFailed("\(id) expected=AXPress-success actual=\(result.rawValue)")
+        }
+    }
+
+    func openWindowSavePanel() throws -> (panel: AXUIElement, canvasSize: CGSize) {
+        try verifyOutputDirectory()
+        guard let overlay else { throw RunnerError.assertionFailed("window-preview missing-overlay") }
+        let action = "output.saveAs"
+        let controls: WindowControls = try menu.wait(
+            "window-preview", expected: "one fixed canvas, no size fields or scroll, enabled \(action)", seconds: 8
+        ) { actual in
+            let panels = try self.windows()
+            actual = "windows=\(panels.count)"
+            guard panels.count == 1, CFEqual(panels[0], overlay), try self.focusedOverlay(overlay) else { return nil }
+            return try self.windowControls(in: overlay, actual: &actual)
+        }
+        let center = CGPoint(x: controls.frame.midX, y: controls.frame.midY)
+        let number = try stableOverlayNumber(step: action) { try windowOverlay(at: center, exact: controls.button) }
+        try pressWindowSaveAs(controls, in: overlay, overlayNumber: number)
+        return (try waitForSavePanel(), controls.image.size)
     }
 }

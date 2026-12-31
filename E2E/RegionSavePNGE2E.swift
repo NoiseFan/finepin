@@ -28,6 +28,17 @@ enum RegionSavePNGE2E {
                               expectedCrop: CGRect? = nil) throws -> Data {
         if fixture.guardedSavePanel { try fixture.verifyOutputDirectory() }
         let panel = try fixture.openSavePanel()
+        return try savePNG(fixture, panel: panel, name: name, previous: previous) { png in
+            if let expectedCrop {
+                try verify(png, scale: fixture.scale, palette: palette, crop: expectedCrop)
+            } else {
+                try verify(png, scale: fixture.scale, palette: palette)
+            }
+        }
+    }
+
+    static func savePNG(_ fixture: RegionCaptureFixture, panel: AXUIElement, name: String,
+                        previous: [String: Data], verifyImage: (Data) throws -> Void) throws -> Data {
         if fixture.guardedSavePanel { try fixture.verifyOutputDirectory() }
         try checkDirectory(fixture.directory, previous: previous, newName: nil)
         let press: AXError
@@ -47,11 +58,7 @@ enum RegionSavePNGE2E {
         if fixture.guardedSavePanel { try fixture.verifyOutputDirectory() }
         try checkDirectory(fixture.directory, previous: previous, newName: name)
         let png = try readPNG(fixture.directory.appendingPathComponent(name))
-        if let expectedCrop {
-            try verify(png, scale: fixture.scale, palette: palette, crop: expectedCrop)
-        } else {
-            try verify(png, scale: fixture.scale, palette: palette)
-        }
+        try verifyImage(png)
         guard fixture.process.isRunning else {
             throw RunnerError.assertionFailed("after-save file=\(name) expected=running actual=exited")
         }
@@ -97,11 +104,11 @@ enum RegionSavePNGE2E {
     }
 
     static func verify(_ png: Data, scale: CGFloat, palette: [RegionCopyFixture.RGB]) throws {
-        // ImageIO can decode every pixel and still report complete when IEND is missing.
         try verify(png, scale: scale, palette: palette, crop: CGRect(x: -85, y: -53, width: 224, height: 144))
     }
 
-    private static func verify(_ png: Data, scale: CGFloat, palette: [RegionCopyFixture.RGB], crop: CGRect) throws {
+    static func decodePNG(_ png: Data) throws -> CGImage {
+        // ImageIO can decode every pixel and still report complete when IEND is missing.
         let endChunk: [UInt8] = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
         guard png.suffix(endChunk.count).elementsEqual(endChunk),
               let source = CGImageSourceCreateWithData(png as CFData, nil),
@@ -111,6 +118,11 @@ enum RegionSavePNGE2E {
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
             throw RunnerError.assertionFailed("save-decode expected=complete-single-PNG actual=invalid")
         }
+        return image
+    }
+
+    private static func verify(_ png: Data, scale: CGFloat, palette: [RegionCopyFixture.RGB], crop: CGRect) throws {
+        let image = try decodePNG(png)
         let width = Int(crop.width * scale)
         let height = Int(crop.height * scale)
         guard image.width == width, image.height == height else {

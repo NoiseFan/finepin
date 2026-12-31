@@ -621,6 +621,22 @@
       ]
     },
     {
+      "id": "capture.window.single-save-png",
+      "title": "从区域截图单击被部分遮挡的窗口，使用固定画布工具栏另存 PNG",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "在隔离单屏上准备内容区为 480 × 320 pt 的普通窗口，保留原生标题栏和阴影，绘制标题栏色标和四块不对称的内容色标，用前窗遮住右下色标",
+        "从 Finepin 菜单进入 Capture Region，单击后窗露出的内容区",
+        "检查同一浮层的窗口画布和另存按钮，点击工具栏 Save as，在受保护的本轮目录确认唯一新文件名后保存"
+      ],
+      "assertions": [
+        "确认前无输出按钮，确认后仅有聚焦的原浮层，唯一的 Window screenshot canvas 可见，无宽高字段、比例锁或滚动入口，output.saveAs 可用且中心命中",
+        "单帧 PNG 完整且不透明，像素尺寸与画布乘以倍率一致，覆盖目标外框。检查原生标题栏色标和文字明暗变化，按原始倍率核对内容区背景及四块色标的颜色、宽高、像素数和相对位置，包括被遮挡的右下色标",
+        "保存后面板与浮层关闭，焦点返回夹具，候选仍在运行。退出后目录仅含同一份已核验的 PNG，回收两扇窗口、底图和目录"
+      ]
+    },
+    {
       "id": "capture.window.complete-image",
       "title": "确认窗口后生成完整窗口图",
       "status": "planned",
