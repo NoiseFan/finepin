@@ -262,6 +262,28 @@ final class RegionCaptureFixture {
         selectionFrames = adjusted
     }
 
+    func pressFWhileWaiting() throws {
+        guard let overlay else {
+            throw RunnerError.assertionFailed("before-F expected=waiting-for-selection actual=missing-overlay")
+        }
+        for id in ["selection.width", "selection.height", "selection.fixed", "output.saveAs", "output.copy"] {
+            if try find(id, in: overlay) != nil {
+                throw RunnerError.assertionFailed("before-F expected=no-selection actual=\(id)")
+            }
+        }
+        try sendKey(3) // Plain F.
+    }
+
+    func dragAndCheckSelection(from start: CGPoint, to end: CGPoint, expected: CGRect, step: String) throws {
+        print("STEP_START name=\(step) from=\(start) to=\(end) expected=\(expected)")
+        try drag(from: start, to: end)
+        // The fields can clamp at the left edge. Both crops leave room for the pin
+        // 8 pt beyond the right edge, aligned with the top of the crop.
+        try rightEdgePin(matching: CGRect(x: expected.maxX + 8, y: expected.minY, width: 32, height: 32))
+        selection = expected
+        selectionFrames = try waitForSelection(step: step + "-dimensions")
+    }
+
     func restoreSelection(matching expected: SelectionFrames) throws {
         guard let overlay, try saveButton(in: overlay) == nil else {
             throw RunnerError.assertionFailed("before-R expected=waiting-for-selection actual=missing-overlay-or-already-selected")

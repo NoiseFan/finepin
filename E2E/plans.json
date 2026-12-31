@@ -189,6 +189,22 @@
       ]
     },
     {
+      "id": "capture.region.full-screen-move",
+      "title": "在区域截图按 F 选中整屏，缩小并平移后另存最终范围",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "在授权的单屏隔离桌面准备带定位标记的四色底图，从英文菜单进入区域截图，等待选择时按 F",
+        "从整屏右上角向左下缩至左下角的 256 × 192 pt，再把中心拖到四色交点右 21 pt、下 17 pt 处",
+        "按 ⌘S 打开另存为面板，核对本轮临时目录和唯一文件名后点击 Save"
+      ],
+      "assertions": [
+        "按 F 前没有选区控件，按 F 后同一浮层的可调整选区覆盖整屏",
+        "缩小和平移后分别核对右上角位置和宽高。最终左上角在交点左 107 pt、上 79 pt，按屏幕倍率核对 PNG 尺寸、四色分界、定位色块和全部像素",
+        "浮层关闭，焦点回到色块窗口。保存后及候选退出后本轮目录仅有同一份 PNG，内容不变"
+      ]
+    },
+    {
       "id": "capture.region.save-as-retry",
       "title": "填写文件名并取消另存为后，重新保存原选区",
       "status": "ready",
