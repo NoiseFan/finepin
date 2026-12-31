@@ -238,13 +238,23 @@ final class RegionCaptureFixture {
         // A cancelled write must be observable in the directory under test.
         let destination = RegionSaveDestination(self, panel)
         let (field, filename) = try destination.chooseDirectoryAndVerify(name: name)
-        try sendKey(53) {
+        try cancelSavePanel(panel, field: field, filename: filename)
+    }
+
+    func sendSavePanelKey(_ key: CGKeyCode, flags: CGEventFlags = [], panel: AXUIElement,
+                          field: AXUIElement, filename: String) throws {
+        let destination = RegionSaveDestination(self, panel)
+        try sendKey(key, flags: flags) {
             do {
                 try destination.verifyDestination(field: field, filename: filename)
             } catch {
                 throw destination.panelError(error)
             }
         }
+    }
+
+    func cancelSavePanel(_ panel: AXUIElement, field: AXUIElement, filename: String) throws {
+        try sendSavePanelKey(53, panel: panel, field: field, filename: filename)
         let restored = try waitForSelection()
         guard restored == selectionFrames else {
             throw RunnerError.assertionFailed("restore-selection expected=\(String(describing: selectionFrames)) actual=\(restored)")
@@ -306,12 +316,14 @@ final class RegionCaptureFixture {
         try menu.attribute(element, name, optional: optional)
     }
 
-    func requirePanelFocus(_ panel: AXUIElement) throws {
+    @discardableResult
+    func requirePanelFocus(_ panel: AXUIElement) throws -> AXUIElement {
         try requireSession()
         guard let overlay, let current = try sheet(in: overlay), CFEqual(current, panel),
-              try focusedField(in: panel) != nil else {
+              let field = try focusedField(in: panel) else {
             throw RunnerError.assertionFailed("save-panel expected=focused-candidate-sheet actual=focus-lost")
         }
+        return field
     }
 
     func checkAccess(_ result: AXError, operation: String) throws {

@@ -23,6 +23,7 @@ private enum ReadyCase: String {
     case statusItemMenu = "app.status-item.menu"
     case quitMenuItem = "app.quit.menu-item"
     case regionSaveRetry = "capture.region.save-as-retry"
+    case regionSaveNameTyping = "capture.region.save-name-typing"
     case regionCancel = "capture.region.cancel"
     case regionSavePNG = "capture.region.save-png"
     case regionRestore = "capture.region.restore-after-cancel"
@@ -155,6 +156,8 @@ struct FinepinE2E {
                 try StatusItemMenuE2E.run(.quit, appURL: validatedApp())
             case .regionSaveRetry:
                 try RegionSaveRetryE2E.run(appURL: validatedApp())
+            case .regionSaveNameTyping:
+                try RegionSaveNameTypingE2E.run(appURL: validatedApp())
             case .regionCancel:
                 try RegionCancelE2E.run(appURL: validatedApp())
             case .regionSavePNG:
