@@ -22,7 +22,7 @@ enum StatusItemMenuE2E {
                 try menu.waitForCandidate(appURL)
                 let item = try menu.statusItem(expected: "Finepin")
                 try menu.open(item)
-                let quit = try menu.visibleQuit(in: item, title: expectedQuit)
+                let quit = try menu.visibleEntry(in: item, title: expectedQuit)
                 if action == .quit {
                     try menu.pressQuitAndExpectExit(quit)
                 }
@@ -36,7 +36,7 @@ enum StatusItemMenuE2E {
         }
     }
 
-    private static func verifySignature(_ url: URL) throws {
+    static func verifySignature(_ url: URL) throws {
         var code: SecStaticCode?
         var requirement: SecRequirement?
         let expression = #"identifier "dev.finepin.app" and certificate leaf[subject.CN] = "Finepin Signing""#
@@ -51,7 +51,7 @@ enum StatusItemMenuE2E {
         }
     }
 
-    fileprivate static func requireDesktop() throws {
+    static func requireDesktop() throws {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         guard session?[kCGSessionOnConsoleKey] as? Bool == true,
               session?[kCGSessionLoginDoneKey] as? Bool == true,
@@ -63,7 +63,7 @@ enum StatusItemMenuE2E {
         }
     }
 
-    private static func cleanUp(_ process: Process) -> Bool {
+    static func cleanUp(_ process: Process) -> Bool {
         let pid = process.processIdentifier
         for signal in [SIGTERM, SIGKILL] where process.isRunning {
             print("CLEANUP_SIGNAL pid=\(pid) signal=\(signal)")
@@ -80,7 +80,7 @@ enum StatusItemMenuE2E {
 }
 
 @MainActor
-private struct StatusMenu {
+struct StatusMenu {
     let process: Process
     let application: AXUIElement
 
@@ -143,7 +143,7 @@ private struct StatusMenu {
         }
     }
 
-    func visibleQuit(in item: AXUIElement, title: String) throws -> AXUIElement {
+    func visibleEntry(in item: AXUIElement, title: String) throws -> AXUIElement {
         try wait("open-menu", expected: "visible AXMenu > enabled AXMenuItem title=\(title)") { actual in
             guard let menu = try children(item).first(where: { try role($0) == kAXMenuRole }),
                   let bounds = try onScreen(menu) else {
@@ -153,10 +153,10 @@ private struct StatusMenu {
             let entries = try children(menu)
             actual = try entries.map(describe).joined(separator: ",")
             let candidates = try entries.filter { try matches($0, role: kAXMenuItemRole, title: title) }
-            guard candidates.count == 1, let quit = candidates.first, try children(quit, allowLeaf: true).isEmpty,
-                  let frame = try onScreen(quit), bounds.contains(frame),
-                  try centerHits(quit, frame: frame, actual: &actual) else { return nil }
-            return quit
+            guard candidates.count == 1, let entry = candidates.first, try children(entry, allowLeaf: true).isEmpty,
+                  let frame = try onScreen(entry), bounds.contains(frame),
+                  try centerHits(entry, frame: frame, actual: &actual) else { return nil }
+            return entry
         }
     }
 
@@ -199,7 +199,7 @@ private struct StatusMenu {
     }
 
     // A closed menu can expose the full AX subtree. Hit-test against this child only.
-    private func centerHits(_ element: AXUIElement, frame: CGRect, actual: inout String) throws -> Bool {
+    func centerHits(_ element: AXUIElement, frame: CGRect, actual: inout String) throws -> Bool {
         var hit: AXUIElement?
         let result = AXUIElementCopyElementAtPosition(application, Float(frame.midX), Float(frame.midY), &hit)
         try checkAccess(result, operation: "hit-test")
@@ -212,8 +212,8 @@ private struct StatusMenu {
         let detail: String
     }
 
-    private func wait<T>(_ step: String, expected: String, observe: (inout String) throws -> T?) throws -> T {
-        let deadline = ProcessInfo.processInfo.systemUptime + 4
+    func wait<T>(_ step: String, expected: String, seconds: TimeInterval = 4, observe: (inout String) throws -> T?) throws -> T {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
         var actual = "missing"
         repeat {
             try StatusItemMenuE2E.requireDesktop()
@@ -248,11 +248,11 @@ private struct StatusMenu {
         return "\(try role(element)) title=\(name) enabled=\(enabled)"
     }
 
-    private func role(_ element: AXUIElement) throws -> String {
+    func role(_ element: AXUIElement) throws -> String {
         try attribute(element, kAXRoleAttribute) as? String ?? "-"
     }
 
-    private func children(_ element: AXUIElement, allowLeaf: Bool = false) throws -> [AXUIElement] {
+    func children(_ element: AXUIElement, allowLeaf: Bool = false) throws -> [AXUIElement] {
         guard let value = try attribute(element, kAXChildrenAttribute, optional: allowLeaf) else { return [] }
         guard let children = value as? [AXUIElement] else {
             throw ReadFailure(detail: "invalid AXChildren array")
@@ -260,13 +260,13 @@ private struct StatusMenu {
         return children
     }
 
-    private func checkAccess(_ result: AXError, operation: String) throws {
+    func checkAccess(_ result: AXError, operation: String) throws {
         if result == .apiDisabled {
             throw RunnerError.desktopBlocked("expected=runner-Accessibility actual=apiDisabled operation=\(operation)")
         }
     }
 
-    private func attribute(_ element: AXUIElement, _ name: String, optional: Bool = false) throws -> CFTypeRef? {
+    func attribute(_ element: AXUIElement, _ name: String, optional: Bool = false) throws -> CFTypeRef? {
         var value: CFTypeRef?
         AXUIElementSetMessagingTimeout(element, 0.25)
         let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
@@ -285,7 +285,7 @@ private struct StatusMenu {
         return size
     }
 
-    private func onScreen(_ element: AXUIElement) throws -> CGRect? {
+    func onScreen(_ element: AXUIElement) throws -> CGRect? {
         var position = CGPoint.zero
         guard let origin = try attribute(element, kAXPositionAttribute), CFGetTypeID(origin) == AXValueGetTypeID(),
               AXValueGetValue(origin as! AXValue, .cgPoint, &position),
