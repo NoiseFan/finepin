@@ -49,7 +49,7 @@ for source in Sources/*.swift; do
                 -e '/^    private func showCaptureFailure(/,/^    }$/c\
     private func showCaptureFailure() { CaptureEntryChecks.errors += 1 }' \
                 -e '/^    private func refreshClosedWindows(/,/^    }$/c\
-    private func refreshClosedWindows() {}' \
+    private func refreshClosedWindows() -> Bool { true }' \
                 -e '/^    private func makeWindowSelectionController(/,/^    }$/c\
     private func makeWindowSelectionController() { windowSelectionController = FinepinWindowSelectionController(targets: FinepinWindowTargets(frontToBack: [])) }' \
                 -e 's/board.writeObjects(items)/WindowActionsHost.write(items)/' \
@@ -59,6 +59,7 @@ for source in Sources/*.swift; do
                 -e '/settings?.makeKey()/d' \
                 -e '/panel.makeKey()/d' \
                 -e 's/alert.runModal()/WindowActionsHost.forbiddenAlert()/g' \
+                -e 's/alert.beginSheetModal(for: picker)/WindowActionsHost.dismissFailure/' \
                 -e 's/NSWorkspace.shared.frontmostApplication/nil/g' \
                 -e 's/panel.makeKeyAndOrderFront(nil)/_ = panel.makeFirstResponder(view)/' \
                 -e '/orderFrontRegardless()/d' \
@@ -84,7 +85,7 @@ for source in Sources/*.swift; do
         *) sources+=("$source") ;;
     esac
 done
-if grep -Eq 'makeKeyAndOrderFront|panel.makeKey\(|orderFrontRegardless|NSSavePanel|NSApp\.activate|NSEvent\.(mouseLocation|pressedMouseButtons)|CGWindowListCopyWindowInfo|NSPasteboard\.general|SCShareableContent|\.orderFront\(|CGPreflightScreenCaptureAccess|/usr/sbin/screencapture|addGlobalMonitorForEvents|alert\.runModal|WindowActionsShowcase' "$temp"/*.swift; then
+if grep -Eq 'beginSheetModal\(for: picker|makeKeyAndOrderFront|panel.makeKey\(|orderFrontRegardless|NSSavePanel|NSApp\.activate|NSEvent\.(mouseLocation|pressedMouseButtons)|CGWindowListCopyWindowInfo|NSPasteboard\.general|SCShareableContent|\.orderFront\(|CGPreflightScreenCaptureAccess|/usr/sbin/screencapture|addGlobalMonitorForEvents|alert\.runModal|WindowActionsShowcase' "$temp"/*.swift; then
     echo 'Unexpected desktop interface in the fixture.' >&2
     exit 1
 fi
