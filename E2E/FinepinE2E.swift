@@ -33,6 +33,7 @@ private enum ReadyCase: String {
     case regionWidthEscape = "capture.region.width-escape"
     case regionAspectLock = "capture.region.aspect-lock"
     case windowOverlapHoverSave = "capture.window.overlap-hover-save"
+    case windowShadowWhiteBackground = "capture.window.shadow-white-background"
     case windowSingleSavePNG = "capture.window.single-save-png"
     case regionSavePNG = "capture.region.save-png"
     case regionRestore = "capture.region.restore-after-cancel"
@@ -187,6 +188,8 @@ struct FinepinE2E {
                 try RegionAspectLockE2E.run(appURL: validatedApp())
             case .windowOverlapHoverSave:
                 try WindowPreselectE2E.run(appURL: validatedApp())
+            case .windowShadowWhiteBackground:
+                try WindowSavePNGE2E.run(appURL: validatedApp(), compareNativeShadow: true)
             case .windowSingleSavePNG:
                 try WindowSavePNGE2E.run(appURL: validatedApp())
             case .regionSavePNG:

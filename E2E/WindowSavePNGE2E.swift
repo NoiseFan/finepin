@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 enum WindowSavePNGE2E {
     @discardableResult
-    static func run(appURL: URL) throws -> (png: Data, target: WindowCaptureTarget) {
+    static func run(appURL: URL, compareNativeShadow: Bool = false) throws -> (png: Data, target: WindowCaptureTarget) {
         let name = "Window-\(UUID().uuidString).png"
         var saved: (png: Data, target: WindowCaptureTarget)?
         try RegionCaptureFixture.withCandidate(appURL: appURL, guardedSavePanel: true, afterExit: { directory in
@@ -14,8 +14,9 @@ enum WindowSavePNGE2E {
             try fixture.verifyOutputDirectory()
             try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: [:], newName: nil)
             _ = try fixture.prepareGrid(round: 1)
-            try WindowScene.withWindows(fixture) { scene in
+            try WindowScene.withWindows(fixture, buttonlessTarget: compareNativeShadow) { scene in
                 let target = scene.target
+                let reference = compareNativeShadow ? try NativeShadowCapture.reference(for: scene, fixture: fixture) : nil
                 _ = try fixture.enterRegion(round: 1)
                 try fixture.clickWindow(at: scene.click, checkTarget: scene.checkOrder)
                 let (panel, canvasSize) = try fixture.openWindowSavePanel()
@@ -23,6 +24,7 @@ enum WindowSavePNGE2E {
                     try WindowPNG.verify(png, canvasSize: canvasSize, target: target)
                 }
                 saved = (png, target)
+                try reference?.verify(png)
                 print("STEP_PASS name=window-save file=\(name) bytes=\(png.count)")
             }
         }
@@ -70,14 +72,18 @@ struct WindowScene {
     let exposed: CGPoint
     let covered: CGPoint
 
-    static func withWindows(_ fixture: RegionCaptureFixture, body: (WindowScene) throws -> Void) throws {
+    static func withWindows(_ fixture: RegionCaptureFixture, buttonlessTarget: Bool = false,
+                            body: (WindowScene) throws -> Void) throws {
         guard let screen = NSScreen.screens.first else { throw RunnerError.desktopBlocked("window-scene no-display") }
         let content = CGRect(x: floor(screen.frame.midX) - 640, y: floor(screen.frame.midY) - 160, width: 480, height: 320)
         let cover = CGRect(x: content.maxX - 180, y: content.minY + 20, width: 210, height: 132)
         guard screen.visibleFrame.contains(content), screen.visibleFrame.contains(cover) else {
             throw RunnerError.desktopBlocked("window-scene insufficient-visible-area")
         }
-        let back = SampleWindow(contentRect: content, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        // The native traffic lights change appearance as the picker takes focus.
+        // Keep a titled target for the shadow comparison and compare every pixel.
+        let style: NSWindow.StyleMask = buttonlessTarget ? [.titled] : [.titled, .closable]
+        let back = SampleWindow(contentRect: content, styleMask: style, backing: .buffered, defer: false)
         let front = SampleWindow(contentRect: cover, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         let windows = [front, back]
         func closeWindows() -> Bool {
@@ -101,6 +107,10 @@ struct WindowScene {
             accessory.view = stamp
             accessory.layoutAttribute = .right
             back.addTitlebarAccessoryViewController(accessory)
+            let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+            if buttonlessTarget {
+                for button in buttons { back.standardWindowButton(button)?.isHidden = true }
+            }
             front.title = "Finepin Cover"
             front.backgroundColor = .black
             for window in [back, front] {
@@ -149,13 +159,17 @@ struct WindowScene {
                 let overlap = frontBounds.contains(covered) && !front.frame.intersects(exposed)
                 let backHit = NSWindow.windowNumber(at: scene.exposed, belowWindowWithWindowNumber: 0) == backID
                 let frontHit = NSWindow.windowNumber(at: scene.covered, belowWindowWithWindowNumber: 0) == frontID
-                let valid = normal && layout && titleOK && overlap && backHit && frontHit
+                let buttonsOK = !buttonlessTarget || buttons.allSatisfy {
+                    back.standardWindowButton($0)?.isHiddenOrHasHiddenAncestor != false
+                }
+                let valid = normal && layout && titleOK && overlap && backHit && frontHit && buttonsOK
                 let stable = valid && previous?.target.frame == target.frame && previous?.cover == front.frame
                     && previous?.target.titleStamp == titleStamp && previous?.target.scale == target.scale
                 let detail = "normal=\(normal) layout=\(layout) stamp=\(titleOK) overlap=\(overlap) hits=\(backHit),\(frontHit)"
                     + " visible=\(back.isVisible),\(front.isVisible) activeSpace=\(back.isOnActiveSpace),\(front.isOnActiveSpace)"
                     + " unoccluded=\(back.occlusionState.contains(.visible)),\(front.occlusionState.contains(.visible))"
                     + " back=\(bounds) cover=\(frontBounds) titleStamp=\(titleStamp)"
+                    + (buttonlessTarget ? " buttonlessTarget=true buttonsHidden=\(buttonsOK)" : "")
                 let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
                 if last != detail || stable || attempt == 30 {
                     print("WINDOW_SCENE frame=\(attempt) elapsedMs=\(ms) stable=\(stable) \(detail)")
