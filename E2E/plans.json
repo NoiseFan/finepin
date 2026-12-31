@@ -153,6 +153,22 @@
       ]
     },
     {
+      "id": "capture.region.save-name-typing",
+      "title": "在另存为面板逐键输入本轮文件名",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel", "us-or-abc-keyboard"],
+      "steps": [
+        "从菜单进入区域截图并框选，按 ⌘S，在系统另存为面板选定本轮空目录",
+        "在原文件名输入框按 ⌘A，用 US 或 ABC 布局逐键输入 s 和八位随机数字，原扩展名可见时再输入 .png",
+        "按 Esc 取消面板，回到原选区后再按 Esc 退出截图"
+      ],
+      "assertions": [
+        "每次输入后同一候选进程的系统面板仍聚焦原文件名输入框，框内内容逐字符匹配预期，最终完整匹配本轮文件名",
+        "取消后恢复原选区，退出截图后焦点回到色块窗口",
+        "取消面板后、退出截图后和候选进程退出后，本轮临时目录均为空"
+      ]
+    },
+    {
       "id": "capture.region.cancel",
       "title": "取消区域截图而不生成文件",
       "status": "ready",
