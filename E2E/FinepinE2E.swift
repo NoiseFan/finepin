@@ -24,6 +24,7 @@ private enum ReadyCase: String {
     case regionSaveRetry = "capture.region.save-as-retry"
     case regionCancel = "capture.region.cancel"
     case regionSavePNG = "capture.region.save-png"
+    case regionRestore = "capture.region.restore-after-cancel"
     case regionToolbarCopy = "capture.region.toolbar-copy"
     case regionReturnCopy = "capture.region.return-copy"
 }
@@ -154,6 +155,8 @@ struct FinepinE2E {
                 try RegionCancelE2E.run(appURL: validatedApp())
             case .regionSavePNG:
                 try RegionSavePNGE2E.run(appURL: validatedApp())
+            case .regionRestore:
+                try RegionRestoreE2E.run(appURL: validatedApp())
             case .regionToolbarCopy:
                 try RegionToolbarCopyE2E.run(appURL: validatedApp())
             case .regionReturnCopy:

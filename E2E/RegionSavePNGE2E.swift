@@ -21,9 +21,10 @@ enum RegionSavePNGE2E {
         }
     }
 
-    // The pixel oracle expects the 224 x 144 pt selection offset by (27, 19) pt.
+    // Expected crop in points relative to the screen center, independent of the actual drag.
     static func saveAndVerify(_ fixture: RegionCaptureFixture, name: String,
-                              palette: [RegionCopyFixture.RGB], previous: [String: Data]) throws -> Data {
+                              palette: [RegionCopyFixture.RGB], previous: [String: Data],
+                              expectedCrop: CGRect? = nil) throws -> Data {
         let panel = try fixture.openSavePanel()
         try checkDirectory(fixture.directory, previous: previous, newName: nil)
         let button = try RegionSaveDestination(fixture, panel).prepare(name: name, previous: previous)
@@ -37,7 +38,11 @@ enum RegionSavePNGE2E {
         // Finepin completes its atomic write before closing the overlay.
         try checkDirectory(fixture.directory, previous: previous, newName: name)
         let png = try readPNG(fixture.directory.appendingPathComponent(name))
-        try verify(png, scale: fixture.scale, palette: palette)
+        if let expectedCrop {
+            try verify(png, scale: fixture.scale, palette: palette, crop: expectedCrop)
+        } else {
+            try verify(png, scale: fixture.scale, palette: palette)
+        }
         guard fixture.process.isRunning else {
             throw RunnerError.assertionFailed("after-save file=\(name) expected=running actual=exited")
         }
@@ -79,6 +84,10 @@ enum RegionSavePNGE2E {
 
     static func verify(_ png: Data, scale: CGFloat, palette: [RegionCopyFixture.RGB]) throws {
         // ImageIO can decode every pixel and still report complete when IEND is missing.
+        try verify(png, scale: scale, palette: palette, crop: CGRect(x: -85, y: -53, width: 224, height: 144))
+    }
+
+    private static func verify(_ png: Data, scale: CGFloat, palette: [RegionCopyFixture.RGB], crop: CGRect) throws {
         let endChunk: [UInt8] = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
         guard png.suffix(endChunk.count).elementsEqual(endChunk),
               let source = CGImageSourceCreateWithData(png as CFData, nil),
@@ -88,8 +97,8 @@ enum RegionSavePNGE2E {
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
             throw RunnerError.assertionFailed("save-decode expected=complete-single-PNG actual=invalid")
         }
-        let width = Int(224 * scale)
-        let height = Int(144 * scale)
+        let width = Int(crop.width * scale)
+        let height = Int(crop.height * scale)
         guard image.width == width, image.height == height else {
             throw RunnerError.assertionFailed("save-size expected=\(width)x\(height) actual=\(image.width)x\(image.height)")
         }
@@ -103,12 +112,11 @@ enum RegionSavePNGE2E {
         context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let pixels = data.assumingMemoryBound(to: UInt8.self)
-        // In the requested crop the screen center is (112 - 27, 72 - 19) pt.
-        // Assert the marker in output coordinates independently of the fixture drawing code.
-        let splitX = Int(85 * scale)
-        let splitY = Int(53 * scale)
-        let markerX = Int(32 * scale)..<Int(45 * scale)
-        let markerY = Int(24 * scale)..<Int(33 * scale)
+        // The 13 x 9 pt marker begins 53 pt left and 29 pt above the grid intersection.
+        let splitX = Int(-crop.minX * scale)
+        let splitY = Int(-crop.minY * scale)
+        let markerX = Int((-crop.minX - 53) * scale)..<Int((-crop.minX - 40) * scale)
+        let markerY = Int((-crop.minY - 29) * scale)..<Int((-crop.minY - 20) * scale)
         for y in 0..<height {
             for x in 0..<width {
                 let quadrant = (y < splitY ? 0 : 2) + (x < splitX ? 0 : 1)

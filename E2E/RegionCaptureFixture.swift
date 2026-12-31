@@ -7,16 +7,16 @@ final class RegionCaptureFixture {
     private let window: FixtureWindow
     private let screen: NSScreen
     private var overlay: AXUIElement?
-    private var selectionFrames: SelectionFrames?
+    private(set) var selectionFrames: SelectionFrames?
 
-    private struct SelectionFrames: Equatable {
+    struct SelectionFrames: Equatable {
         let saveButton: CGRect
         let widthField: CGRect
         let heightField: CGRect
     }
 
     let directory: URL
-    let selection: CGRect
+    private(set) var selection: CGRect
     var process: Process { menu.process }
     var application: AXUIElement { menu.application }
     var scale: CGFloat { screen.backingScaleFactor }
@@ -129,13 +129,27 @@ final class RegionCaptureFixture {
         return colors
     }
 
-    func select(round: Int) throws -> [RegionCopyFixture.RGB] {
+    func select(round: Int, rect: CGRect? = nil) throws -> [RegionCopyFixture.RGB] {
+        if let rect { selection = rect }
         let colors = try enterRegion(round: round)
         let start = selection.origin
         let end = CGPoint(x: selection.maxX, y: selection.maxY)
         try drag(from: start, to: end)
         selectionFrames = try waitForSelection()
         return colors
+    }
+
+    func restoreSelection(matching expected: SelectionFrames) throws {
+        guard let overlay, try saveButton(in: overlay) == nil else {
+            throw RunnerError.assertionFailed("before-R expected=waiting-for-selection actual=missing-overlay-or-already-selected")
+        }
+        try sendKey(15) // Plain R, without dragging a new rectangle.
+        let restored = try waitForSelection()
+        guard restored == expected else {
+            throw RunnerError.assertionFailed("restore-B expected=\(expected) actual=\(restored)")
+        }
+        selectionFrames = restored
+        print("STEP_PASS name=restore-B frames=\(restored)")
     }
 
     func openSavePanel() throws -> AXUIElement {
@@ -341,7 +355,8 @@ final class RegionCaptureFixture {
     }
 
     private func waitForSelection() throws -> SelectionFrames {
-        try menu.wait("region-selected", expected: "224x144 points and enabled Save as") { actual in
+        let size = "\(Int(selection.width))x\(Int(selection.height))"
+        return try menu.wait("region-selected", expected: "\(size) points and enabled Save as") { actual in
             guard let overlay = self.overlay, try self.focusedOverlay(overlay),
                   let button = try self.saveButton(in: overlay), try self.owned(button),
                   try self.menu.role(button) == kAXButtonRole,
@@ -428,6 +443,11 @@ private final class ColorGrid: NSView {
     func prepare(round: Int, selection: CGRect) -> [RegionCopyFixture.RGB] {
         colors = [.init(red: 220, green: 38, blue: 38), .init(red: 23, green: 182, blue: 77),
                   .init(red: 23, green: 85, blue: 212), .init(red: 238, green: 191, blue: 27)]
+        // Distinguish the restoration frame from both earlier captures.
+        if round == 3 {
+            colors.swapAt(0, 1)
+            colors.swapAt(2, 3)
+        }
         if round.isMultiple(of: 2) { colors.reverse() }
         if let returnCopyMarker { colors[3] = returnCopyMarker }
         center = CGPoint(x: floor(bounds.midX), y: floor(bounds.midY))
