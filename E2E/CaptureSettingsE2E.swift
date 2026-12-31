@@ -1,0 +1,150 @@
+import AppKit
+import ApplicationServices
+
+@MainActor
+struct CaptureSettingsE2E {
+    private let menu: StatusMenu
+    private let title: String
+    private let buttons: [String: String]
+
+    static func run(appURL: URL) throws {
+        try StatusItemMenuE2E.verifySignature(appURL)
+        for language in ["en", "zh-Hans"] {
+            try StatusItemMenuE2E.requireDesktop()
+            guard NSRunningApplication.runningApplications(withBundleIdentifier: "dev.finepin.app").isEmpty else {
+                throw RunnerError.desktopBlocked("expected=no-existing-Finepin actual=already-running")
+            }
+            let process = Process()
+            process.executableURL = appURL.appendingPathComponent("Contents/MacOS/Finepin")
+            process.arguments = ["-AppleLanguages", "(\(language))"]
+            try process.run()
+            let pid = process.processIdentifier
+            print("CANDIDATE language=\(language) path=\(appURL.path) pid=\(pid)")
+            do {
+                let menu = StatusMenu(process: process)
+                try menu.waitForCandidate(appURL)
+                let chinese = language == "zh-Hans"
+                let settings = CaptureSettingsE2E(menu: menu, title: chinese ? "设置" : "Settings", buttons: [
+                    "settings.capture.region": chinese ? "区域截图" : "Capture Region",
+                    "settings.capture.window": chinese ? "窗口截图" : "Capture Window",
+                    "settings.capture.fullScreen": chinese ? "全屏截图" : "Capture Full Screen"
+                ])
+                try settings.expectClosed("initial")
+                try settings.openCheckAndClose("first")
+                try settings.openCheckAndClose("reopen")
+            } catch {
+                if !StatusItemMenuE2E.cleanUp(process) {
+                    fputs("CLEANUP_FAILED pid=\(pid) expected=exited actual=running\n", stderr)
+                }
+                throw error
+            }
+            guard StatusItemMenuE2E.cleanUp(process) else {
+                throw RunnerError.assertionFailed("CLEANUP_FAILED pid=\(pid) expected=exited actual=running")
+            }
+        }
+    }
+
+    private func openCheckAndClose(_ phase: String) throws {
+        let item = try menu.statusItem(expected: "Finepin")
+        try menu.open(item)
+        let settings = try menu.visibleEntry(in: item, title: title + "…")
+        try press(settings, step: "\(phase)-open-settings")
+
+        let close = try menu.wait("\(phase)-settings", expected: "\(title) enabled AXPress buttons=\(buttons)") { actual -> AXUIElement? in
+            guard let windows = try menu.attribute(menu.application, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+            actual = "windows=\(windows.count)"
+            guard windows.count == 1, let window = windows.first, try owned(window),
+                  try menu.role(window) == kAXWindowRole,
+                  try menu.attribute(window, kAXTitleAttribute) as? String == title,
+                  try menu.attribute(menu.application, kAXFrontmostAttribute) as? Bool == true,
+                  let focused = try menu.attribute(menu.application, kAXFocusedWindowAttribute), CFEqual(focused, window),
+                  let bounds = try menu.onScreen(window) else { return nil }
+
+            var found: [String: String] = [:]
+            for (button, id, label) in try captureButtons(in: window) {
+                actual += " \(id)=\(label)"
+                guard found[id] == nil, buttons[id] == label,
+                      try usable(button, in: window, bounds: bounds, actual: &actual) else { return nil }
+                found[id] = label
+            }
+            guard found == buttons else { return nil }
+
+            actual += " close"
+            guard let value = try menu.attribute(window, kAXCloseButtonAttribute),
+                  CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            let close = value as! AXUIElement
+            guard try menu.role(close) == kAXButtonRole,
+                  try menu.attribute(close, kAXSubroleAttribute) as? String == kAXCloseButtonSubrole,
+                  try usable(close, in: window, bounds: bounds, actual: &actual) else { return nil }
+            return close
+        }
+        try press(close, step: "\(phase)-close-settings")
+        try expectClosed(phase)
+    }
+
+    private func expectClosed(_ phase: String) throws {
+        try menu.wait("\(phase)-closed", expected: "windows=0") { actual -> Void? in
+            guard let windows = try menu.attribute(menu.application, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+            actual = "windows=\(windows.count)"
+            return windows.isEmpty ? () : nil
+        }
+    }
+
+    private typealias CaptureButton = (element: AXUIElement, id: String, label: String)
+
+    // The settings document may be wrapped in a scroll view on smaller displays.
+    private func captureButtons(in node: AXUIElement) throws -> [CaptureButton] {
+        var result: [CaptureButton] = []
+        for child in try menu.children(node, allowLeaf: true) {
+            if try menu.role(child) == kAXButtonRole {
+                let id = try menu.attribute(child, kAXIdentifierAttribute, optional: true) as? String ?? ""
+                let label = try menu.attribute(child, kAXTitleAttribute, optional: true) as? String ?? ""
+                if id.hasPrefix("settings.capture.") || buttons.values.contains(label) {
+                    result.append((child, id, label))
+                }
+            } else {
+                result += try captureButtons(in: child)
+            }
+        }
+        return result
+    }
+
+    private func owned(_ element: AXUIElement) throws -> Bool {
+        var pid: pid_t = 0
+        let result = AXUIElementGetPid(element, &pid)
+        try menu.checkAccess(result, operation: "settings-pid")
+        return result == .success && pid == menu.process.processIdentifier
+    }
+
+    // Query the actions without starting a capture or changing any preference.
+    private func usable(_ button: AXUIElement, in window: AXUIElement, bounds: CGRect, actual: inout String) throws -> Bool {
+        guard try owned(button), let owner = try menu.attribute(button, kAXWindowAttribute), CFEqual(owner, window),
+              let frame = try menu.onScreen(button), bounds.contains(frame) else { return false }
+        let enabled = try menu.attribute(button, kAXEnabledAttribute) as? Bool == true
+        var actions: CFArray?
+        let result = AXUIElementCopyActionNames(button, &actions)
+        try menu.checkAccess(result, operation: "settings-actions")
+        let pressable = result == .success && (actions as? [String])?.contains(kAXPressAction) == true
+        actual += " enabled=\(enabled) pressable=\(pressable)"
+        return try enabled && pressable && menu.centerHits(button, frame: frame, actual: &actual)
+    }
+
+    private func press(_ element: AXUIElement, step: String) throws {
+        try StatusItemMenuE2E.requireDesktop()
+        guard menu.process.isRunning, try owned(element) else {
+            throw RunnerError.assertionFailed("\(step) expected=live-candidate actual=lost-target")
+        }
+        // The first open also constructs the entire settings view on the app's main thread.
+        let timeout = AXUIElementSetMessagingTimeout(element, 4)
+        try menu.checkAccess(timeout, operation: step)
+        guard timeout == .success else {
+            throw RunnerError.assertionFailed("\(step) expected=AX-timeout-set actual=\(timeout.rawValue)")
+        }
+        let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+        try menu.checkAccess(result, operation: step)
+        guard result == .success else {
+            throw RunnerError.assertionFailed("\(step) expected=AXPress-success actual=\(result.rawValue)")
+        }
+        print("STEP_PASS name=\(step) AXPress=success")
+    }
+}

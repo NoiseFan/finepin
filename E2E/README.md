@@ -11,6 +11,18 @@ scripts/e2e.sh --build-root /tmp/finepin-build --worktree-name review --case app
 
 runner 不会构建 Finepin，也不会把未实现的场景当作通过。`ready` 用例需要一个已构建的应用包，脚本默认把 `FINEPIN_APP` 指向由 `scripts/build-path.sh` 解析的外置构建产物 `/Users/noisefan/code/oss/p/f/build/<worktree_name>.app`，也可以显式指定 `FINEPIN_APP`。`planned` 用例会输出 `CASE_BLOCKED` 并返回退出码 3。
 
+## 设置页的三个截图按钮
+
+在已登录并解锁的独占桌面上，使用具备辅助功能权限的 runner，确保菜单栏有可用空间且没有其他 Finepin 实例。构建和验包后执行以下命令。
+
+```sh
+bash scripts/e2e.sh --case capture.settings.buttons
+```
+
+用例覆盖截图入口 S23。分别以英文和简体中文启动具名签包，从状态栏菜单打开设置，确认唯一的前台设置窗口内有区域截图、窗口截图和全屏截图三个按钮。逐一核对标识、本地化标题、可用状态、AXPress 支持、屏内位置和中心命中。点击原生关闭按钮，确认本轮窗口归零，再从同一进程的菜单重开、复核并关闭。
+
+仅操作本轮 PID 的菜单和关闭按钮，不修改偏好、不触发采集、不使用剪贴板。缺包、桌面或辅助功能不可用、已有 Finepin 实例时返回 `CASE_BLOCKED` 和退出码 3。两种语言的检查和进程清理均成功才通过。CI 仅发现该用例。入口点击后的截图行为仍由 `capture.settings.entries` 计划跟踪。
+
 ## 状态栏菜单
 
 在已登录、解锁且菜单栏有可用空间的 macOS 桌面上，使用已有辅助功能权限的运行环境，单独运行以下命令。测试会短暂展开菜单，请勿同时操作桌面。
