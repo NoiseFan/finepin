@@ -162,6 +162,31 @@ extension RestoreSelectionSmoke {
             try key(53, in: restored)
             print("PASS rounded reverse drag, locked side, fields, private PNG and R", scale, expected, stored)
 
+            if scale == 1 || scale == 1.5 {
+                let split = try open()
+                let left: CGFloat = scale == 1 ? 100 : 133 / scale
+                try drag(split, from: CGPoint(x: left, y: 100), to: CGPoint(x: left + 100, y: 200))
+                let locked = scale == 1
+                if locked {
+                    let control = try require(split.subviews.compactMap { $0 as? SelectionSizeControl }.first, "lock")
+                    control.toggleLock()
+                }
+                for delta: CGFloat in [1, 1, -2, -1, -1, 2] {
+                    let rect = try require(split.selection, "stepped resize")
+                    let start = CGPoint(x: locked ? rect.maxX : rect.minX, y: rect.midY)
+                    try drag(split, from: start, to: CGPoint(x: start.x + delta, y: start.y))
+                    let side = rect.width + (locked ? delta : -delta)
+                    let length = ceil(side * scale)
+                    let expectedCrop = locked
+                        ? CGRect(x: 100, y: 330 - ceil(side / 2), width: side, height: side)
+                        : CGRect(x: 283 - length, y: 420, width: length, height: 150)
+                    try check(split.selectedPixels == expectedCrop,
+                              "stepped resize at \(scale)x expected \(expectedCrop), got \(String(describing: split.selectedPixels))")
+                }
+                try key(53, in: split)
+                print("PASS consecutive one-point drags and reverse, exact edge and midpoint", scale)
+            }
+
             let view = try open()
             let waiting = try render(view, nil)
             let window = CGRect(x: 120, y: 120, width: 240, height: 200)
