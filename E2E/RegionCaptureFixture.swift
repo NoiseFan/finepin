@@ -546,3 +546,108 @@ private final class ColorGrid: NSView {
         }
     }
 }
+
+extension RegionCaptureFixture {
+    // The toolbar may clamp to the screen, but this centered crop always has
+    // room for the pin immediately to the right of the selection.
+    @discardableResult
+    func rightEdgePin(matching expected: CGRect? = nil) throws -> CGRect {
+        try menu.wait("width-right-edge", expected: expected.map { "\($0)" } ?? "visible-pin") { actual in
+            try self.requireOverlayFocus()
+            guard let overlay = self.overlay, let pin = try self.find("pin.create", in: overlay),
+                  try self.owned(pin), try self.menu.role(pin) == kAXButtonRole,
+                  let frame = try self.menu.onScreen(pin),
+                  try self.menu.centerHits(pin, frame: frame, actual: &actual) else { return nil }
+            actual = "\(frame)"
+            if let expected, frame != expected { return nil }
+            return frame
+        }
+    }
+
+    func clickUnlockedWidth() throws -> AXUIElement {
+        guard let frames = selectionFrames, try waitForSelection() == frames, let overlay,
+              let lock = try find("selection.lock", in: overlay), try owned(lock),
+              try menu.role(lock) == kAXButtonRole, try menu.onScreen(lock) != nil,
+              try attribute(lock, kAXEnabledAttribute) as? Bool == true,
+              let label = try attribute(lock, kAXDescriptionAttribute, optional: true) as? String
+                  ?? attribute(lock, kAXHelpAttribute, optional: true) as? String else {
+            throw RunnerError.desktopBlocked("width-lock expected=visible-labeled-control actual=unverified")
+        }
+        guard label == "Lock aspect ratio" else {
+            throw RunnerError.assertionFailed("width-lock expected=unlocked actual=\(label)")
+        }
+        let frame = frames.widthField
+        var actual = "unverified-width-field"
+        guard let width = try find("selection.width", in: overlay), try owned(width),
+              try menu.onScreen(width) == frame, try attribute(width, kAXEnabledAttribute) as? Bool == true,
+              try attribute(width, kAXFocusedAttribute) as? Bool == false,
+              try menu.centerHits(width, frame: frame, actual: &actual) else {
+            throw RunnerError.assertionFailed("width-click expected=enabled-field-at-center actual=\(actual)")
+        }
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
+            throw RunnerError.assertionFailed("width-click expected=mouse-pair actual=creation-failed")
+        }
+        try requireOverlayFocus()
+        print("STEP_START name=click-unlocked-width pid=\(process.processIdentifier) frame=\(frame)")
+        for event in [down, up] {
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.postToPid(process.processIdentifier)
+        }
+        return width
+    }
+
+    func typeWidth200(in field: AXUIElement) throws {
+        // The first click selects the whole value. Observe every edit before the next key.
+        try pressWidthKey(19, digit: "2", field: field, draft: "224")
+        try pressWidthKey(29, digit: "0", field: field, draft: "2")
+        try pressWidthKey(29, digit: "0", field: field, draft: "20")
+    }
+
+    private func pressWidthKey(_ key: CGKeyCode, digit: String? = nil, field: AXUIElement, draft: String) throws {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else {
+            throw RunnerError.assertionFailed("width-input expected=key-pair actual=creation-failed")
+        }
+        try menu.wait("width-draft", expected: "focused-width-\(draft)") { actual -> Void? in
+            try self.requireOverlayFocus()
+            guard let overlay = self.overlay, try self.owned(field),
+                  let owner = try self.attribute(field, kAXTopLevelUIElementAttribute), CFEqual(owner, overlay),
+                  try self.attribute(field, kAXEnabledAttribute) as? Bool == true,
+                  try self.attribute(field, kAXFocusedAttribute) as? Bool == true,
+                  let value = try self.attribute(field, kAXValueAttribute) as? String,
+                  let focused = try self.attribute(self.application, kAXFocusedUIElementAttribute, optional: true) else {
+                actual = "unverified-field"
+                return nil
+            }
+            actual = "width=\(value) focused=\(CFEqual(focused, field))"
+            guard value == draft, CFEqual(focused, field) else { return nil }
+            return ()
+        }
+        for event in [down, up] {
+            event.flags = []
+            if var unit = digit?.utf16.first {
+                event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+            }
+            event.postToPid(process.processIdentifier)
+        }
+    }
+
+    func commitWidthWithReturn(in field: AXUIElement, expected: CGSize) throws {
+        print("STEP_START name=return-in-width")
+        try pressWidthKey(36, field: field, draft: "200")
+        // AXValue can already be 200 during editing. Require the editor to resign
+        // before opening Save As, which could otherwise commit the draft itself.
+        try menu.wait("width-edit-ended", expected: "width-unfocused") { actual -> Void? in
+            try self.requireOverlayFocus()
+            let focused = try self.attribute(field, kAXFocusedAttribute) as? Bool
+            actual = "focused=\(String(describing: focused))"
+            guard focused == false else { return nil }
+            return ()
+        }
+        selection.size = expected
+        selectionFrames = try waitForSelection()
+    }
+}
