@@ -227,6 +227,22 @@
       ]
     },
     {
+      "id": "capture.region.width-return",
+      "title": "在宽度输入框按 Return 调整选区并保留高度",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "从英文菜单进入区域截图，框选 224 × 144 pt，确认比例锁关闭，单击宽度框",
+        "逐键输入 200，在宽度框仍有焦点时按 Return",
+        "检查选区和快捷工具栏后按 ⌘S，将 PNG 另存到本轮目录"
+      ],
+      "assertions": [
+        "宽度框依次显示 224、2、20、200，Return 后结束编辑，原浮层仍可操作，宽高为 200 × 144 pt，右上角图钉随右边缘左移 24 pt",
+        "另存按钮可见、启用且可命中，唯一 PNG 的左边缘和上下边缘保持不变，尺寸和逐像素内容与新范围相符",
+        "候选退出后文件未变，回收本轮目录和窗口"
+      ]
+    },
+    {
       "id": "capture.region.rectangle",
       "title": "矩形编辑、历史交接与干净输出",
       "status": "planned",
