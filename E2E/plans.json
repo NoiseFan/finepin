@@ -105,6 +105,24 @@
       ]
     },
     {
+      "id": "capture.settings.full-screen-editor",
+      "title": "从设置页全屏截图直达编辑器，核对像素尺寸并关闭恢复设置",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events"],
+      "steps": [
+        "在授权的单屏隔离桌面准备全屏色块，仅对本轮英文签包进程指定 editor",
+        "从状态栏打开设置，核对三个入口和 Open in Editor，点击 Capture Full Screen",
+        "不操作选区，检查编辑器标题、画布及另存为按钮的就绪状态",
+        "点击编辑器原生关闭按钮，复核并关闭原设置窗口"
+      ],
+      "assertions": [
+        "设置隐藏，点击后观察到的新窗口只有同一进程的聚焦编辑器，标题中的像素宽高分别等于整屏点数乘以屏幕倍率",
+        "同窗的 Screenshot canvas 图像可见且中心命中，output.saveAs 按钮可见、可用且中心命中",
+        "关闭编辑器后原设置窗口恢复焦点且三个入口可用，关闭设置后候选窗口归零",
+        "隔离桌面与本轮临时目录在候选退出前后均为空"
+      ]
+    },
+    {
       "id": "capture.settings.entries",
       "title": "截图设置页的三个入口与截图后行为",
       "status": "planned",

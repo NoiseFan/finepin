@@ -21,7 +21,9 @@ final class RegionCaptureFixture {
     var application: AXUIElement { menu.application }
     var scale: CGFloat { screen.backingScaleFactor }
 
-    static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero,
+    enum Destination: String { case quickActions, editor }
+
+    static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero, destination: Destination = .quickActions,
                               afterExit: (URL) throws -> Void = { _ in },
                               _ body: (RegionCaptureFixture) throws -> Void) throws {
         try StatusItemMenuE2E.verifySignature(appURL)
@@ -43,7 +45,7 @@ final class RegionCaptureFixture {
                                                 attributes: [.posixPermissions: 0o700])
         let process = Process()
         process.executableURL = appURL.appendingPathComponent("Contents/MacOS/Finepin")
-        process.arguments = ["-AppleLanguages", "(en)", "-capture.destination", "quickActions"]
+        process.arguments = ["-AppleLanguages", "(en)", "-capture.destination", destination.rawValue]
         var fixture: RegionCaptureFixture?
         var failure: Error?
         do {
@@ -96,18 +98,23 @@ final class RegionCaptureFixture {
         window.contentView = ColorGrid(frame: frame)
     }
 
-    enum SettingsEntry: String { case region, fullScreen }
+    enum SettingsEntry: String {
+        case region, fullScreen
 
-    func enterFromSettings(_ entry: SettingsEntry, button: AXUIElement, settings: AXUIElement) throws {
-        let step = entry == .region ? "settings-region" : "settings-full-screen"
+        var step: String { self == .region ? "settings-region" : "settings-full-screen" }
+    }
+
+    func pressSettingsEntry(_ entry: SettingsEntry, button: AXUIElement, settings: AXUIElement,
+                            expecting destinationTitle: String) throws {
+        let step = entry.step
         let identifier = "settings.capture.\(entry.rawValue)"
         try requireSession()
-        try menu.wait("\(step)-ready", expected: "focused Settings, Quick Actions, \(identifier)") { actual -> Void? in
+        try menu.wait("\(step)-ready", expected: "focused Settings, \(destinationTitle), \(identifier)") { actual -> Void? in
             guard let destination = try self.find("settings.capture.destination", in: settings),
                   try self.owned(destination), try self.menu.role(destination) == kAXPopUpButtonRole,
                   let value = try self.attribute(destination, kAXValueAttribute) as? String else { return nil }
             actual = "destination=\(value)"
-            guard value == "Quick Actions", let frame = try self.menu.onScreen(destination),
+            guard value == destinationTitle, let frame = try self.menu.onScreen(destination),
                   try self.menu.centerHits(destination, frame: frame, actual: &actual),
                   try self.owned(button), let owner = try self.attribute(button, kAXWindowAttribute), CFEqual(owner, settings),
                   try self.attribute(button, kAXIdentifierAttribute) as? String == identifier,
@@ -128,18 +135,28 @@ final class RegionCaptureFixture {
         guard result == .success || result == .cannotComplete else {
             throw RunnerError.assertionFailed("\(step) expected=AXPress actual=\(result.rawValue)")
         }
+    }
+
+    func captureWindows() throws -> [AXUIElement] {
+        let candidates = try windows()
+        for candidate in candidates {
+            if try containsPermissionAlert(candidate, depth: 3) {
+                throw RunnerError.desktopBlocked("expected=Finepin-Screen-Recording actual=permission-alert")
+            }
+        }
+        return candidates
+    }
+
+    func enterFromSettings(_ entry: SettingsEntry, button: AXUIElement, settings: AXUIElement) throws {
+        try pressSettingsEntry(entry, button: button, settings: settings, expecting: "Quick Actions")
+        let step = entry.step
         var waiting: AXUIElement?
         let state = entry == .region ? "waiting" : "overlay"
         overlay = try menu.wait("\(step)-\(state)", expected: "single focused full-screen panel", seconds: 8) { actual in
             let previous = waiting
             waiting = nil
-            let windows = try self.windows()
+            let windows = try self.captureWindows()
             actual = "windows=\(windows.count)"
-            for candidate in windows {
-                if try self.containsPermissionAlert(candidate, depth: 3) {
-                    throw RunnerError.desktopBlocked("expected=Finepin-Screen-Recording actual=permission-alert")
-                }
-            }
             guard windows.count == 1, let panel = windows.first, !CFEqual(panel, settings),
                   try self.focusedOverlay(panel) else { return nil }
             if entry == .fullScreen { return panel }
