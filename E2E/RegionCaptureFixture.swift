@@ -21,7 +21,8 @@ final class RegionCaptureFixture {
     var application: AXUIElement { menu.application }
     var scale: CGFloat { screen.backingScaleFactor }
 
-    static func withCandidate(appURL: URL, afterExit: (URL) throws -> Void = { _ in },
+    static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero,
+                              afterExit: (URL) throws -> Void = { _ in },
                               _ body: (RegionCaptureFixture) throws -> Void) throws {
         try StatusItemMenuE2E.verifySignature(appURL)
         guard ProcessInfo.processInfo.environment["FINEPIN_AUTHORIZED_FIXTURE_DESKTOP"] == "1" else {
@@ -47,7 +48,8 @@ final class RegionCaptureFixture {
         var failure: Error?
         do {
             try process.run()
-            let session = RegionCaptureFixture(process: process, screen: screen, directory: directory)
+            let session = RegionCaptureFixture(process: process, screen: screen, directory: directory,
+                                               selectionOffset: selectionOffset)
             fixture = session
             try session.menu.waitForCandidate(appURL)
             print("CANDIDATE path=\(appURL.path) pid=\(process.processIdentifier) scale=\(session.scale)")
@@ -81,12 +83,13 @@ final class RegionCaptureFixture {
         print("CLEANUP_PASS region-fixture")
     }
 
-    private init(process: Process, screen: NSScreen, directory: URL) {
+    private init(process: Process, screen: NSScreen, directory: URL, selectionOffset: CGPoint) {
         menu = StatusMenu(process: process)
         self.screen = screen
         self.directory = directory
         let frame = screen.frame
         selection = CGRect(x: floor(frame.midX) - 112, y: floor(frame.midY) - 72, width: 224, height: 144)
+            .offsetBy(dx: selectionOffset.x, dy: selectionOffset.y)
         window = FixtureWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.hasShadow = false
@@ -385,12 +388,14 @@ private final class ColorGrid: NSView {
     override var isFlipped: Bool { true }
     private var colors: [RegionCopyFixture.RGB] = []
     private var center = CGPoint.zero
+    private var showCropMarker = false
 
     func prepare(round: Int, selection: CGRect) -> [RegionCopyFixture.RGB] {
         colors = [.init(red: 220, green: 38, blue: 38), .init(red: 23, green: 182, blue: 77),
                   .init(red: 23, green: 85, blue: 212), .init(red: 238, green: 191, blue: 27)]
         if round.isMultiple(of: 2) { colors.reverse() }
-        center = CGPoint(x: selection.midX, y: selection.midY)
+        center = CGPoint(x: floor(bounds.midX), y: floor(bounds.midY))
+        showCropMarker = selection.midX != center.x || selection.midY != center.y
         needsDisplay = true
         return colors
     }
@@ -402,6 +407,11 @@ private final class ColorGrid: NSView {
             color.color.setFill()
             CGRect(x: x, y: y, width: x == 0 ? center.x : bounds.width - x,
                    height: y == 0 ? center.y : bounds.height - y).fill()
+        }
+        // A crop scaled around the grid intersection can preserve both dividing lines.
+        if showCropMarker, let color = colors.last {
+            color.color.setFill()
+            CGRect(x: center.x - 53, y: center.y - 29, width: 13, height: 9).fill()
         }
     }
 }
