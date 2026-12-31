@@ -107,15 +107,16 @@
     {
       "id": "capture.region.cancel",
       "title": "取消区域截图而不生成文件",
-      "status": "planned",
-      "requires": ["region-capture-product-flow", "screen-recording", "desktop-session"],
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
       "steps": [
         "从 Finepin 菜单进入区域截图",
         "在区域选择器中按 Escape 取消",
-        "再次进入区域截图并选择一个非空区域，在保存面板按 Escape 取消"
+        "再次进入区域截图并选择一个非空区域，打开另存为面板，切换并核对本轮临时目录后按 Escape，确认回到同一选区后再按 Escape",
+        "第三次进入截图，重新框选并按 Escape 退出"
       ],
       "assertions": [
-        "本轮没有生成新的截图文件",
+        "候选退出前后，本轮临时目录和隔离桌面目录没有新增截图",
         "区域选择器或保存面板关闭，当前截图进程已清理",
         "焦点回到原前台应用",
         "应用菜单仍可再次打开并发起下一次截图"

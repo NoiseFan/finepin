@@ -1,0 +1,390 @@
+import AppKit
+import ApplicationServices
+
+@MainActor
+final class RegionCaptureFixture {
+    private let menu: StatusMenu
+    private let window: FixtureWindow
+    private let screen: NSScreen
+    private var overlay: AXUIElement?
+    private var saveButtonFrame: CGRect?
+    let directory: URL
+    let selection: CGRect
+    var process: Process { menu.process }
+    var application: AXUIElement { menu.application }
+    var scale: CGFloat { screen.backingScaleFactor }
+
+    static func withCandidate(appURL: URL, afterExit: (URL) throws -> Void = { _ in },
+                              _ body: (RegionCaptureFixture) throws -> Void) throws {
+        try StatusItemMenuE2E.verifySignature(appURL)
+        guard ProcessInfo.processInfo.environment["FINEPIN_AUTHORIZED_FIXTURE_DESKTOP"] == "1" else {
+            throw RunnerError.desktopBlocked("expected=authorized-isolated-synthetic-desktop actual=not-authorized")
+        }
+        try StatusItemMenuE2E.requireDesktop()
+        guard CGPreflightPostEventAccess(), NSScreen.screens.count == 1, let screen = NSScreen.screens.first,
+              screen.frame.width >= 1024, screen.frame.height >= 768,
+              NSRunningApplication.runningApplications(withBundleIdentifier: "dev.finepin.app").isEmpty else {
+            throw RunnerError.desktopBlocked("expected=post-events,single-1024x768-or-larger-display,no-existing-Finepin")
+        }
+
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        app.finishLaunching()
+        let directory = URL.temporaryDirectory.appendingPathComponent("AX5-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let process = Process()
+        process.executableURL = appURL.appendingPathComponent("Contents/MacOS/Finepin")
+        process.arguments = ["-AppleLanguages", "(en)", "-capture.destination", "quickActions"]
+        var fixture: RegionCaptureFixture?
+        var failure: Error?
+        do {
+            try process.run()
+            let session = RegionCaptureFixture(process: process, screen: screen, directory: directory)
+            fixture = session
+            try session.menu.waitForCandidate(appURL)
+            print("CANDIDATE path=\(appURL.path) pid=\(process.processIdentifier) scale=\(session.scale)")
+            session.window.makeKeyAndOrderFront(nil)
+            app.activate(ignoringOtherApps: true)
+            try body(session)
+        } catch {
+            failure = error
+        }
+
+        var cleaned = fixture == nil || StatusItemMenuE2E.cleanUp(process)
+        // A late output from the candidate must be observed before removing the directory.
+        if cleaned, failure == nil {
+            do {
+                try afterExit(directory)
+            } catch {
+                failure = error
+            }
+        }
+        fixture?.window.close()
+        if fixture?.window.isVisible == true { cleaned = false }
+        do {
+            try FileManager.default.removeItem(at: directory)
+        } catch {
+            cleaned = false
+            fputs("CLEANUP_FAILED directory=\(directory.path) error=\(error)\n", stderr)
+        }
+        if !cleaned { fputs("CLEANUP_FAILED expected=child-window-and-directory-released\n", stderr) }
+        if let failure { throw failure }
+        guard cleaned else { throw RunnerError.assertionFailed("CLEANUP_FAILED region-fixture") }
+        print("CLEANUP_PASS region-fixture")
+    }
+
+    private init(process: Process, screen: NSScreen, directory: URL) {
+        menu = StatusMenu(process: process)
+        self.screen = screen
+        self.directory = directory
+        let frame = screen.frame
+        selection = CGRect(x: floor(frame.midX) - 112, y: floor(frame.midY) - 72, width: 224, height: 144)
+        window = FixtureWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.hasShadow = false
+        window.contentView = ColorGrid(frame: frame)
+    }
+
+    func enterRegion(round: Int) throws -> [RegionCopyFixture.RGB] {
+        guard let grid = window.contentView as? ColorGrid else {
+            throw RunnerError.assertionFailed("missing color grid")
+        }
+        let colors = grid.prepare(round: round, selection: selection)
+        window.display()
+        try expectClosed()
+        let item = try menu.statusItem(expected: "Finepin")
+        try menu.open(item)
+        let capture = try menu.visibleEntry(in: item, title: "Capture Region")
+        try requireSession()
+        guard fixtureFocused else {
+            throw RunnerError.desktopBlocked("expected=focused-synthetic-fixture actual=focus-lost")
+        }
+        print("STEP_START name=enter-region round=\(round)")
+        let result = AXUIElementPerformAction(capture, kAXPressAction as CFString)
+        try checkAccess(result, operation: "capture-region-AXPress")
+        guard result == .success || result == .cannotComplete else {
+            throw RunnerError.assertionFailed("capture-region expected=AXPress actual=\(result.rawValue)")
+        }
+        overlay = try menu.wait("region-overlay", expected: "focused-full-screen-panel", seconds: 8) { actual in
+            let windows = try self.windows()
+            actual = "windows=\(windows.count)"
+            guard windows.count == 1, let candidate = windows.first else { return nil }
+            if try self.containsPermissionAlert(candidate, depth: 3) {
+                throw RunnerError.desktopBlocked("expected=Finepin-Screen-Recording actual=permission-alert")
+            }
+            guard try self.focusedOverlay(candidate), try self.saveButton(in: candidate) == nil else { return nil }
+            return candidate
+        }
+        return colors
+    }
+
+    func select(round: Int) throws -> [RegionCopyFixture.RGB] {
+        let colors = try enterRegion(round: round)
+        let start = selection.origin
+        let end = CGPoint(x: selection.maxX, y: selection.maxY)
+        try drag(from: start, to: end)
+        saveButtonFrame = try waitForSelection()
+        return colors
+    }
+
+    func openSavePanel() throws -> AXUIElement {
+        guard let saveButtonFrame, try waitForSelection() == saveButtonFrame else {
+            throw RunnerError.assertionFailed("save-as expected=stable-button actual=moved-or-missing")
+        }
+        try sendKey(1, flags: .maskCommand)
+        return try menu.wait("save-as", expected: "focused Save As sheet with Finepin filename") { actual in
+            guard let overlay = self.overlay, let panel = try self.sheet(in: overlay) else { return nil }
+            actual = "sheet-without-matching-focus"
+            guard let field = try self.focusedField(in: panel) else { return nil }
+            guard let name = try self.attribute(field, kAXValueAttribute, optional: true) as? String else {
+                throw RunnerError.desktopBlocked("save-as expected=readable-filename actual=not-exposed")
+            }
+            actual = "unexpected-filename"
+            guard name.wholeMatch(of: /^Finepin-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.png)?$/) != nil else { return nil }
+            actual = "focused sheet with Finepin filename"
+            return panel
+        }
+    }
+
+    func cancelSavePanel(_ panel: AXUIElement) throws {
+        // A cancelled write must be observable in the directory under test.
+        let destination = RegionSaveDestination(self, panel)
+        let (field, initial) = try destination.chooseDirectoryAndVerify()
+        try sendKey(53) {
+            do {
+                try destination.verifyDestination(field: field, filename: initial)
+            } catch {
+                throw destination.panelError(error)
+            }
+        }
+        let restored = try waitForSelection()
+        guard restored == saveButtonFrame else {
+            throw RunnerError.assertionFailed("restore-selection expected=\(String(describing: saveButtonFrame)) actual=\(restored)")
+        }
+        print("STEP_PASS name=restore-selection frame=\(restored)")
+    }
+
+    func escapeOverlay() throws {
+        try sendKey(53)
+    }
+
+    func expectClosed() throws {
+        try menu.wait("region-closed", expected: "no-candidate-windows,fixture-focused") { actual -> Void? in
+            self.pumpEvents()
+            let windows = try self.windows()
+            actual = "windows=\(windows.count) fixtureFocused=\(self.fixtureFocused)"
+            guard windows.isEmpty, self.fixtureFocused else { return nil }
+            return ()
+        }
+        overlay = nil
+        saveButtonFrame = nil
+    }
+
+    func attribute(_ element: AXUIElement, _ name: String, optional: Bool = false) throws -> CFTypeRef? {
+        try menu.attribute(element, name, optional: optional)
+    }
+
+    func requirePanelFocus(_ panel: AXUIElement) throws {
+        try requireSession()
+        guard let overlay, let current = try sheet(in: overlay), CFEqual(current, panel),
+              try focusedField(in: panel) != nil else {
+            throw RunnerError.assertionFailed("save-panel expected=focused-candidate-sheet actual=focus-lost")
+        }
+    }
+
+    func checkAccess(_ result: AXError, operation: String) throws {
+        try menu.checkAccess(result, operation: operation)
+    }
+
+    private func requireSession() throws {
+        try StatusItemMenuE2E.requireDesktop()
+        guard CGPreflightPostEventAccess(), NSScreen.screens == [screen], window.frame == screen.frame,
+              window.isVisible, window.isOnActiveSpace else {
+            throw RunnerError.desktopBlocked("expected=isolated-display-and-input actual=unavailable")
+        }
+        guard process.isRunning else {
+            throw RunnerError.assertionFailed("region-candidate expected=running actual=exited")
+        }
+    }
+
+    private var fixtureFocused: Bool {
+        NSApp.isActive && window.isKeyWindow && window.isVisible && window.isOnActiveSpace
+            && window.occlusionState.contains(.visible)
+            && NSWindow.windowNumber(at: NSPoint(x: screen.frame.midX, y: screen.frame.midY),
+                                     belowWindowWithWindowNumber: 0) == window.windowNumber
+    }
+
+    private func pumpEvents() {
+        let until = Date().addingTimeInterval(0.025)
+        while let event = NSApp.nextEvent(matching: .any, until: until, inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
+        NSApp.updateWindows()
+    }
+
+    private func windows() throws -> [AXUIElement] {
+        guard let windows = try attribute(application, kAXWindowsAttribute) as? [AXUIElement] else {
+            throw RunnerError.assertionFailed("candidate expected=AXWindows actual=invalid")
+        }
+        return windows
+    }
+
+    private func owned(_ node: AXUIElement) throws -> Bool {
+        var pid: pid_t = 0
+        let result = AXUIElementGetPid(node, &pid)
+        try checkAccess(result, operation: "region-AXUIElementGetPid")
+        return result == .success && pid == process.processIdentifier
+    }
+
+    // The region panel is nonactivating. Its key window can belong to Finepin
+    // while the fixture remains the active application.
+    private func focusedOverlay(_ node: AXUIElement) throws -> Bool {
+        guard try owned(node), try menu.role(node) == kAXWindowRole,
+              try menu.onScreen(node) == screen.frame,
+              let focused = try attribute(application, kAXFocusedWindowAttribute),
+              CFEqual(focused, node), try sheet(in: node) == nil else { return false }
+        return true
+    }
+
+    private func sheet(in node: AXUIElement) throws -> AXUIElement? {
+        let sheets = try menu.children(node).filter { try menu.role($0) == kAXSheetRole }
+        guard sheets.count <= 1 else {
+            throw RunnerError.assertionFailed("save-as expected=single-sheet actual=multiple")
+        }
+        return sheets.first
+    }
+
+    private func focusedField(in panel: AXUIElement) throws -> AXUIElement? {
+        guard try owned(panel), try menu.onScreen(panel) != nil,
+              try attribute(application, kAXFrontmostAttribute) as? Bool == true,
+              let window = try attribute(application, kAXFocusedWindowAttribute),
+              CFEqual(window, panel) else { return nil }
+        // A system save panel can host remote controls. Verify the top-level
+        // owner of the focused field, not the PID of the remote view service.
+        guard let focused = try attribute(application, kAXFocusedUIElementAttribute, optional: true),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+            throw RunnerError.desktopBlocked("save-as expected=focused-control actual=not-exposed")
+        }
+        let field = focused as! AXUIElement
+        guard let owner = try attribute(field, kAXTopLevelUIElementAttribute, optional: true),
+              let role = try attribute(field, kAXRoleAttribute, optional: true) as? String else {
+            throw RunnerError.desktopBlocked("save-as expected=control-ownership actual=not-exposed")
+        }
+        guard CFEqual(owner, panel), role == kAXTextFieldRole,
+              try attribute(field, kAXEnabledAttribute) as? Bool == true else { return nil }
+        return field
+    }
+
+    private func containsPermissionAlert(_ node: AXUIElement, depth: Int) throws -> Bool {
+        if try menu.role(node) == kAXStaticTextRole,
+           try attribute(node, kAXValueAttribute) as? String == "Screen Recording Permission Required" { return true }
+        guard depth > 0 else { return false }
+        return try menu.children(node, allowLeaf: true).contains { try containsPermissionAlert($0, depth: depth - 1) }
+    }
+
+    private func find(_ id: String, in node: AXUIElement, depth: Int = 6) throws -> AXUIElement? {
+        if try attribute(node, kAXIdentifierAttribute, optional: true) as? String == id { return node }
+        guard depth > 0 else { return nil }
+        for child in try menu.children(node, allowLeaf: true) {
+            if let found = try find(id, in: child, depth: depth - 1) { return found }
+        }
+        return nil
+    }
+
+    private func saveButton(in node: AXUIElement) throws -> AXUIElement? {
+        try find("output.saveAs", in: node)
+    }
+
+    private func waitForSelection() throws -> CGRect {
+        try menu.wait("region-selected", expected: "224x144 points and enabled Save as") { actual in
+            guard let overlay = self.overlay, try self.focusedOverlay(overlay),
+                  let button = try self.saveButton(in: overlay), try self.owned(button),
+                  try self.menu.role(button) == kAXButtonRole,
+                  try self.attribute(button, kAXEnabledAttribute) as? Bool == true,
+                  let frame = try self.menu.onScreen(button),
+                  try self.menu.centerHits(button, frame: frame, actual: &actual) else { return nil }
+            for (id, length) in [("selection.width", self.selection.width), ("selection.height", self.selection.height)] {
+                guard let field = try self.find(id, in: overlay),
+                      let text = try self.attribute(field, kAXValueAttribute) as? String else { return nil }
+                actual += " \(id)=\(text)"
+                guard Int(text) == Int(length) else { return nil }
+            }
+            return frame
+        }
+    }
+
+    private func requireOverlayFocus() throws {
+        try requireSession()
+        guard let overlay, try focusedOverlay(overlay) else {
+            throw RunnerError.assertionFailed("region-input expected=focused-overlay actual=focus-lost")
+        }
+    }
+
+    private func sendKey(_ key: CGKeyCode, flags: CGEventFlags = [],
+                         verifyPanel: (() throws -> Void)? = nil) throws {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else {
+            throw RunnerError.assertionFailed("region-input expected=key-pair actual=creation-failed")
+        }
+        if let verifyPanel { try verifyPanel() } else { try requireOverlayFocus() }
+        for event in [down, up] {
+            event.flags = flags
+            event.postToPid(process.processIdentifier)
+        }
+        print("STEP_START name=region-key key=\(key) target=\(verifyPanel == nil ? "overlay" : "sheet")")
+    }
+
+    private func drag(from start: CGPoint, to end: CGPoint) throws {
+        func mouse(_ kind: CGEventType, _ point: CGPoint) throws -> CGEvent {
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
+                                      mouseButton: .left) else {
+                throw RunnerError.assertionFailed("region-input expected=mouse-event actual=creation-failed")
+            }
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            return event
+        }
+        let up = try mouse(.leftMouseUp, end)
+        try requireOverlayFocus()
+        try mouse(.mouseMoved, start).postToPid(process.processIdentifier)
+        try mouse(.leftMouseDown, start).postToPid(process.processIdentifier)
+        defer { if process.isRunning { up.postToPid(process.processIdentifier) } }
+        for step in 1...4 {
+            pumpEvents()
+            try requireOverlayFocus()
+            let fraction = CGFloat(step) / 4
+            let point = CGPoint(x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction)
+            try mouse(.leftMouseDragged, point).postToPid(process.processIdentifier)
+        }
+    }
+}
+
+private final class FixtureWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
+
+private final class ColorGrid: NSView {
+    override var isFlipped: Bool { true }
+    private var colors: [RegionCopyFixture.RGB] = []
+    private var center = CGPoint.zero
+
+    func prepare(round: Int, selection: CGRect) -> [RegionCopyFixture.RGB] {
+        colors = [.init(red: 220, green: 38, blue: 38), .init(red: 23, green: 182, blue: 77),
+                  .init(red: 23, green: 85, blue: 212), .init(red: 238, green: 191, blue: 27)]
+        if round.isMultiple(of: 2) { colors.reverse() }
+        center = CGPoint(x: selection.midX, y: selection.midY)
+        needsDisplay = true
+        return colors
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        for (index, color) in colors.enumerated() {
+            let x = index.isMultiple(of: 2) ? 0 : center.x
+            let y = index < 2 ? 0 : center.y
+            color.color.setFill()
+            CGRect(x: x, y: y, width: x == 0 ? center.x : bounds.width - x,
+                   height: y == 0 ? center.y : bounds.height - y).fill()
+        }
+    }
+}
