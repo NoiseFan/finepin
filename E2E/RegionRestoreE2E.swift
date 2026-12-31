@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 enum RegionRestoreE2E {
-    enum Action { case cancel, cancelSavePanel, returnCopy }
+    enum Action { case cancel, cancelSavePanel, returnCopy, saveAs }
 
     static func run(appURL: URL, action: Action = .cancel) throws {
         var saved: [String: Data] = [:]
@@ -27,8 +27,9 @@ enum RegionRestoreE2E {
             if let copy {
                 (second, confirmed) = try copy.selectAndCopy(fixture, round: 2, rect: b)
             } else {
-                // Finepin #63 records a confirmed rectangle even when the capture is cancelled.
-                print("STEP_START name=confirm-and-cancel-B")
+                // Finepin #63 records B on confirmation, before Save As or cancellation.
+                let step = action == .saveAs ? "confirm-and-save-B" : "confirm-and-cancel-B"
+                print("STEP_START name=\(step)")
                 second = try fixture.select(round: 2, rect: b)
                 guard let frames = fixture.selectionFrames else {
                     throw RunnerError.assertionFailed("confirm-B expected=selection-controls actual=missing")
@@ -41,8 +42,16 @@ enum RegionRestoreE2E {
                     try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: saved, newName: nil)
                     print("STEP_PASS name=cancel-save-panel-B selection=B only=\(original)")
                 }
-                try fixture.escapeOverlay()
-                try fixture.expectClosed()
+                if action == .saveAs {
+                    let name = "R12.png"
+                    saved[name] = try RegionSavePNGE2E.saveAndVerify(
+                        fixture, name: name, palette: second, previous: saved
+                    )
+                    print("STEP_PASS name=\(step) file=\(name)")
+                } else {
+                    try fixture.escapeOverlay()
+                    try fixture.expectClosed()
+                }
             }
             try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: saved, newName: nil)
 
