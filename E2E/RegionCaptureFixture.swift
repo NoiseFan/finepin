@@ -7,7 +7,14 @@ final class RegionCaptureFixture {
     private let window: FixtureWindow
     private let screen: NSScreen
     private var overlay: AXUIElement?
-    private var saveButtonFrame: CGRect?
+    private var selectionFrames: SelectionFrames?
+
+    private struct SelectionFrames: Equatable {
+        let saveButton: CGRect
+        let widthField: CGRect
+        let heightField: CGRect
+    }
+
     let directory: URL
     let selection: CGRect
     var process: Process { menu.process }
@@ -124,13 +131,13 @@ final class RegionCaptureFixture {
         let start = selection.origin
         let end = CGPoint(x: selection.maxX, y: selection.maxY)
         try drag(from: start, to: end)
-        saveButtonFrame = try waitForSelection()
+        selectionFrames = try waitForSelection()
         return colors
     }
 
     func openSavePanel() throws -> AXUIElement {
-        guard let saveButtonFrame, try waitForSelection() == saveButtonFrame else {
-            throw RunnerError.assertionFailed("save-as expected=stable-button actual=moved-or-missing")
+        guard let selectionFrames, try waitForSelection() == selectionFrames else {
+            throw RunnerError.assertionFailed("save-as expected=stable-selection-controls actual=moved-or-missing")
         }
         try sendKey(1, flags: .maskCommand)
         return try menu.wait("save-as", expected: "focused Save As sheet with Finepin filename") { actual in
@@ -159,10 +166,10 @@ final class RegionCaptureFixture {
             }
         }
         let restored = try waitForSelection()
-        guard restored == saveButtonFrame else {
-            throw RunnerError.assertionFailed("restore-selection expected=\(String(describing: saveButtonFrame)) actual=\(restored)")
+        guard restored == selectionFrames else {
+            throw RunnerError.assertionFailed("restore-selection expected=\(String(describing: selectionFrames)) actual=\(restored)")
         }
-        print("STEP_PASS name=restore-selection frame=\(restored)")
+        print("STEP_PASS name=restore-selection frames=\(restored)")
     }
 
     func escapeOverlay() throws {
@@ -178,7 +185,7 @@ final class RegionCaptureFixture {
             return ()
         }
         overlay = nil
-        saveButtonFrame = nil
+        selectionFrames = nil
     }
 
     func attribute(_ element: AXUIElement, _ name: String, optional: Bool = false) throws -> CFTypeRef? {
@@ -296,7 +303,7 @@ final class RegionCaptureFixture {
         try find("output.saveAs", in: node)
     }
 
-    private func waitForSelection() throws -> CGRect {
+    private func waitForSelection() throws -> SelectionFrames {
         try menu.wait("region-selected", expected: "224x144 points and enabled Save as") { actual in
             guard let overlay = self.overlay, try self.focusedOverlay(overlay),
                   let button = try self.saveButton(in: overlay), try self.owned(button),
@@ -304,13 +311,23 @@ final class RegionCaptureFixture {
                   try self.attribute(button, kAXEnabledAttribute) as? Bool == true,
                   let frame = try self.menu.onScreen(button),
                   try self.menu.centerHits(button, frame: frame, actual: &actual) else { return nil }
-            for (id, length) in [("selection.width", self.selection.width), ("selection.height", self.selection.height)] {
-                guard let field = try self.find(id, in: overlay),
-                      let text = try self.attribute(field, kAXValueAttribute) as? String else { return nil }
-                actual += " \(id)=\(text)"
-                guard Int(text) == Int(length) else { return nil }
+
+            // The toolbar can clamp to a screen edge even when the selection moves.
+            @MainActor func fieldFrame(_ id: String, length: CGFloat) throws -> CGRect? {
+                guard let field = try self.find(id, in: overlay), try self.owned(field),
+                      try self.menu.role(field) == kAXTextFieldRole,
+                      let owner = try self.attribute(field, kAXTopLevelUIElementAttribute), CFEqual(owner, overlay),
+                      let text = try self.attribute(field, kAXValueAttribute) as? String,
+                      let bounds = try self.menu.onScreen(field) else {
+                    actual += " \(id)=unverified"
+                    return nil
+                }
+                actual += " \(id)=\(text) frame=\(bounds)"
+                return Int(text) == Int(length) ? bounds : nil
             }
-            return frame
+            guard let width = try fieldFrame("selection.width", length: self.selection.width),
+                  let height = try fieldFrame("selection.height", length: self.selection.height) else { return nil }
+            return SelectionFrames(saveButton: frame, widthField: width, heightField: height)
         }
     }
 
