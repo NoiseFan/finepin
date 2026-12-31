@@ -155,6 +155,22 @@
       ]
     },
     {
+      "id": "capture.region.adjust-selection",
+      "title": "移动、拖边或拖角调整选区后只导出新范围",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "每项独立启动候选，从菜单打开区域截图，在带定位标记的四色底图上框选 224 × 144 pt，中心向右偏移 27 pt、向下偏移 19 pt",
+        "move 从中心向左拖 24 pt、向下拖 16 pt，edge 将左边中点向右拖 20 pt，corner 将左上角向左拖 16 pt、向上拖 24 pt",
+        "每次只做一种调整，等尺寸控件到达预期位置后按 ⌘S，确认系统面板的目标目录和唯一文件名再保存"
+      ],
+      "assertions": [
+        "以色块交点为原点、向右向下为正，move 左上角为 (-109, -37)、宽高 224 × 144，edge 为 (-65, -53)、204 × 144，corner 为 (-101, -77)、240 × 168，单位为 pt",
+        "同一浮层的宽高值和宽度框位移正确。按屏幕倍率核对 PNG 尺寸、四色分界、非对称定位标记及全部像素",
+        "保存后浮层关闭，候选退出后本轮目录仍只有已验证的 PNG 且内容未变，各项分别回收进程、窗口和临时目录"
+      ]
+    },
+    {
       "id": "capture.region.save-as-retry",
       "title": "填写文件名并取消另存为后，重新保存原选区",
       "status": "ready",

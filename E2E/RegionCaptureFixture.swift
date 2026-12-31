@@ -202,6 +202,24 @@ final class RegionCaptureFixture {
         return colors
     }
 
+    func adjustSelection(from start: CGPoint, to end: CGPoint, expectedCrop: CGRect) throws {
+        guard let before = selectionFrames, try waitForSelection() == before else {
+            throw RunnerError.assertionFailed("adjust-selection expected=stable-selection actual=changed")
+        }
+        let expected = expectedCrop.offsetBy(dx: floor(screen.frame.midX), dy: floor(screen.frame.midY))
+        // Here the size fields sit above the top-left corner, clear of screen edges.
+        // A move preserves both values, so wait for the field itself to move.
+        let target = before.widthField.offsetBy(dx: expected.minX - selection.minX, dy: expected.minY - selection.minY)
+        try drag(from: start, to: end)
+        selection = expected
+        let adjusted: SelectionFrames = try menu.wait("adjusted-width-position", expected: "\(target)") { actual in
+            let frames = try self.waitForSelection()
+            actual = "\(frames.widthField)"
+            return frames.widthField == target ? frames : nil
+        }
+        selectionFrames = adjusted
+    }
+
     func restoreSelection(matching expected: SelectionFrames) throws {
         guard let overlay, try saveButton(in: overlay) == nil else {
             throw RunnerError.assertionFailed("before-R expected=waiting-for-selection actual=missing-overlay-or-already-selected")
