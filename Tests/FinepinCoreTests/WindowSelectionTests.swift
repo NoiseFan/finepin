@@ -56,6 +56,64 @@ struct WindowSelectionTests {
         #expect(targets.highlight(at: CGPoint(x: 80, y: 50), on: display) == nil)
     }
 
+    @Test(arguments: [true, false])
+    func floatingPanelClickKeepsWaiting(overWindow: Bool) {
+        let panel = FinepinWindowTargets.Entry(id: 1, bounds: front, blockingSurface: true)
+        let window = FinepinWindowTargets.Entry(id: 2, bounds: back)
+        let covered = CGPoint(x: overWindow ? 80 : 50, y: 60)
+        let exposed = CGPoint(x: 150, y: 70)
+        let uncovered = FinepinWindowTargets(frontToBack: [window])
+        #expect(uncovered.target(at: covered, from: display) == (overWindow ? .window(2) : .desktop))
+
+        var picker = FinepinWindowSelectionController(targets: .init(frontToBack: [panel, window]))
+        picker.updatePointer(at: exposed, display: display, displayID: 1)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == back)
+        picker.updatePointer(at: covered, display: display, displayID: 1)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == nil)
+        picker.beginPointer(at: covered, display: display, displayID: 1, shiftHeld: false)
+        #expect(picker.endPointer(at: covered, display: display, displayID: 1, shiftHeld: false) == .ignored)
+        #expect(picker.selectedWindowIDs.isEmpty)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == nil)
+
+        picker.updatePointer(at: exposed, display: display, displayID: 1)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == back)
+        picker.beginPointer(at: exposed, display: display, displayID: 1, shiftHeld: false)
+        #expect(picker.endPointer(at: exposed, display: display, displayID: 1, shiftHeld: false)
+                == .confirmed([2], displayID: 1))
+    }
+
+    @Test func releaseOverAdjacentWindowBelowThresholdImmediatelyHoversIt() {
+        let adjacent = back.offsetBy(dx: front.maxX - back.minX, dy: 0)
+        var picker = FinepinWindowSelectionController(targets: .init(frontToBack: [
+            .init(id: 1, bounds: front), .init(id: 2, bounds: adjacent)
+        ]))
+        let start = CGPoint(x: 119, y: 70)
+        let end = CGPoint(x: 122, y: 71)
+        picker.updatePointer(at: start, display: display, displayID: 1)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == front)
+        picker.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
+        #expect(picker.movePointer(to: end, displayID: 1) == nil)
+        #expect(picker.endPointer(at: end, display: display, displayID: 1, shiftHeld: false) == .ignored)
+        #expect(picker.selectedWindowIDs.isEmpty)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == adjacent)
+    }
+
+    @Test(arguments: [CGPoint(x: 124, y: 96), CGPoint(x: 116, y: 104)])
+    func singleAxisDragRestoresHoverAtRelease(end: CGPoint) {
+        var picker = FinepinWindowSelectionController(targets: stackedTargets())
+        let start = CGPoint(x: 116, y: 96)
+        picker.updatePointer(at: start, display: display, displayID: 1)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == front)
+        picker.beginPointer(at: start, display: display, displayID: 1, shiftHeld: false)
+        let empty = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y)
+        #expect(picker.movePointer(to: end, displayID: 1) == empty)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == nil)
+        // The overlay clears the selection when the controller returns an empty region.
+        #expect(picker.endPointer(at: end, display: display, displayID: 1, shiftHeld: false) == .region(empty))
+        #expect(picker.selectedWindowIDs.isEmpty)
+        #expect(picker.highlights(on: display, displayID: 1).hovered == back)
+    }
+
     @Test func displaySizedDockOnlyBlocksTheReservedScreenEdges() {
         let screen = CGRect(x: -240, y: 10, width: 240, height: 180)
         let workArea = CGRect(x: -220, y: 30, width: 220, height: 145)
