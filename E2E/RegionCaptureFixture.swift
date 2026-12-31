@@ -21,7 +21,9 @@ final class RegionCaptureFixture {
     var application: AXUIElement { menu.application }
     var scale: CGFloat { screen.backingScaleFactor }
 
-    static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero,
+    enum Destination: String { case quickActions, editor }
+
+    static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero, destination: Destination = .quickActions,
                               afterExit: (URL) throws -> Void = { _ in },
                               _ body: (RegionCaptureFixture) throws -> Void) throws {
         try StatusItemMenuE2E.verifySignature(appURL)
@@ -43,7 +45,7 @@ final class RegionCaptureFixture {
                                                 attributes: [.posixPermissions: 0o700])
         let process = Process()
         process.executableURL = appURL.appendingPathComponent("Contents/MacOS/Finepin")
-        process.arguments = ["-AppleLanguages", "(en)", "-capture.destination", "quickActions"]
+        process.arguments = ["-AppleLanguages", "(en)", "-capture.destination", destination.rawValue]
         var fixture: RegionCaptureFixture?
         var failure: Error?
         do {
@@ -96,18 +98,23 @@ final class RegionCaptureFixture {
         window.contentView = ColorGrid(frame: frame)
     }
 
-    enum SettingsEntry: String { case region, fullScreen }
+    enum SettingsEntry: String {
+        case region, fullScreen
 
-    func enterFromSettings(_ entry: SettingsEntry, button: AXUIElement, settings: AXUIElement) throws {
-        let step = entry == .region ? "settings-region" : "settings-full-screen"
+        var step: String { self == .region ? "settings-region" : "settings-full-screen" }
+    }
+
+    func pressSettingsEntry(_ entry: SettingsEntry, button: AXUIElement, settings: AXUIElement,
+                            expecting destinationTitle: String) throws {
+        let step = entry.step
         let identifier = "settings.capture.\(entry.rawValue)"
         try requireSession()
-        try menu.wait("\(step)-ready", expected: "focused Settings, Quick Actions, \(identifier)") { actual -> Void? in
+        try menu.wait("\(step)-ready", expected: "focused Settings, \(destinationTitle), \(identifier)") { actual -> Void? in
             guard let destination = try self.find("settings.capture.destination", in: settings),
                   try self.owned(destination), try self.menu.role(destination) == kAXPopUpButtonRole,
                   let value = try self.attribute(destination, kAXValueAttribute) as? String else { return nil }
             actual = "destination=\(value)"
-            guard value == "Quick Actions", let frame = try self.menu.onScreen(destination),
+            guard value == destinationTitle, let frame = try self.menu.onScreen(destination),
                   try self.menu.centerHits(destination, frame: frame, actual: &actual),
                   try self.owned(button), let owner = try self.attribute(button, kAXWindowAttribute), CFEqual(owner, settings),
                   try self.attribute(button, kAXIdentifierAttribute) as? String == identifier,
@@ -128,18 +135,187 @@ final class RegionCaptureFixture {
         guard result == .success || result == .cannotComplete else {
             throw RunnerError.assertionFailed("\(step) expected=AXPress actual=\(result.rawValue)")
         }
+    }
+
+    func captureWindows() throws -> [AXUIElement] {
+        let candidates = try windows()
+        for candidate in candidates {
+            if try containsPermissionAlert(candidate, depth: 3) {
+                throw RunnerError.desktopBlocked("expected=Finepin-Screen-Recording actual=permission-alert")
+            }
+        }
+        return candidates
+    }
+
+    func cancelEditorSavePanel(in editor: AXUIElement) throws {
+        let (panel, field, name): (AXUIElement, AXUIElement, String) = try menu.wait(
+            "editor-save-sheet", expected: "focused sheet with Finepin filename", seconds: 8
+        ) { actual in
+            guard let panel = try self.sheet(in: editor) else { return nil }
+            actual = "sheet-without-matching-focus"
+            guard let field = try self.editorFilename(in: panel, editor: editor) else { return nil }
+            actual = "unexpected-filename"
+            guard let name = try self.attribute(field, kAXValueAttribute, optional: true) as? String,
+                  name.wholeMatch(of: /^Finepin-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.png)?$/) != nil else { return nil }
+            actual = "focused editor sheet with Finepin filename"
+            return (panel, field, name)
+        }
+        let destination = RegionSaveDestination(self, panel)
+        let cancel: AXUIElement = try menu.wait("editor-cancel-button", expected: "unique enabled Cancel on save sheet") { actual in
+            let buttons = try destination.visibleControls(in: panel).filter {
+                try self.menu.role($0) == kAXButtonRole
+                    && self.attribute($0, kAXTitleAttribute, optional: true) as? String == "Cancel"
+            }
+            actual = "cancel-buttons=\(buttons.count)"
+            guard buttons.count == 1, let button = buttons.first, try self.editorSaveChain(button, panel: panel, editor: editor) != nil,
+                  let bounds = try self.menu.onScreen(panel), let frame = try self.menu.onScreen(button),
+                  bounds.contains(frame) else { return nil }
+            actual += " sheet=\(bounds) button=\(frame)"
+            if let designated = try self.attribute(panel, kAXCancelButtonAttribute, optional: true),
+               !CFEqual(designated, button) {
+                throw RunnerError.assertionFailed("editor-cancel-button expected=Cancel actual=conflicting-target")
+            }
+            if let primary = try self.attribute(panel, kAXDefaultButtonAttribute, optional: true),
+               CFEqual(primary, button) {
+                throw RunnerError.assertionFailed("editor-cancel-button expected=Cancel actual=default-button")
+            }
+            return button
+        }
+        // Revalidate the same sheet and controls immediately before the only action.
+        try requireSession()
+        guard try owned(editor), let current = try sheet(in: editor), CFEqual(current, panel), try sheet(in: panel) == nil,
+              let focused = try editorFilename(in: panel, editor: editor), CFEqual(focused, field),
+              try attribute(field, kAXValueAttribute) as? String == name,
+              try attribute(cancel, kAXTitleAttribute) as? String == "Cancel",
+              try menu.role(cancel) == kAXButtonRole else {
+            throw RunnerError.assertionFailed("cancel-editor-save expected=focused-save-sheet actual=lost-target")
+        }
+        try verifyEditorCancelHit(cancel, panel: panel, editor: editor)
+        let timeout = AXUIElementSetMessagingTimeout(cancel, 4)
+        try checkAccess(timeout, operation: "editor-cancel-timeout")
+        guard timeout == .success else {
+            throw RunnerError.assertionFailed("editor-cancel-timeout expected=success actual=\(timeout.rawValue)")
+        }
+        let result = AXUIElementPerformAction(cancel, kAXPressAction as CFString)
+        print("STEP_START name=cancel-editor-save AXPress=\(result.rawValue)")
+        try checkAccess(result, operation: "editor-cancel-button")
+        guard result == .success else {
+            throw RunnerError.assertionFailed("cancel-editor-save expected=AXPress-success actual=\(result.rawValue)")
+        }
+        try menu.wait("cancel-editor-save", expected: "same focused editor without sheet") { actual -> Void? in
+            actual = "sheet-still-present"
+            guard try self.sheet(in: editor) == nil else { return nil }
+            actual = "sheet-dismissed waiting-for-editor-focus"
+            guard try self.attribute(self.application, kAXFrontmostAttribute) as? Bool == true,
+                  let focused = try self.attribute(self.application, kAXFocusedWindowAttribute),
+                  CFEqual(focused, editor) else { return nil }
+            actual = "sheet-dismissed editor-focused"
+            return ()
+        }
+    }
+
+    private func editorSavePanelFocused(_ panel: AXUIElement, editor: AXUIElement) throws -> Bool {
+        guard try owned(editor), try owned(panel), try menu.onScreen(panel) != nil,
+              let attached = try sheet(in: editor), CFEqual(attached, panel),
+              try attribute(application, kAXFrontmostAttribute) as? Bool == true,
+              let focused = try attribute(application, kAXFocusedWindowAttribute) else { return false }
+        return CFEqual(focused, panel)
+    }
+
+    private func editorFilename(in panel: AXUIElement, editor: AXUIElement) throws -> AXUIElement? {
+        guard try editorSavePanelFocused(panel, editor: editor),
+              let value = try attribute(application, kAXFocusedUIElementAttribute, optional: true),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let field = value as! AXUIElement
+        guard try editorSaveChain(field, panel: panel, editor: editor) != nil else {
+            throw RunnerError.desktopBlocked("editor-save-sheet expected=verified-field-owner actual=unverified")
+        }
+        return try menu.role(field) == kAXTextFieldRole ? field : nil
+    }
+
+    // A remote save control may omit both AXTopLevelUIElement and AXWindow.
+    // Require an unbroken parent chain to this editor's focused sheet.
+    private func editorSaveChain(_ control: AXUIElement, panel: AXUIElement, editor: AXUIElement) throws -> [AXUIElement]? {
+        guard try editorSavePanelFocused(panel, editor: editor),
+              try attribute(control, kAXEnabledAttribute) as? Bool == true else { return nil }
+        var chain = [control]
+        var node = control
+        for _ in 0...6 {
+            if let top = try attribute(node, kAXTopLevelUIElementAttribute, optional: true),
+               !CFEqual(top, panel) { return nil }
+            if let owner = try attribute(node, kAXWindowAttribute, optional: true),
+               !CFEqual(owner, editor) { return nil }
+            guard let value = try attribute(node, kAXParentAttribute, optional: true),
+                  CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            node = value as! AXUIElement
+            if CFEqual(node, panel) { return chain + [panel, editor] }
+            guard !chain.contains(where: { CFEqual($0, node) }),
+                  try [kAXGroupRole, kAXSplitGroupRole, kAXToolbarRole].contains(menu.role(node)) else { return nil }
+            chain.append(node)
+        }
+        return nil
+    }
+
+    private func verifyEditorCancelHit(_ button: AXUIElement, panel: AXUIElement, editor: AXUIElement) throws {
+        guard let bounds = try menu.onScreen(panel), let frame = try menu.onScreen(button), bounds.contains(frame) else {
+            throw RunnerError.desktopBlocked("editor-cancel-hit expected=button-inside-sheet actual=unverified")
+        }
+        // Only describe the verified control and its own ancestry. Never inspect a foreign window.
+        guard let chain = try editorSaveChain(button, panel: panel, editor: editor) else {
+            throw RunnerError.desktopBlocked("editor-cancel-hit expected=verified-parent-chain actual=unverified")
+        }
+        let roles = try chain.map { try menu.role($0) }
+        var controlPID: pid_t = 0
+        guard AXUIElementGetPid(button, &controlPID) == .success else {
+            throw RunnerError.desktopBlocked("editor-cancel-hit expected=known-control-owner actual=unverified")
+        }
+        var detail = "frame=\(frame) chain=\(roles)"
+        func hit(_ source: AXUIElement, label: String) throws -> (button: Bool, ancestor: Bool) {
+            var target: AXUIElement?
+            let code = AXUIElementCopyElementAtPosition(source, Float(frame.midX), Float(frame.midY), &target)
+            try checkAccess(code, operation: "editor-cancel-hit")
+            detail += " \(label)=\(code.rawValue)"
+            guard code == .success, let target else { return (false, false) }
+            if let index = chain.firstIndex(where: { CFEqual($0, target) }) {
+                detail += " role=\(roles[index]) index=\(index)"
+                return (index == 0, index != 0)
+            }
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(target, &pid) == .success,
+                  pid == process.processIdentifier || pid == controlPID else {
+                detail += " unverified-occlusion"
+                return (false, false)
+            }
+            if let parent = try attribute(target, kAXParentAttribute, optional: true), CFEqual(parent, button) {
+                let role = try menu.role(target)
+                detail += " button-child=\(role)"
+                return (role == kAXStaticTextRole || role == kAXImageRole, false)
+            }
+            if try editorSaveChain(target, panel: panel, editor: editor) != nil {
+                detail += " different-sheet-control=\(try menu.role(target))"
+            } else {
+                detail += " unverified-target"
+            }
+            return (false, false)
+        }
+        let local = try hit(application, label: "application")
+        let global = try hit(AXUIElementCreateSystemWide(), label: "system")
+        print("STEP_START name=editor-cancel-hit \(detail)")
+        guard global.button && (local.button || local.ancestor) else {
+            throw RunnerError.desktopBlocked("editor-cancel-hit expected=verified-button actual=unverified")
+        }
+    }
+
+    func enterFromSettings(_ entry: SettingsEntry, button: AXUIElement, settings: AXUIElement) throws {
+        try pressSettingsEntry(entry, button: button, settings: settings, expecting: "Quick Actions")
+        let step = entry.step
         var waiting: AXUIElement?
         let state = entry == .region ? "waiting" : "overlay"
         overlay = try menu.wait("\(step)-\(state)", expected: "single focused full-screen panel", seconds: 8) { actual in
             let previous = waiting
             waiting = nil
-            let windows = try self.windows()
+            let windows = try self.captureWindows()
             actual = "windows=\(windows.count)"
-            for candidate in windows {
-                if try self.containsPermissionAlert(candidate, depth: 3) {
-                    throw RunnerError.desktopBlocked("expected=Finepin-Screen-Recording actual=permission-alert")
-                }
-            }
             guard windows.count == 1, let panel = windows.first, !CFEqual(panel, settings),
                   try self.focusedOverlay(panel) else { return nil }
             if entry == .fullScreen { return panel }

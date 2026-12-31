@@ -92,6 +92,38 @@ struct CaptureSettingsE2E {
         }
     }
 
+    static func runFullScreenEditor(appURL: URL) throws {
+        try RegionCaptureFixture.withCandidate(appURL: appURL, destination: .editor, afterExit: { directory in
+            try RegionCancelE2E.expectEmpty([URL.desktopDirectory, directory], step: "after-candidate-exit")
+        }) { fixture in
+            let outputs = [URL.desktopDirectory, fixture.directory]
+            try RegionCancelE2E.expectEmpty(outputs, step: "baseline")
+            _ = try fixture.prepareGrid(round: 1)
+
+            let settings = CaptureSettingsE2E(menu: StatusMenu(process: fixture.process), chinese: false)
+            let controls = try settings.open("full-screen-editor")
+            let original = try settings.identity(of: controls.window)
+            let size = fixture.displaySize
+            guard let width = Int(exactly: size.width * fixture.scale),
+                  let height = Int(exactly: size.height * fixture.scale) else {
+                throw RunnerError.desktopBlocked("expected=integral-screen-pixels actual=\(size) scale=\(fixture.scale)")
+            }
+            try fixture.pressSettingsEntry(.fullScreen, button: controls.fullScreen, settings: controls.window,
+                                           expecting: "Open in Editor")
+            let title = "Finepin Editor · \(width) × \(height) px"
+            let editor = try settings.waitForEditor(fixture, replacing: controls.window, title: title)
+            try settings.pressEditorSaveAs(editor)
+            try fixture.cancelEditorSavePanel(in: editor.window)
+            try RegionCancelE2E.expectEmpty(outputs, step: "after-editor-save-cancel")
+            let resumed = try settings.waitForEditor(fixture, replacing: controls.window, title: title,
+                                                     restoring: editor.window)
+            try settings.press(resumed.close, step: "close-full-screen-editor")
+            let restored = try settings.check("after-editor-close", restoring: original)
+            try settings.close(restored, phase: "after-editor-close")
+            try RegionCancelE2E.expectEmpty(outputs, step: "after-editor-close")
+        }
+    }
+
     private init(menu: StatusMenu, chinese: Bool) {
         self.menu = menu
         title = chinese ? "设置" : "Settings"
@@ -215,15 +247,104 @@ struct CaptureSettingsE2E {
             }
             guard found == buttons, let region, let fullScreen else { return nil }
 
-            actual += " close"
-            guard let value = try menu.attribute(window, kAXCloseButtonAttribute),
-                  CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-            let close = value as! AXUIElement
-            guard try menu.role(close) == kAXButtonRole,
-                  try menu.attribute(close, kAXSubroleAttribute) as? String == kAXCloseButtonSubrole,
-                  try usable(close, in: window, bounds: bounds, actual: &actual) else { return nil }
+            guard let close = try closeButton(in: window, bounds: bounds, actual: &actual) else { return nil }
             return Controls(window: window, region: region, fullScreen: fullScreen, close: close)
         }
+    }
+
+    private struct EditorControls {
+        let window: AXUIElement
+        let saveAs: AXUIElement
+        let close: AXUIElement
+    }
+
+    private func waitForEditor(_ fixture: RegionCaptureFixture, replacing settings: AXUIElement,
+                               title: String, restoring original: AXUIElement? = nil) throws -> EditorControls {
+        let expected = "focused \(title), Screenshot canvas, enabled output.saveAs"
+        var firstEditor = original
+        return try menu.wait("full-screen-editor", expected: expected, seconds: 8) { actual in
+            let windows = try fixture.captureWindows()
+            actual = "windows=\(windows.count)"
+            for window in windows where !CFEqual(window, settings) {
+                if let firstEditor, !CFEqual(window, firstEditor) {
+                    throw RunnerError.assertionFailed("full-screen-editor expected=one-editor actual=another-window")
+                }
+                firstEditor = window
+                let observed = try menu.attribute(window, kAXTitleAttribute, optional: true) as? String
+                actual += " title=\(observed ?? "<untitled>")"
+                guard observed == title else {
+                    throw RunnerError.assertionFailed("full-screen-editor expected=\(expected) actual=\(actual)")
+                }
+            }
+            guard windows.count == 1, let editor = windows.first, !CFEqual(editor, settings),
+                  try owned(editor), try menu.role(editor) == kAXWindowRole,
+                  try menu.attribute(menu.application, kAXFrontmostAttribute) as? Bool == true,
+                  let focused = try menu.attribute(menu.application, kAXFocusedWindowAttribute), CFEqual(focused, editor),
+                  let bounds = try menu.onScreen(editor) else { return nil }
+
+            var canvas: AXUIElement?
+            var saveAs: AXUIElement?
+            try editorControls(in: editor, canvas: &canvas, saveAs: &saveAs)
+            actual += " canvas=\(canvas != nil) output.saveAs=\(saveAs != nil)"
+            guard let canvas, try owned(canvas),
+                  let owner = try menu.attribute(canvas, kAXWindowAttribute), CFEqual(owner, editor),
+                  let frame = try menu.onScreen(canvas), bounds.contains(frame),
+                  try menu.centerHits(canvas, frame: frame, actual: &actual) else { return nil }
+            // A new editor already has a title and canvas. Output is disabled until it accepts the document.
+            guard let saveAs, try owned(saveAs),
+                  let owner = try menu.attribute(saveAs, kAXWindowAttribute), CFEqual(owner, editor),
+                  let buttonFrame = try menu.onScreen(saveAs), bounds.contains(buttonFrame) else { return nil }
+            let enabled = try menu.attribute(saveAs, kAXEnabledAttribute) as? Bool == true
+            actual += " output.saveAs enabled=\(enabled)"
+            var actions: CFArray?
+            let result = AXUIElementCopyActionNames(saveAs, &actions)
+            actual += " actionsAXError=\(result.rawValue) actions=\(String(describing: actions as? [String]))"
+            try menu.checkAccess(result, operation: "editor-save-as-actions")
+            let hit = try menu.centerHits(saveAs, frame: buttonFrame, actual: &actual)
+            guard enabled, hit, let close = try closeButton(in: editor, bounds: bounds, actual: &actual) else { return nil }
+            return EditorControls(window: editor, saveAs: saveAs, close: close)
+        }
+    }
+
+    private func pressEditorSaveAs(_ editor: EditorControls) throws {
+        guard try menu.attribute(menu.application, kAXFrontmostAttribute) as? Bool == true,
+              let focused = try menu.attribute(menu.application, kAXFocusedWindowAttribute), CFEqual(focused, editor.window),
+              let owner = try menu.attribute(editor.saveAs, kAXWindowAttribute), CFEqual(owner, editor.window),
+              try menu.attribute(editor.saveAs, kAXEnabledAttribute) as? Bool == true else {
+            throw RunnerError.assertionFailed("editor-save-as expected=focused-enabled-target actual=lost-target")
+        }
+        // The action list is diagnostic. Send one AXPress outside polling and require the resulting sheet.
+        try press(editor.saveAs, step: "editor-save-as")
+    }
+
+    private func editorControls(in node: AXUIElement, canvas: inout AXUIElement?, saveAs: inout AXUIElement?) throws {
+        for child in try menu.children(node, allowLeaf: true) {
+            switch try menu.role(child) {
+            case kAXImageRole:
+                if try menu.attribute(child, kAXDescriptionAttribute, optional: true) as? String == "Screenshot canvas" {
+                    canvas = child
+                }
+            case kAXButtonRole:
+                if try menu.attribute(child, kAXIdentifierAttribute, optional: true) as? String == "output.saveAs" {
+                    saveAs = child
+                }
+            case kAXSheetRole:
+                throw RunnerError.assertionFailed("full-screen-editor expected=no-sheet actual=sheet")
+            default:
+                try editorControls(in: child, canvas: &canvas, saveAs: &saveAs)
+            }
+        }
+    }
+
+    private func closeButton(in window: AXUIElement, bounds: CGRect, actual: inout String) throws -> AXUIElement? {
+        actual += " close"
+        guard let value = try menu.attribute(window, kAXCloseButtonAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let close = value as! AXUIElement
+        guard try menu.role(close) == kAXButtonRole,
+              try menu.attribute(close, kAXSubroleAttribute) as? String == kAXCloseButtonSubrole,
+              try usable(close, in: window, bounds: bounds, actual: &actual) else { return nil }
+        return close
     }
 
     private func close(_ controls: Controls, phase: String) throws {
