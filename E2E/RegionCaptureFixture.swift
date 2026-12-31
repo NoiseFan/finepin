@@ -284,7 +284,7 @@ final class RegionCaptureFixture {
         try sendKey(53)
     }
 
-    func selectForReturnCopy(round: Int) throws -> [RegionCopyFixture.RGB] {
+    func selectForReturnCopy(round: Int, rect: CGRect) throws -> [RegionCopyFixture.RGB] {
         guard let grid = window.contentView as? ColorGrid else {
             throw RunnerError.assertionFailed("return-selection expected=color-grid actual=missing")
         }
@@ -292,7 +292,7 @@ final class RegionCaptureFixture {
         grid.returnCopyMarker = .init(red: .random(in: 64...191), green: .random(in: 0...255),
                                       blue: .random(in: 0...255))
         defer { grid.returnCopyMarker = nil }
-        return try select(round: round)
+        return try select(round: round, rect: rect)
     }
 
     func pressReturnOnCanvas(checkClipboard: () throws -> Void) throws {

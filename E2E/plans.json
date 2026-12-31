@@ -277,6 +277,22 @@
       ]
     },
     {
+      "id": "capture.region.restore-after-copy",
+      "title": "画布按 Return 复制后，在新底图按 R 恢复已复制的选区",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "clipboard", "save-panel"],
+      "steps": [
+        "确认隔离剪贴板为空，从菜单进入区域截图，另存 192 × 120 pt 的 A",
+        "再次截图，在不同位置框选带本轮随机色标的 224 × 144 pt 选区 B，确认画布焦点后按 Return 复制",
+        "换一幅底图，再次从菜单截图，等待选择时单按 R，将恢复的选区另存为新文件"
+      ],
+      "assertions": [
+        "按 Return 前剪贴板仍为空且代次未变，复制后浮层关闭，焦点回到色块窗口，目录中仍只有原始 A",
+        "新写入的单张 PNG 逐像素匹配 B 的尺寸、位置、颜色和本轮色标，仅清理已核验且未被替换的图像",
+        "按 R 后 B 的宽高、输入框和另存按钮位置与复制前一致，另存的 PNG 逐像素匹配第三幅底图中的 B，候选退出后两张文件均未改变"
+      ]
+    },
+    {
       "id": "capture.region.editor",
       "title": "区域截图交给 Finepin 编辑器并导出",
       "status": "planned",

@@ -126,6 +126,16 @@ bash scripts/e2e.sh --case capture.region.restore-after-cancel
 bash scripts/e2e.sh --case capture.region.restore-after-panel-cancel
 ```
 
+## 复制后按 R 恢复已复制的选区
+
+R10 同时需要[另存为 PNG](#区域截图另存为-png)和[画布 Return 复制](#在截图画布按-return-复制)的条件。仅在已授权的一次性隔离桌面独占运行，确保剪贴板为空，关闭剪贴板同步和管理器。缺少隔离授权时在启动候选和访问剪贴板前返回 `CASE_BLOCKED`，退出码为 3。
+
+```sh
+bash scripts/e2e.sh --case capture.region.restore-after-copy
+```
+
+先检查空剪贴板，再另存 A。第二轮在不同位置框选 B，按 Return 前复查剪贴板未变。核对新 PNG 的尺寸、位置、随机色标和所有像素，仅清理已核验且代次未变的图像。第三轮换底图，单按 R，核对 B 的宽高和控件位置。另存后逐像素验证新底图中的 B，候选退出后复查目录中仅有未被改写的 A 和 B。此用例不验证跨应用粘贴。CI 仅发现该用例。
+
 ## 离屏验证与示例
 
 运行 `bash scripts/test-pin-isolated.sh` 只执行白名单内的纯计算验证。运行 `bash scripts/render-pin-showcase.sh` 使用程序化湖景及产品控件生成[五张贴图示例](Showcase.md)。示例使用独立离屏布局，不代表实际桌面验收。
