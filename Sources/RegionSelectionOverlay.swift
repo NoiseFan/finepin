@@ -189,7 +189,7 @@ final class SelectionOverlayView: NSView {
               next != selection, SelectionSize.pixels(for: next, in: bounds, image: imageSize) != nil else { return }
         applyingSize = true
         defer { applyingSize = false }
-        onAdjustSelection?(next, .committed)
+        onAdjustSelection?(SelectionSize.aligned(next, in: bounds, image: imageSize), .committed)
     }
 
     /// Freeze after startup checks. Keep the primary controls and the original
@@ -695,7 +695,8 @@ final class SelectionOverlayView: NSView {
 
     private func adjust(to point: CGPoint, update: SelectionUpdate) {
         guard let adjustment,
-              let next = sizeControl.state.adjusted(adjustment, to: point, in: bounds, image: imageSize) else { return }
+              let next = sizeControl.state.adjusted(adjustment, to: point, in: bounds, image: imageSize,
+                                                   committing: update == .committed) else { return }
         onAdjustSelection?(next, update)
     }
 

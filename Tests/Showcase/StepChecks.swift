@@ -45,13 +45,13 @@ extension RestoreSelectionSmoke {
         return input
     }
 
-    private static func sample(_ view: NSView, named name: String, in folder: URL) throws {
+    static func sample(_ view: NSView, named name: String, in folder: URL) throws {
         try check(view.window?.isVisible == false)
         view.layoutSubtreeIfNeeded()
         let bitmap = try require(view.bitmapImageRepForCachingDisplay(in: view.bounds), "sample")
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let data = try require(bitmap.representation(using: .png, properties: [:]), "sample PNG")
-        try data.write(to: folder.appendingPathComponent("steps-" + name + ".png"))
+        try data.write(to: folder.appendingPathComponent(name + ".png"))
     }
 
     private static func button(_ id: String, in view: NSView) throws -> NSButton {
@@ -105,7 +105,7 @@ extension RestoreSelectionSmoke {
         note.insertText("First 8", replacementRange: note.selectedRange())
         note.deleteBackward(nil)
         try check(note.string == "First ")
-        try sample(view, named: "quick", in: album)
+        try sample(view, named: "steps-quick", in: album)
         try send(6, to: quick, flags: .command)
         try check(quick.textInput == nil && quick.document?.markup.selectedStep?.step?.comment == "")
         try send(6, to: quick, flags: [.command, .shift])
@@ -152,7 +152,7 @@ extension RestoreSelectionSmoke {
         try check(canvas.window?.isVisible == false && canvas.document?.handoff?.draft?.style.tool == .stepNumber)
         let continued = try field(canvas)
         try check(continued.string == "First note" && continued.selectedRange() == replacement)
-        try sample(try require(canvas.window?.contentView, "editor root"), named: "editor", in: album)
+        try sample(try require(canvas.window?.contentView, "editor root"), named: "steps-editor", in: album)
         continued.insertText("X", replacementRange: continued.selectedRange())
         try send(53, to: canvas)
         try check(canvas.document?.markup.selectedStep?.step?.comment == "FXt note")

@@ -118,6 +118,50 @@ extension RestoreSelectionSmoke {
                 return result
             }
 
+            let sizing = try open()
+            try drag(sizing, from: CGPoint(x: 470, y: 330), to: CGPoint(x: 169.75, y: 149.75))
+            let initial = CGRect(x: 170, y: 150, width: 300, height: 180)
+            try check(sizing.selection == initial, "reverse drag expected \(initial), got \(String(describing: sizing.selection))")
+            let sizeControl = try require(sizing.subviews.compactMap { $0 as? SelectionSizeControl }.first, "size control")
+            let fields = sizeControl.subviews.compactMap { $0 as? NSTextField }.filter(\.isEditable)
+            sizeControl.toggleLock()
+            let side = CGPoint(x: 470, y: 240)
+            let end = CGPoint(x: 471.25, y: side.y)
+            try send(.leftMouseDown, sizing, side)
+            try send(.leftMouseDragged, sizing, end)
+            let preview = try require(sizing.selection, "resize preview")
+            try check(abs(preview.width - 301.25) < 1e-9, "resize preview lost precision: \(preview)")
+            if scale == 2 { try sample(sizing, named: "size-dragging", in: album) }
+            try send(.leftMouseUp, sizing, end)
+            let expected = CGRect(x: 170, y: 150 - (0.5 * scale).rounded(.toNearestOrEven) / scale, width: 301, height: 181)
+            try check(sizing.selection == expected, "expected \(expected), got \(String(describing: sizing.selection))")
+            try check(fields.map(\.stringValue) == [String(Int(expected.width)), String(Int(expected.height))])
+            if scale == 1 {
+                for _ in 0..<4 {
+                    try drag(sizing, from: CGPoint(x: 471, y: 240), to: side)
+                    try check(sizing.selection == initial, "resize drift: \(String(describing: sizing.selection))")
+                    try drag(sizing, from: side, to: end)
+                    try check(sizing.selection == expected)
+                }
+            }
+            if scale == 2 { try sample(sizing, named: "size-released", in: album) }
+            let stored = try require(sizing.selectedPixels, "committed pixels")
+            let extent = CGSize(width: ceil(301 * scale), height: ceil(181 * scale))
+            try check(stored.size == extent, "unexpected crop: \(stored)")
+            try click("output.copy", in: sizing)
+            let copied = try require(board.data(forType: .png), "rounded copy")
+            let bitmap = try require(NSBitmapImageRep(data: copied), "rounded PNG")
+            try check(bitmap.pixelsWide == Int(extent.width) && bitmap.pixelsHigh == Int(extent.height),
+                      "scale \(scale) decoded \(bitmap.pixelsWide)x\(bitmap.pixelsHigh)")
+            let restored = try open()
+            try key(15, in: restored)
+            let replay = try require(restored.selection, "rounded R")
+            try check(restored.selectedPixels == stored && replay.size == expected.size
+                      && abs(replay.minY - expected.minY) < 1e-9 && replay.minX == expected.minX,
+                      "rounded R at \(scale)x: \(replay)")
+            try key(53, in: restored)
+            print("PASS rounded reverse drag, locked side, fields, private PNG and R", scale, expected, stored)
+
             let view = try open()
             let waiting = try render(view, nil)
             let window = CGRect(x: 120, y: 120, width: 240, height: 200)
