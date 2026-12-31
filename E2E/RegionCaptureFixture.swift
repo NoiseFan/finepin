@@ -341,23 +341,26 @@ final class RegionCaptureFixture {
         guard let selectionFrames, try waitForSelection() == selectionFrames, let overlay else {
             throw RunnerError.assertionFailed("return-selection expected=stable-selection actual=changed")
         }
-        // The unannotated canvas is an NSView. AppKit can expose its enclosing
-        // window as the focused AX element. Do not send Return into a control.
-        guard let value = try attribute(application, kAXFocusedUIElementAttribute, optional: true),
-              CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            throw RunnerError.desktopBlocked("return-focus expected=focused-canvas actual=not-exposed")
-        }
-        let focused = value as! AXUIElement
-        if !CFEqual(focused, overlay) {
-            guard try owned(focused), try menu.role(focused) == kAXGroupRole,
-                  try menu.onScreen(focused) == screen.frame,
-                  let owner = try attribute(focused, kAXTopLevelUIElementAttribute, optional: true),
-                  CFEqual(owner, overlay) else {
-                throw RunnerError.desktopBlocked("return-focus expected=focused-canvas actual=unexpected-control")
-            }
+        guard try canvasHasFocus(in: overlay, step: "return-focus") else {
+            throw RunnerError.desktopBlocked("return-focus expected=focused-canvas actual=unexpected-control")
         }
         try checkClipboard()
         try sendKey(36)
+    }
+
+    private func canvasHasFocus(in overlay: AXUIElement, step: String) throws -> Bool {
+        // The unannotated canvas is an NSView. AppKit can expose its enclosing
+        // window as the focused AX element.
+        guard let value = try attribute(application, kAXFocusedUIElementAttribute, optional: true),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            throw RunnerError.desktopBlocked("\(step) expected=focused-canvas actual=not-exposed")
+        }
+        let focused = value as! AXUIElement
+        if CFEqual(focused, overlay) { return true }
+        guard try owned(focused), try menu.role(focused) == kAXGroupRole,
+              try menu.onScreen(focused) == screen.frame,
+              let owner = try attribute(focused, kAXTopLevelUIElementAttribute, optional: true) else { return false }
+        return CFEqual(owner, overlay)
     }
 
     func expectClosed() throws {
@@ -666,6 +669,12 @@ extension RegionCaptureFixture {
         try pressWidthKey(29, digit: "0", field: field, draft: "20")
     }
 
+    func typeWidth450(in field: AXUIElement) throws {
+        try pressWidthKey(21, digit: "4", field: field, draft: "400")
+        try pressWidthKey(23, digit: "5", field: field, draft: "4")
+        try pressWidthKey(29, digit: "0", field: field, draft: "45")
+    }
+
     private func pressWidthKey(_ key: CGKeyCode, digit: String? = nil, field: AXUIElement, draft: String) throws {
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else {
@@ -698,8 +707,28 @@ extension RegionCaptureFixture {
     func commitWidthWithReturn(in field: AXUIElement, expected: CGSize) throws {
         print("STEP_START name=return-in-width")
         try pressWidthKey(36, field: field, draft: "200")
-        // AXValue can already be 200 during editing. Require the editor to resign
-        // before opening Save As, which could otherwise commit the draft itself.
+        try waitForWidthEditEnd(field)
+        selection.size = expected
+        selectionFrames = try waitForSelection()
+    }
+
+    func discardWidthWithEscape(in field: AXUIElement) throws {
+        print("STEP_START name=escape-in-width")
+        try pressWidthKey(53, field: field, draft: "450")
+        try waitForWidthEditEnd(field)
+        guard let overlay, try canvasHasFocus(in: overlay, step: "escape-focus") else {
+            throw RunnerError.assertionFailed("escape-focus expected=focused-canvas actual=unexpected-control")
+        }
+        let restored = try waitForSelection()
+        guard restored == selectionFrames else {
+            throw RunnerError.assertionFailed("escape-selection expected=\(String(describing: selectionFrames)) actual=\(restored)")
+        }
+        print("STEP_PASS name=escape-in-width focus=canvas frames=\(restored)")
+    }
+
+    private func waitForWidthEditEnd(_ field: AXUIElement) throws {
+        // AXValue also exposes drafts. Require the editor to resign before Save As
+        // can change focus and commit a draft itself.
         try menu.wait("width-edit-ended", expected: "width-unfocused") { actual -> Void? in
             try self.requireOverlayFocus()
             let focused = try self.attribute(field, kAXFocusedAttribute) as? Bool
@@ -707,7 +736,5 @@ extension RegionCaptureFixture {
             guard focused == false else { return nil }
             return ()
         }
-        selection.size = expected
-        selectionFrames = try waitForSelection()
     }
 }

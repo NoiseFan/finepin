@@ -343,6 +343,22 @@
       ]
     },
     {
+      "id": "capture.region.width-escape",
+      "title": "宽度框按一次 Esc 放弃草稿并回到原选区画布",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "从英文菜单进入区域截图，框选 400 × 300 pt，记录工具栏、尺寸框与右上角图钉的位置",
+        "确认比例锁关闭，单击宽度框，逐键输入 450，在宽度框仍有焦点时按一次 Esc",
+        "先检查画布焦点与原选区，再按 ⌘S 将 PNG 另存到本轮目录"
+      ],
+      "assertions": [
+        "宽度框依次显示 400、4、45、450，Esc 后结束编辑，焦点回到原浮层画布",
+        "尺寸恢复为 400 × 300 pt，宽高框、图钉和可用且可命中的另存按钮均在原位",
+        "唯一 PNG 的尺寸和逐像素内容与原选区相符，候选退出后文件未变，回收本轮目录和窗口"
+      ]
+    },
+    {
       "id": "capture.region.rectangle",
       "title": "矩形编辑、历史交接与干净输出",
       "status": "planned",
