@@ -408,6 +408,24 @@ FINEPIN_CONFIRM_PIN=1 bash scripts/test-region-toolbar.sh
 
 ## 窗口截图计划
 
-窗口截图用例已经列入清单，覆盖预选、Shift 多选、完整窗口像素、遮挡与跨屏、阴影与白底、复制/保存/编辑器输出以及关闭或失败恢复。它们在对应的桌面步骤可执行前保持 `planned`。
+以下三个用例为 `ready`，均从英文菜单的 Capture Region 进入快捷操作，通过工具栏 Save as 保存 PNG。请在已登录、解锁、明确授权的一次性隔离桌面上独占单屏，清空桌面目录，关闭其他 Finepin 实例和私人窗口。Finepin 会采集整屏，只允许使用夹具创建的合成素材。运行时保持键鼠空闲，每次只跑一条。
 
-窗口用例不能用屏幕裁剪代替完整窗口图，也不能把宿主权限探针当作 Finepin.app 的 TCC 授权。桌面验收需要记录窗口命中、跨屏缩放、输出文件和剪贴板读回、Finepin 编辑器接收的完整窗口合成图，以及失败后的焦点和会话清理。
+将 `FINEPIN_APP` 指向使用 Finepin Signing 签名的候选应用。应用须有屏幕录制权限，runner 须有辅助功能和投递事件权限。下表中额外的屏幕录制权限属于 runner，应用和 runner 的授权分别核对。只在上述隔离会话内设置 `FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1`。该变量不会授予系统权限。
+
+| 用例 | 额外环境与检查范围 |
+| --- | --- |
+| `capture.window.single-save-png` | macOS 13 及以上，单屏至少 1024 × 768 pt，实际可见区须能容纳两扇样窗，倍率为 1× 或 2×。单击后窗露出区，检查固定画布、原生标题栏和四个原尺寸色标，包括被前窗遮住的色标。 |
+| `capture.window.overlap-hover-save` | macOS 15.2 及以上，单屏 3840 × 2160、1×，runner 另需屏幕录制权限。只在已核验的候选浮层内取样，验证两轮前后窗悬停切换及后窗成图。 |
+| `capture.window.shadow-white-background` | macOS 14.4 及以上，单屏 3840 × 2160、1×，runner 另需屏幕录制权限。使用隐藏标准按钮的原生标题栏，只取本进程自建后窗的几何和两份稳定参考图，逐像素核对阴影、白底和内容。 |
+
+在满足对应条件的隔离会话内，从仓库根目录任选一条执行。
+
+```bash
+FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1 bash scripts/e2e.sh --case capture.window.single-save-png
+FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1 bash scripts/e2e.sh --case capture.window.overlap-hover-save
+FINEPIN_AUTHORIZED_FIXTURE_DESKTOP=1 bash scripts/e2e.sh --case capture.window.shadow-white-background
+```
+
+另存面板只能写入本轮受保护的临时目录。三例均不操作系统剪贴板。结束后检查焦点、文件内容及进程、窗口、临时目录的清理记录。阴影用例先校验应用路径与包信息，再只读检查系统版本、隔离授权、runner 屏幕录制权限和显示条件。预检条件不足时在启动应用前返回 `CASE_BLOCKED`，退出码为 3，不请求授权。
+
+`ready` 表示可执行。通过须同时有 `CASE_PASS`、退出码 0 和清理证据。三例不覆盖完整预选规则、Shift 多选、跨屏、编辑器导出、复制或失败恢复。`capture.window.complete-image` 等其余窗口计划仍为 `planned`。

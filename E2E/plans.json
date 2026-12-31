@@ -688,7 +688,7 @@
       "id": "capture.window.shadow-white-background",
       "title": "验证窗口阴影和白色背景",
       "status": "ready",
-      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session", "built-app", "authorized-fixture-desktop", "accessibility", "post-events", "save-panel"],
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session", "built-app", "authorized-fixture-desktop", "accessibility", "post-events", "save-panel", "macos-14.4", "runner-screen-recording", "single-3840x2160-1x"],
       "steps": [
         "准备带原生阴影的测试窗口并确认窗口截图",
         "读取输出位图四周的边界像素和背景像素",

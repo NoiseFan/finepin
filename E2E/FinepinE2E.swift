@@ -189,7 +189,21 @@ struct FinepinE2E {
             case .windowOverlapHoverSave:
                 try WindowPreselectE2E.run(appURL: validatedApp())
             case .windowShadowWhiteBackground:
-                try WindowSavePNGE2E.run(appURL: validatedApp(), compareNativeShadow: true)
+                let appURL = try validatedApp()
+                guard #available(macOS 14.4, *) else {
+                    throw RunnerError.desktopBlocked("window-shadow requires=macOS-14.4")
+                }
+                guard ProcessInfo.processInfo.environment["FINEPIN_AUTHORIZED_FIXTURE_DESKTOP"] == "1" else {
+                    throw RunnerError.desktopBlocked("window-shadow expected=authorized-isolated-synthetic-desktop actual=not-authorized")
+                }
+                guard CGPreflightScreenCaptureAccess() else {
+                    throw RunnerError.desktopBlocked("window-shadow requires=runner-screen-recording")
+                }
+                guard NSScreen.screens.count == 1, let screen = NSScreen.screens.first,
+                      screen.frame == CGRect(x: 0, y: 0, width: 3840, height: 2160), screen.backingScaleFactor == 1 else {
+                    throw RunnerError.desktopBlocked("window-shadow requires=single-3840x2160-1x")
+                }
+                try WindowSavePNGE2E.run(appURL: appURL, compareNativeShadow: true)
             case .windowSingleSavePNG:
                 try WindowSavePNGE2E.run(appURL: validatedApp())
             case .regionSavePNG:
