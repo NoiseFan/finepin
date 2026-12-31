@@ -51,18 +51,42 @@ struct CaptureSettingsE2E {
 
             let settings = CaptureSettingsE2E(menu: StatusMenu(process: fixture.process), chinese: false)
             let controls = try settings.open("region")
-            try fixture.enterRegionFromSettings(button: controls.region, settings: controls.window)
+            try fixture.enterFromSettings(.region, button: controls.region, settings: controls.window)
             try fixture.escapeOverlay()
             let restored = try settings.check("after-escape", restoring: controls.window)
             try RegionCancelE2E.expectEmpty(outputs, step: "escape-before-selection")
 
             // The hint is drawn, not exposed to AX. Prove the waiting panel accepts a selection.
-            try fixture.enterRegionFromSettings(button: restored.region, settings: restored.window)
+            try fixture.enterFromSettings(.region, button: restored.region, settings: restored.window)
             try fixture.dragAndCheckSettingsSelection()
             try fixture.escapeOverlay()
             let final = try settings.check("after-selection-escape", restoring: controls.window)
             try settings.close(final, phase: "after-selection-escape")
             try RegionCancelE2E.expectEmpty(outputs, step: "cancel-settings-region")
+        }
+    }
+
+    static func runFullScreen(appURL: URL) throws {
+        try RegionCaptureFixture.withCandidate(appURL: appURL, afterExit: { directory in
+            try RegionCancelE2E.expectEmpty([URL.desktopDirectory, directory], step: "after-candidate-exit")
+        }) { fixture in
+            let outputs = [URL.desktopDirectory, fixture.directory]
+            try RegionCancelE2E.expectEmpty(outputs, step: "baseline")
+            _ = try fixture.prepareGrid(round: 1)
+
+            let settings = CaptureSettingsE2E(menu: StatusMenu(process: fixture.process), chinese: false)
+            let controls = try settings.open("full-screen")
+            let full = fixture.displaySize
+            try fixture.enterFromSettings(.fullScreen, button: controls.fullScreen, settings: controls.window)
+            try fixture.expectScreenSelection(full, step: "automatic-full-screen")
+
+            try fixture.dragBottomRightCorner(inwardX: 150, inwardY: 115)
+            try fixture.expectScreenSelection(CGSize(width: full.width - 150, height: full.height - 115),
+                                              step: "reduced-full-screen")
+            try fixture.escapeOverlay()
+            let restored = try settings.check("after-full-screen-escape", restoring: controls.window)
+            try settings.close(restored, phase: "after-full-screen-escape")
+            try RegionCancelE2E.expectEmpty(outputs, step: "cancel-settings-full-screen")
         }
     }
 
@@ -79,6 +103,7 @@ struct CaptureSettingsE2E {
     private struct Controls {
         let window: AXUIElement
         let region: AXUIElement
+        let fullScreen: AXUIElement
         let close: AXUIElement
     }
 
@@ -108,14 +133,16 @@ struct CaptureSettingsE2E {
             }
             var found: [String: String] = [:]
             var region: AXUIElement?
+            var fullScreen: AXUIElement?
             for (button, id, label) in try captureButtons(in: window) {
                 actual += " \(id)=\(label)"
                 guard found[id] == nil, buttons[id] == label,
                       try usable(button, in: window, bounds: bounds, actual: &actual) else { return nil }
                 found[id] = label
                 if id == "settings.capture.region" { region = button }
+                if id == "settings.capture.fullScreen" { fullScreen = button }
             }
-            guard found == buttons, let region else { return nil }
+            guard found == buttons, let region, let fullScreen else { return nil }
 
             actual += " close"
             guard let value = try menu.attribute(window, kAXCloseButtonAttribute),
@@ -124,7 +151,7 @@ struct CaptureSettingsE2E {
             guard try menu.role(close) == kAXButtonRole,
                   try menu.attribute(close, kAXSubroleAttribute) as? String == kAXCloseButtonSubrole,
                   try usable(close, in: window, bounds: bounds, actual: &actual) else { return nil }
-            return Controls(window: window, region: region, close: close)
+            return Controls(window: window, region: region, fullScreen: fullScreen, close: close)
         }
     }
 

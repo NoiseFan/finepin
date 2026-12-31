@@ -20,6 +20,7 @@ private enum ReadyCase: String {
     case launchIdentity = "app.launch.identity"
     case settingsButtons = "capture.settings.buttons"
     case settingsRegion = "capture.settings.region"
+    case settingsFullScreen = "capture.settings.full-screen"
     case statusItemMenu = "app.status-item.menu"
     case quitMenuItem = "app.quit.menu-item"
     case regionAdjustSelection = "capture.region.adjust-selection"
@@ -153,6 +154,8 @@ struct FinepinE2E {
                 try CaptureSettingsE2E.run(appURL: validatedApp())
             case .settingsRegion:
                 try CaptureSettingsE2E.runRegion(appURL: validatedApp())
+            case .settingsFullScreen:
+                try CaptureSettingsE2E.runFullScreen(appURL: validatedApp())
             case .statusItemMenu:
                 try StatusItemMenuE2E.run(.inspect, appURL: validatedApp())
             case .quitMenuItem:
