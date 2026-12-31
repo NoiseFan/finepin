@@ -4,7 +4,8 @@ import AppKit
 enum RegionWidthReturnE2E {
     static func run(appURL: URL) throws {
         var saved: [String: Data] = [:]
-        try RegionCaptureFixture.withCandidate(appURL: appURL, selectionOffset: CGPoint(x: 27, y: 19), afterExit: { directory in
+        try RegionCaptureFixture.withCandidate(appURL: appURL, selectionOffset: CGPoint(x: 27, y: 19),
+                                               guardedSavePanel: true, afterExit: { directory in
             try RegionSavePNGE2E.checkDirectory(directory, previous: saved, newName: nil)
         }) { fixture in
             print("STEP_START name=edit-unlocked-width initial=224x144")
