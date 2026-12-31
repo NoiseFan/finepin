@@ -51,16 +51,17 @@ struct CaptureSettingsE2E {
 
             let settings = CaptureSettingsE2E(menu: StatusMenu(process: fixture.process), chinese: false)
             let controls = try settings.open("region")
+            let original = try settings.identity(of: controls.window)
             try fixture.enterFromSettings(.region, button: controls.region, settings: controls.window)
             try fixture.escapeOverlay()
-            let restored = try settings.check("after-escape", restoring: controls.window)
+            let restored = try settings.check("after-escape", restoring: original)
             try RegionCancelE2E.expectEmpty(outputs, step: "escape-before-selection")
 
             // The hint is drawn, not exposed to AX. Prove the waiting panel accepts a selection.
             try fixture.enterFromSettings(.region, button: restored.region, settings: restored.window)
             try fixture.dragAndCheckSettingsSelection()
             try fixture.escapeOverlay()
-            let final = try settings.check("after-selection-escape", restoring: controls.window)
+            let final = try settings.check("after-selection-escape", restoring: original)
             try settings.close(final, phase: "after-selection-escape")
             try RegionCancelE2E.expectEmpty(outputs, step: "cancel-settings-region")
         }
@@ -76,6 +77,7 @@ struct CaptureSettingsE2E {
 
             let settings = CaptureSettingsE2E(menu: StatusMenu(process: fixture.process), chinese: false)
             let controls = try settings.open("full-screen")
+            let original = try settings.identity(of: controls.window)
             let full = fixture.displaySize
             try fixture.enterFromSettings(.fullScreen, button: controls.fullScreen, settings: controls.window)
             try fixture.expectScreenSelection(full, step: "automatic-full-screen")
@@ -84,7 +86,7 @@ struct CaptureSettingsE2E {
             try fixture.expectScreenSelection(CGSize(width: full.width - 150, height: full.height - 115),
                                               step: "reduced-full-screen")
             try fixture.escapeOverlay()
-            let restored = try settings.check("after-full-screen-escape", restoring: controls.window)
+            let restored = try settings.check("after-full-screen-escape", restoring: original)
             try settings.close(restored, phase: "after-full-screen-escape")
             try RegionCancelE2E.expectEmpty(outputs, step: "cancel-settings-full-screen")
         }
@@ -116,7 +118,72 @@ struct CaptureSettingsE2E {
         return try check(phase)
     }
 
-    private func check(_ phase: String, restoring original: AXUIElement? = nil) throws -> Controls {
+    private typealias WindowIdentity = (window: AXUIElement, number: CGWindowID)
+
+    // orderOut can invalidate the AX reference. Track the WindowServer number
+    // across capture, and still require AX focus and ownership within each observation.
+    private func identity(of window: AXUIElement) throws -> WindowIdentity {
+        let number = try stableWindowNumber(of: window)
+        print("STEP_PASS name=settings-identity pid=\(menu.process.processIdentifier) original=\(number)")
+        return (window, number)
+    }
+
+    // AX can expose the final frame while WindowServer is still animating the window.
+    private func stableWindowNumber(of window: AXUIElement) throws -> CGWindowID {
+        let pid = menu.process.processIdentifier
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        var previous: (number: CGWindowID, bounds: CGRect)?
+        var stable = 0
+        var lastGeometry = ""
+        return try menu.wait("settings-geometry", expected: "three stable candidate window hits") { actual in
+            let prior = previous
+            previous = nil
+            guard let windows = try menu.attribute(menu.application, kAXWindowsAttribute) as? [AXUIElement],
+                  windows.count == 1, CFEqual(windows[0], window), try owned(window),
+                  try menu.attribute(menu.application, kAXFrontmostAttribute) as? Bool == true,
+                  let focused = try menu.attribute(menu.application, kAXFocusedWindowAttribute), CFEqual(focused, window),
+                  let bounds = try menu.onScreen(window) else {
+                actual = "expected-single-focused-settings-window"
+                return nil
+            }
+
+            let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+            let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+            let own = list.compactMap { item -> (CGWindowID, CGRect)? in
+                guard item[kCGWindowOwnerPID as String] as? Int == Int(pid),
+                      let number = item[kCGWindowNumber as String] as? CGWindowID,
+                      let frame = item[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: frame) else { return nil }
+                return (number, rect)
+            }
+            let matches = own.filter { $0.1 == bounds }
+            let point = CGPoint(x: bounds.midX, y: CGDisplayBounds(CGMainDisplayID()).height - bounds.midY)
+            let front = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+            let hit = matches.count == 1 && matches[0].0 != kCGNullWindowID && Int(matches[0].0) == front
+            let geometry = "pid=\(pid) ax=\(bounds) candidate=\(own) exact=\(matches.count) hit=\(hit)"
+            if lastGeometry != geometry {
+                print("SETTINGS_GEOMETRY \(geometry)")
+                lastGeometry = geometry
+            }
+            if hit, let (number, frame) = matches.first {
+                stable = prior?.number == number && prior?.bounds == frame ? stable + 1 : 1
+                previous = (number, frame)
+                if stable == 3 {
+                    actual = "\(geometry) stable=\(stable)"
+                    return number
+                }
+            } else {
+                stable = 0
+            }
+            actual = "\(geometry) stable=\(stable)"
+            if ProcessInfo.processInfo.systemUptime >= deadline {
+                throw RunnerError.desktopBlocked("settings-identity expected=unique-stable-window actual=\(actual)")
+            }
+            return nil
+        }
+    }
+
+    private func check(_ phase: String, restoring original: WindowIdentity? = nil) throws -> Controls {
         try menu.wait("\(phase)-settings", expected: "\(title) enabled AXPress buttons=\(buttons)") { actual -> Controls? in
             guard let windows = try menu.attribute(menu.application, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
             actual = "windows=\(windows.count)"
@@ -127,9 +194,13 @@ struct CaptureSettingsE2E {
                   let focused = try menu.attribute(menu.application, kAXFocusedWindowAttribute), CFEqual(focused, window),
                   let bounds = try menu.onScreen(window) else { return nil }
 
-            if let original, !CFEqual(window, original) {
-                actual += " replaced-settings-window"
-                return nil
+            if let original {
+                let current = try stableWindowNumber(of: window)
+                actual += " original=\(original.number) current=\(current) sameAX=\(CFEqual(window, original.window))"
+                guard current == original.number else {
+                    actual += " replaced-settings-window"
+                    return nil
+                }
             }
             var found: [String: String] = [:]
             var region: AXUIElement?
