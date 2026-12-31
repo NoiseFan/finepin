@@ -87,6 +87,24 @@
       ]
     },
     {
+      "id": "capture.settings.full-screen",
+      "title": "从设置页自动选中整屏，拖角缩选后取消",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events"],
+      "steps": [
+        "在授权的单屏隔离桌面准备色块，启动英文签包，仅对本轮进程指定快捷操作",
+        "从状态栏打开设置，核对 Quick Actions 和三个入口，点击 Capture Full Screen",
+        "在首次拖动前核对整屏选区，从右下角屏内各 2 pt 处向左拖 150 pt、向上拖 115 pt",
+        "在原浮层复核缩选结果，按 Esc，复核并关闭原设置窗口"
+      ],
+      "assertions": [
+        "设置隐藏，仅有一个聚焦的整屏浮层，自动选区宽高等于屏幕完整宽高（pt）",
+        "拖角后宽高分别减少 150 pt 和 115 pt，前后宽高输入框和工具栏的另存为按钮均可用、位于可用屏幕范围内且中心命中",
+        "取消后原设置窗口恢复焦点，三个入口仍可用，关闭后候选窗口归零",
+        "隔离桌面和本轮临时目录在取消后及候选退出后均为空"
+      ]
+    },
+    {
       "id": "capture.settings.entries",
       "title": "截图设置页的三个入口与截图后行为",
       "status": "planned",

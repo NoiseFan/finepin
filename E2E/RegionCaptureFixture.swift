@@ -96,9 +96,13 @@ final class RegionCaptureFixture {
         window.contentView = ColorGrid(frame: frame)
     }
 
-    func enterRegionFromSettings(button: AXUIElement, settings: AXUIElement) throws {
+    enum SettingsEntry: String { case region, fullScreen }
+
+    func enterFromSettings(_ entry: SettingsEntry, button: AXUIElement, settings: AXUIElement) throws {
+        let step = entry == .region ? "settings-region" : "settings-full-screen"
+        let identifier = "settings.capture.\(entry.rawValue)"
         try requireSession()
-        try menu.wait("settings-region-ready", expected: "focused Settings, Quick Actions, Capture Region") { actual -> Void? in
+        try menu.wait("\(step)-ready", expected: "focused Settings, Quick Actions, \(identifier)") { actual -> Void? in
             guard let destination = try self.find("settings.capture.destination", in: settings),
                   try self.owned(destination), try self.menu.role(destination) == kAXPopUpButtonRole,
                   let value = try self.attribute(destination, kAXValueAttribute) as? String else { return nil }
@@ -106,7 +110,7 @@ final class RegionCaptureFixture {
             guard value == "Quick Actions", let frame = try self.menu.onScreen(destination),
                   try self.menu.centerHits(destination, frame: frame, actual: &actual),
                   try self.owned(button), let owner = try self.attribute(button, kAXWindowAttribute), CFEqual(owner, settings),
-                  try self.attribute(button, kAXIdentifierAttribute) as? String == "settings.capture.region",
+                  try self.attribute(button, kAXIdentifierAttribute) as? String == identifier,
                   try self.attribute(button, kAXEnabledAttribute) as? Bool == true,
                   let buttonFrame = try self.menu.onScreen(button),
                   try self.menu.centerHits(button, frame: buttonFrame, actual: &actual),
@@ -118,14 +122,15 @@ final class RegionCaptureFixture {
 
         try requireSession()
         let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
-        try checkAccess(result, operation: "settings-region-AXPress")
-        print("STEP_START name=settings-region AXPress=\(result.rawValue)")
+        try checkAccess(result, operation: "\(step)-AXPress")
+        print("STEP_START name=\(step) AXPress=\(result.rawValue)")
         // A modal permission alert can outlive the AX reply. Observe once, never press again.
         guard result == .success || result == .cannotComplete else {
-            throw RunnerError.assertionFailed("settings-region expected=AXPress actual=\(result.rawValue)")
+            throw RunnerError.assertionFailed("\(step) expected=AXPress actual=\(result.rawValue)")
         }
         var waiting: AXUIElement?
-        overlay = try menu.wait("settings-region-waiting", expected: "only focused unselected full-screen panel", seconds: 8) { actual in
+        let state = entry == .region ? "waiting" : "overlay"
+        overlay = try menu.wait("\(step)-\(state)", expected: "single focused full-screen panel", seconds: 8) { actual in
             let previous = waiting
             waiting = nil
             let windows = try self.windows()
@@ -137,6 +142,7 @@ final class RegionCaptureFixture {
             }
             guard windows.count == 1, let panel = windows.first, !CFEqual(panel, settings),
                   try self.focusedOverlay(panel) else { return nil }
+            if entry == .fullScreen { return panel }
             for id in ["selection.width", "selection.height", "selection.fixed", "output.saveAs", "output.copy"] {
                 if try self.find(id, in: panel) != nil {
                     throw RunnerError.assertionFailed("settings-region-waiting expected=no-selection actual=\(id)")
@@ -152,6 +158,42 @@ final class RegionCaptureFixture {
     func dragAndCheckSettingsSelection() throws {
         try drag(from: selection.origin, to: CGPoint(x: selection.maxX, y: selection.maxY))
         _ = try waitForSelection()
+    }
+
+    var displaySize: CGSize { screen.frame.size }
+
+    func expectScreenSelection(_ size: CGSize, step: String) throws {
+        selection = CGRect(origin: .zero, size: size)
+        let frames = try waitForSelection(step: step + "-dimensions")
+        let panels = try windows()
+        guard let overlay, panels.count == 1, CFEqual(panels[0], overlay),
+              try find("selection.fixed", in: overlay) == nil else {
+            throw RunnerError.assertionFailed("\(step) expected=single-adjustable-overlay actual=windows:\(panels.count)")
+        }
+
+        // AX uses a top-left origin. Keep the controls clear of both the menu bar and Dock.
+        var visible = screen.visibleFrame
+        visible.origin.y = screen.frame.maxY - visible.maxY
+        for (id, frame) in [("selection.width", frames.widthField), ("selection.height", frames.heightField),
+                            ("output.saveAs", frames.saveButton)] {
+            var actual = "frame=\(frame) visible=\(visible)"
+            guard visible.contains(frame), let control = try find(id, in: overlay), try owned(control),
+                  try menu.onScreen(control) == frame,
+                  let owner = try attribute(control, kAXTopLevelUIElementAttribute), CFEqual(owner, overlay),
+                  try attribute(control, kAXEnabledAttribute) as? Bool == true,
+                  try menu.centerHits(control, frame: frame, actual: &actual) else {
+                throw RunnerError.assertionFailed("\(step) expected=usable-\(id) actual=\(actual)")
+            }
+        }
+        print("STEP_PASS name=\(step) size=\(size) controls=\(frames)")
+    }
+
+    func dragBottomRightCorner(inwardX: CGFloat, inwardY: CGFloat) throws {
+        // The corner handle is reachable from inside the display.
+        let start = CGPoint(x: displaySize.width - 2, y: displaySize.height - 2)
+        let end = CGPoint(x: start.x - inwardX, y: start.y - inwardY)
+        print("STEP_START name=drag-bottom-right from=\(start) to=\(end)")
+        try drag(from: start, to: end)
     }
 
     func prepareGrid(round: Int) throws -> [RegionCopyFixture.RGB] {
@@ -429,9 +471,9 @@ final class RegionCaptureFixture {
         try find("output.saveAs", in: node)
     }
 
-    private func waitForSelection() throws -> SelectionFrames {
+    private func waitForSelection(step: String = "region-selected") throws -> SelectionFrames {
         let size = "\(Int(selection.width))x\(Int(selection.height))"
-        return try menu.wait("region-selected", expected: "\(size) points and enabled Save as") { actual in
+        return try menu.wait(step, expected: "\(size) points and enabled Save as") { actual in
             guard let overlay = self.overlay, try self.focusedOverlay(overlay),
                   let button = try self.saveButton(in: overlay), try self.owned(button),
                   try self.menu.role(button) == kAXButtonRole,
