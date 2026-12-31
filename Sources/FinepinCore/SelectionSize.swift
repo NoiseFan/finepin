@@ -45,6 +45,13 @@ struct SelectionSize {
         return value
     }
 
+    // Scaling and subtracting a pixel origin can leave an exact tie a few
+    // floating-point steps away from the half. Keep the caller's tie rule.
+    private static func snapHalf(_ value: CGFloat, precision: CGFloat) -> CGFloat {
+        let half = floor(value) + 0.5
+        return abs(value - half) <= 2 * precision ? half : value
+    }
+
     // Round the extent, not the two edges. The normalized anchor is the
     // stationary corner or the midpoint opposite a dragged side.
     static func rounded(_ rect: CGRect, anchor: CGPoint, in bounds: CGRect) -> CGRect {
@@ -65,7 +72,9 @@ struct SelectionSize {
         // be reversible when the same edge is dragged back to its old size.
         func origin(_ value: CGFloat, _ initial: CGFloat, _ edge: CGFloat, _ scale: CGFloat) -> CGFloat {
             let base = ((initial - edge) * scale).rounded()
-            return edge + (base + ((value - edge) * scale - base).rounded(.toNearestOrEven)) / scale
+            let pixel = (value - edge) * scale
+            let delta = snapHalf(pixel - base, precision: max(pixel.ulp, base.ulp))
+            return edge + (base + delta.rounded(.toNearestOrEven)) / scale
         }
         let x = origin(rect.minX, start.x, bounds.minX, image.width / bounds.width)
         let y = origin(rect.minY, start.y, bounds.minY, image.height / bounds.height)
@@ -135,7 +144,11 @@ struct SelectionSize {
             let requested = useWidth ? (rect.width + dw) / lockedSize.width : (rect.height + dh) / lockedSize.height
             let factor = min(max(requested, minWidth / lockedSize.width, minHeight / lockedSize.height),
                              maxWidth / lockedSize.width, maxHeight / lockedSize.height)
-            size = CGSize(width: lockedSize.width * factor, height: lockedSize.height * factor)
+            let width = lockedSize.width * factor
+            let height = lockedSize.height * factor
+            size = committing ? CGSize(width: Self.snapHalf(width, precision: width.ulp),
+                                       height: Self.snapHalf(height, precision: height.ulp))
+                              : CGSize(width: width, height: height)
         } else {
             size = CGSize(width: min(maxWidth, max(minWidth, rect.width + dw)),
                           height: min(maxHeight, max(minHeight, rect.height + dh)))
@@ -153,9 +166,16 @@ struct SelectionSize {
               !selection.isEmpty, !bounds.isEmpty else { return nil }
         var size = selection.size
         if let lockedSize {
-            let requested = value / (axis == .width ? lockedSize.width : lockedSize.height)
+            let basis = axis == .width ? lockedSize.width : lockedSize.height
+            let requested = value / basis
             let factor = min(requested, bounds.width / lockedSize.width, bounds.height / lockedSize.height)
-            size = CGSize(width: lockedSize.width * factor, height: lockedSize.height * factor)
+            func scaled(_ length: CGFloat) -> CGFloat {
+                // Preserve even a one-ulp difference in the user's input.
+                if length == basis && factor == requested { return value }
+                let result = length * factor
+                return Self.snapHalf(result, precision: result.ulp)
+            }
+            size = CGSize(width: scaled(lockedSize.width), height: scaled(lockedSize.height))
         } else if axis == .width {
             size.width = min(value, bounds.width)
         } else {
