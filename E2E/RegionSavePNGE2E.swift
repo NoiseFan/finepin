@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 enum RegionSavePNGE2E {
     static func run(appURL: URL) throws {
         var saved: [String: Data] = [:]
-        try RegionCaptureFixture.withCandidate(appURL: appURL, afterExit: { directory in
+        try RegionCaptureFixture.withCandidate(appURL: appURL, selectionOffset: CGPoint(x: 27, y: 19), afterExit: { directory in
             try checkDirectory(directory, previous: saved, newName: nil)
         }) { fixture in
             for round in 1...2 {
@@ -27,7 +27,7 @@ enum RegionSavePNGE2E {
                 // Finepin completes its atomic write before closing the overlay.
                 try checkDirectory(fixture.directory, previous: saved, newName: name)
                 let png = try readPNG(fixture.directory.appendingPathComponent(name))
-                try verify(png, selection: fixture.selection, scale: fixture.scale, palette: palette)
+                try verify(png, scale: fixture.scale, palette: palette)
                 saved[name] = png
                 guard fixture.process.isRunning else {
                     throw RunnerError.assertionFailed("after-save round=\(round) expected=running actual=exited")
@@ -70,8 +70,7 @@ enum RegionSavePNGE2E {
         return bytes
     }
 
-    private static func verify(_ png: Data, selection: CGRect, scale: CGFloat,
-                               palette: [RegionCopyFixture.RGB]) throws {
+    private static func verify(_ png: Data, scale: CGFloat, palette: [RegionCopyFixture.RGB]) throws {
         // ImageIO can decode every pixel and still report complete when IEND is missing.
         let endChunk: [UInt8] = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
         guard png.suffix(endChunk.count).elementsEqual(endChunk),
@@ -82,8 +81,8 @@ enum RegionSavePNGE2E {
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
             throw RunnerError.assertionFailed("save-decode expected=complete-single-PNG actual=invalid")
         }
-        let width = Int(selection.width * scale)
-        let height = Int(selection.height * scale)
+        let width = Int(224 * scale)
+        let height = Int(144 * scale)
         guard image.width == width, image.height == height else {
             throw RunnerError.assertionFailed("save-size expected=\(width)x\(height) actual=\(image.width)x\(image.height)")
         }
@@ -97,9 +96,16 @@ enum RegionSavePNGE2E {
         context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let pixels = data.assumingMemoryBound(to: UInt8.self)
+        // In the requested crop the screen center is (112 - 27, 72 - 19) pt.
+        // Assert the marker in output coordinates independently of the fixture drawing code.
+        let splitX = Int(85 * scale)
+        let splitY = Int(53 * scale)
+        let markerX = Int(32 * scale)..<Int(45 * scale)
+        let markerY = Int(24 * scale)..<Int(33 * scale)
         for y in 0..<height {
             for x in 0..<width {
-                let color = palette[(y < height / 2 ? 0 : 2) + (x < width / 2 ? 0 : 1)]
+                let quadrant = (y < splitY ? 0 : 2) + (x < splitX ? 0 : 1)
+                let color = palette[markerX.contains(x) && markerY.contains(y) ? 3 : quadrant]
                 let pixel = pixels + 4 * (y * width + x)
                 guard pixel[0] == color.red, pixel[1] == color.green, pixel[2] == color.blue, pixel[3] == 255 else {
                     let actual = "\(pixel[0]),\(pixel[1]),\(pixel[2]),\(pixel[3])"
