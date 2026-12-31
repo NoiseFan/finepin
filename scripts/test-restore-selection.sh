@@ -50,6 +50,7 @@ for source in Sources/*.swift; do
                 -e 's/NSEvent.mouseLocation/RestoreSelectionSmoke.pointer/g' \
                 -e 's/NSEvent.pressedMouseButtons/RestoreSelectionSmoke.buttons/g' \
                 -e 's/CGWindowListCopyWindowInfo(/RestoreSelectionSmoke.forbiddenWindows(/g' \
+                -e 's/alert.beginSheetModal(for: picker)/RestoreSelectionSmoke.dismissFailure/' \
                 -e 's/alert.beginSheetModal(for: panel) { \[weak self, weak panel\] response in/RestoreSelectionSmoke.dismissFailure { [weak self, weak panel] response in/' \
                 -e 's/NSPasteboard\.general/RestoreSelectionSmoke.board/g' \
                 -e 's/regionClipboard: NSPasteboard = \.general/regionClipboard: NSPasteboard/' \
@@ -81,7 +82,7 @@ for source in Sources/*.swift; do
         *) sources+=("$source") ;;
     esac
 done
-if grep -Eq 'makeKeyAndOrderFront|orderFrontRegardless|\.orderFront\(|panel.makeKey\(|NSSavePanel|NSApp\.activate|NSWorkspace.shared.frontmostApplication|NSEvent\.(mouseLocation|pressedMouseButtons)|CGWindowListCopyWindowInfo|SCShareableContent|CGPreflightScreenCaptureAccess|/usr/sbin/screencapture|addGlobalMonitorForEvents|NSPasteboard\.general' "$temp"/*.swift; then
+if grep -Eq 'beginSheetModal\(for: picker|makeKeyAndOrderFront|orderFrontRegardless|\.orderFront\(|panel.makeKey\(|NSSavePanel|NSApp\.activate|NSWorkspace.shared.frontmostApplication|NSEvent\.(mouseLocation|pressedMouseButtons)|CGWindowListCopyWindowInfo|SCShareableContent|CGPreflightScreenCaptureAccess|/usr/sbin/screencapture|addGlobalMonitorForEvents|NSPasteboard\.general' "$temp"/*.swift; then
     printf 'Unexpected desktop interface in the fixture.\n' >&2
     exit 1
 fi

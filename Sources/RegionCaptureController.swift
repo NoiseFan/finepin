@@ -35,6 +35,8 @@ final class RegionCaptureController: NSObject {
     private var sessionToken = UUID()
     private var snapshotTask: Task<Void, Never>?
     private var windowCaptureTask: Task<Void, Never>?
+    private var windowCaptureHelp: (panel: SelectionOverlayPanel, previous: String?, temporary: String)?
+    private var windowFailureAlert: NSAlert?
     private var captureSession = RegionCaptureSession()
     private var editor: ScreenshotEditor?
     private var pins: [ObjectIdentifier: PinWindow] = [:]
@@ -292,7 +294,7 @@ final class RegionCaptureController: NSObject {
                                             },
                                             onCancel: { [weak self] in
                                                 guard let self, self.isCurrentSession(token) else { return }
-                                                guard self.savePanel == nil, !self.captureSession.canRetry else { return }
+                                                guard self.windowFailureAlert == nil, self.savePanel == nil, !self.captureSession.canRetry else { return }
                                                 if let pending = self.pendingLive {
                                                     self.pendingLive = nil
                                                     pending.stop()
@@ -366,7 +368,8 @@ final class RegionCaptureController: NSObject {
     }
 
     private var acceptsSelectionInput: Bool {
-        guard scrolling == nil, !panels.contains(where: { ($0.contentView as? SelectionOverlayView)?.isSelectionSizeDisabled == true }) else {
+        guard windowFailureAlert == nil, scrolling == nil,
+              !panels.contains(where: { ($0.contentView as? SelectionOverlayView)?.isSelectionSizeDisabled == true }) else {
             return false
         }
         switch captureSession.phase {
@@ -422,7 +425,7 @@ final class RegionCaptureController: NSObject {
 
     private func beginWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) {
         guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
-        refreshClosedWindows()
+        guard refreshClosedWindows() else { return }
         windowSelectionController?.beginPointer(at: point, display: panel.frame,
                                                 displayID: view.displayID,
                                                 shiftHeld: shiftHeld && selectedRect == nil)
@@ -436,7 +439,7 @@ final class RegionCaptureController: NSObject {
             return
         }
         guard selectedRect == nil else { return }
-        refreshClosedWindows()
+        guard refreshClosedWindows() else { return }
         windowSelectionController?.updatePointer(at: point, display: panel.frame,
                                                 displayID: view.displayID)
         updateWindowHighlights()
@@ -445,11 +448,13 @@ final class RegionCaptureController: NSObject {
 
     private func endWindowPointer(at point: CGPoint, on panel: SelectionOverlayPanel?, shiftHeld: Bool) {
         guard acceptsSelectionInput, let panel, let view = panel.contentView as? SelectionOverlayView else { return }
-        refreshClosedWindows()
+        guard refreshClosedWindows() else { return }
+        let confirmationDisplay = windowSelectionController?.selection.displayID
         let action = windowSelectionController?.endPointer(at: point, display: panel.frame,
                                                            displayID: view.displayID,
                                                            shiftHeld: shiftHeld) ?? .ignored
-        handleWindowAction(action, on: panel)
+        handleWindowAction(action, on: panel, confirmationDisplay: confirmationDisplay)
+        guard action != .selectionFailed else { return }
         updateWindowHighlights()
         if acceptsSelectionInput, selectedRect == nil {
             refreshMagnifier(at: panel.convertPoint(toScreen: point))
@@ -458,16 +463,19 @@ final class RegionCaptureController: NSObject {
 
     private func windowShiftChanged(_ held: Bool) {
         guard sessionActive, acceptsSelectionInput, selectedRect == nil else { return }
-        refreshClosedWindows()
+        guard refreshClosedWindows() else { return }
+        let confirmationDisplay = windowSelectionController?.selection.displayID
         if let action = windowSelectionController?.setShiftHeld(held) {
-            handleWindowAction(action)
+            handleWindowAction(action, confirmationDisplay: confirmationDisplay)
+            guard action != .selectionFailed else { return }
             updateWindowHighlights()
             if !held { _ = magnifierAtPointer() }
         }
     }
 
     private func handleWindowAction(_ action: FinepinWindowSelectionController.Action,
-                                    on panel: SelectionOverlayPanel? = nil) {
+                                    on panel: SelectionOverlayPanel? = nil,
+                                    confirmationDisplay: CGDirectDisplayID? = nil) {
         switch action {
         case .ignored, .toggled:
             return
@@ -488,20 +496,21 @@ final class RegionCaptureController: NSObject {
                 guard !Task.isCancelled, self.isCurrentSession(token) else {
                     return
                 }
-                self.windowCaptureTask = nil
+                self.finishWindowCapture()
                 guard let image else {
-                    self.handleWindowCaptureFailure()
+                    self.handleWindowCaptureFailure(on: displayID)
                     return
                 }
                 self.presentWindowPreview(image.image, outputScale: image.outputScale, on: displayID)
             }
+            if let picker = panels.first(where: { ($0.contentView as? SelectionOverlayView)?.displayID == displayID }) {
+                let progress = String(localized: "capture.window.inProgress")
+                windowCaptureHelp = (picker, picker.accessibilityHelp(), progress)
+                picker.setAccessibilityHelp(progress)
+            }
         case .selectionFailed:
-            clearWindowSelectionState()
-            let alert = NSAlert()
-            alert.messageText = String(localized: "capture.window.failure.title")
-            alert.informativeText = String(localized: "capture.window.failure.message")
-            alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
-            alert.runModal()
+            let trigger = (panel?.contentView as? SelectionOverlayView)?.displayID
+            handleWindowCaptureFailure(on: confirmationDisplay ?? trigger)
         }
     }
 
@@ -510,7 +519,7 @@ final class RegionCaptureController: NSObject {
         guard let panel = panels.first(where: { ($0.contentView as? SelectionOverlayView)?.displayID == displayID }),
               let picker = panel.contentView as? SelectionOverlayView,
               outputScale.isFinite, outputScale > 0 else {
-            handleWindowCaptureFailure()
+            handleWindowCaptureFailure(on: displayID)
             return
         }
         installWindowActions(image, outputScale: outputScale, styles: picker.currentStyles, on: panel)
@@ -696,8 +705,9 @@ final class RegionCaptureController: NSObject {
         }
     }
 
-    private func refreshClosedWindows() {
-        guard !regionOnly, let controller = windowSelectionController else { return }
+    // The event that opened the sheet must not also start a new selection.
+    private func refreshClosedWindows() -> Bool {
+        guard !regionOnly, let controller = windowSelectionController else { return true }
         var closedSelected = false
         let liveIDs = Set((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
                            as? [[String: Any]] ?? []).compactMap {
@@ -710,9 +720,11 @@ final class RegionCaptureController: NSObject {
         }
         windowSelectionController = updated
         if closedSelected, let action = windowSelectionController?.releaseShift() {
-            handleWindowAction(action)
+            handleWindowAction(action, confirmationDisplay: controller.selection.displayID)
+            guard action != .selectionFailed else { return false }
             updateWindowHighlights()
         }
+        return true
     }
 
     private func makeWindowSelectionController() {
@@ -1061,19 +1073,54 @@ final class RegionCaptureController: NSObject {
         alert.beginSheetModal(for: panel)
     }
 
-    private func presentWindowCaptureFailure() {
+    private func finishWindowCapture() {
+        windowCaptureTask = nil
+        guard let help = windowCaptureHelp else { return }
+        windowCaptureHelp = nil
+        if help.panel.accessibilityHelp() == help.temporary {
+            help.panel.setAccessibilityHelp(help.previous)
+        }
+    }
+
+    private func handleWindowCaptureFailure(on displayID: CGDirectDisplayID?) {
+        guard windowFailureAlert == nil, sessionActive, selectedRect == nil, editor == nil else { return }
+        windowCaptureTask?.cancel()
+        finishWindowCapture()
+        clearWindowSelectionState()
+        hideAllMagnifiers()
+
+        let available = panels.filter { $0.isVisible && $0.attachedSheet == nil && $0.contentView is SelectionOverlayView }
+        let preferred = available.first { ($0.contentView as? SelectionOverlayView)?.displayID == displayID }
+        guard let picker = preferred ?? available.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? available.first else { return }
+
+        let token = sessionToken
         let alert = NSAlert()
         alert.messageText = String(localized: "capture.window.failure.title")
         alert.informativeText = String(localized: "capture.window.failure.message")
         alert.addButton(withTitle: String(localized: "capture.window.failure.dismiss"))
-        alert.runModal()
+        windowFailureAlert = alert
+        panels.forEach { $0.blocksSelection = $0 !== picker }
+        alert.beginSheetModal(for: picker) { [weak self, weak alert] _ in
+            // Let AppKit finish detaching the sheet before restoring the key panel.
+            DispatchQueue.main.async { [weak self, weak alert] in
+                guard let self, let alert, self.isCurrentSession(token), self.windowFailureAlert === alert else { return }
+                self.windowFailureAlert = nil
+                self.panels.forEach { $0.blocksSelection = false }
+                self.restoreWindowPicker(token: token)
+            }
+        }
     }
 
-    private func handleWindowCaptureFailure() {
-        windowCaptureTask?.cancel()
-        windowCaptureTask = nil
-        clearWindowSelectionState()
-        presentWindowCaptureFailure()
+    private func restoreWindowPicker(token: UUID) {
+        guard acceptsSelectionInput, selectedRect == nil else { return }
+        let pointer = NSEvent.mouseLocation
+        guard let panel = panels.first(where: { $0.isVisible && $0.frame.contains(pointer) }),
+              panel.attachedSheet == nil, let view = panel.contentView as? SelectionOverlayView else { return }
+        panel.makeKey()
+        guard isCurrentSession(token), panel.isKeyWindow, panel.makeFirstResponder(view),
+              isCurrentSession(token), panel.isVisible, panel.firstResponder === view else { return }
+        moveWindowPointer(to: panel.convertPoint(fromScreen: pointer), on: panel)
     }
 
     private func endSession() {
@@ -1085,6 +1132,12 @@ final class RegionCaptureController: NSObject {
     }
 
     private func clearSessionState() -> NSRunningApplication? {
+        sessionToken = UUID()
+        if let alert = windowFailureAlert {
+            windowFailureAlert = nil
+            let sheet = alert.window
+            panels.first(where: { $0.attachedSheet === sheet })?.endSheet(sheet, returnCode: .cancel)
+        }
         request = nil
         originSettings = nil
         picker.cancel()
@@ -1096,7 +1149,7 @@ final class RegionCaptureController: NSObject {
         snapshotTask?.cancel()
         snapshotTask = nil
         windowCaptureTask?.cancel()
-        windowCaptureTask = nil
+        finishWindowCapture()
         savePanel?.orderOut(nil)
         savePanel = nil
         panels.forEach { $0.orderOut(nil) }
@@ -1110,7 +1163,6 @@ final class RegionCaptureController: NSObject {
         selectedRect = nil
         captureSession.cancel()
         captureSession.reset()
-        sessionToken = UUID()
         let application = originApplication
         originApplication = nil
         return application
