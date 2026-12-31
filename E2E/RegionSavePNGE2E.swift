@@ -70,7 +70,7 @@ enum RegionSavePNGE2E {
         return bytes
     }
 
-    private static func verify(_ png: Data, scale: CGFloat, palette: [RegionCopyFixture.RGB]) throws {
+    static func verify(_ png: Data, scale: CGFloat, palette: [RegionCopyFixture.RGB]) throws {
         // ImageIO can decode every pixel and still report complete when IEND is missing.
         let endChunk: [UInt8] = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
         guard png.suffix(endChunk.count).elementsEqual(endChunk),
