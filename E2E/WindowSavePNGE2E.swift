@@ -3,10 +3,12 @@ import AppKit
 @MainActor
 enum WindowSavePNGE2E {
     @discardableResult
-    static func run(appURL: URL, compareNativeShadow: Bool = false) throws -> (png: Data, target: WindowCaptureTarget) {
+    static func run(appURL: URL, compareNativeShadow: Bool = false,
+                    editorLayout: RecoveryLayout? = nil) throws -> (png: Data, target: WindowCaptureTarget) {
         let name = "Window-\(UUID().uuidString).png"
         var saved: (png: Data, target: WindowCaptureTarget)?
-        try RegionCaptureFixture.withCandidate(appURL: appURL, guardedSavePanel: true, afterExit: { directory in
+        try RegionCaptureFixture.withCandidate(appURL: appURL, guardedSavePanel: true,
+                                               strictCleanup: editorLayout != nil, afterExit: { directory in
             guard let saved else { throw RunnerError.assertionFailed("window-save missing-output") }
             try RegionSavePNGE2E.checkDirectory(directory, previous: [name: saved.png], newName: nil)
             print("STEP_PASS name=window-after-exit unchanged=1")
@@ -14,12 +16,12 @@ enum WindowSavePNGE2E {
             try fixture.verifyOutputDirectory()
             try RegionSavePNGE2E.checkDirectory(fixture.directory, previous: [:], newName: nil)
             _ = try fixture.prepareGrid(round: 1)
-            try WindowScene.withWindows(fixture, buttonlessTarget: compareNativeShadow) { scene in
+            try WindowScene.withWindows(fixture, buttonlessTarget: compareNativeShadow, editorLayout: editorLayout) { scene in
                 let target = scene.target
                 let reference = compareNativeShadow ? try NativeShadowCapture.reference(for: scene, fixture: fixture) : nil
                 _ = try fixture.enterRegion(round: 1)
-                try fixture.clickWindow(at: scene.click, checkTarget: scene.checkOrder)
-                let (panel, canvasSize) = try fixture.openWindowSavePanel()
+                try fixture.clickWindow(at: scene.click, verifyPointer: editorLayout != nil, checkTarget: scene.checkOrder)
+                let (panel, canvasSize) = try fixture.openWindowSavePanel(throughEditor: editorLayout != nil)
                 let png = try RegionSavePNGE2E.savePNG(fixture, panel: panel, name: name, previous: [:]) { png in
                     try WindowPNG.verify(png, canvasSize: canvasSize, target: target)
                 }
@@ -73,9 +75,14 @@ struct WindowScene {
     let covered: CGPoint
 
     static func withWindows(_ fixture: RegionCaptureFixture, buttonlessTarget: Bool = false,
-                            body: (WindowScene) throws -> Void) throws {
+                            editorLayout: RecoveryLayout? = nil, body: (WindowScene) throws -> Void) throws {
         guard let screen = NSScreen.screens.first else { throw RunnerError.desktopBlocked("window-scene no-display") }
-        let content = CGRect(x: floor(screen.frame.midX) - 640, y: floor(screen.frame.midY) - 160, width: 480, height: 320)
+        if let editorLayout {
+            guard !buttonlessTarget, screen.frame == editorLayout.display, screen.visibleFrame == editorLayout.visible,
+                  fixture.scale == 1 else { throw RunnerError.desktopBlocked("window-editor display-changed") }
+        }
+        let content = editorLayout?.editorContent
+            ?? CGRect(x: floor(screen.frame.midX) - 640, y: floor(screen.frame.midY) - 160, width: 480, height: 320)
         let cover = CGRect(x: content.maxX - 180, y: content.minY + 20, width: 210, height: 132)
         guard screen.visibleFrame.contains(content), screen.visibleFrame.contains(cover) else {
             throw RunnerError.desktopBlocked("window-scene insufficient-visible-area")
@@ -188,10 +195,15 @@ struct WindowScene {
             print("STEP_PASS name=window-scene frame=\(scene.target.frame) content=\(content) cover=\(cover) titleStamp=\(scene.target.titleStamp) click=\(scene.click) stableFrames=2")
             try body(scene)
         } catch {
-            _ = closeWindows()
+            if !closeWindows(), editorLayout != nil {
+                throw RunnerError.desktopBlocked("CLEANUP_FAILED editor-windows original=\(error)")
+            }
             throw error
         }
-        guard closeWindows() else { throw RunnerError.assertionFailed("window-cleanup still-visible") }
+        guard closeWindows() else {
+            if editorLayout != nil { throw RunnerError.desktopBlocked("CLEANUP_FAILED editor-windows") }
+            throw RunnerError.assertionFailed("window-cleanup still-visible")
+        }
     }
 
     func checkOrder(below number: Int) throws {

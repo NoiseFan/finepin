@@ -98,6 +98,7 @@ extension RegionSaveDestination {
               initial.wholeMatch(of: /^Finepin-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.png)?$/) != nil else {
             throw blocked("save-name")
         }
+        try fixture.checkOriginalEditorFilename(filename, name: initial)
         let location = try locationButton()
         guard let initialDirectory = try value(location), !initialDirectory.isEmpty else {
             throw blocked("go-initial-location")
