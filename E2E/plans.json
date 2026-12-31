@@ -346,6 +346,22 @@
       ]
     },
     {
+      "id": "capture.region.restore-after-save-as",
+      "title": "另存为成功后，在新底图按 R 仍能恢复已确认的选区",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "save-panel"],
+      "steps": [
+        "从菜单进入区域截图，将 192 × 120 pt 的 A 另存到本轮临时目录",
+        "再次截图，在不同位置框选 224 × 144 pt 的 B，按 ⌘S 另存为同一目录下的 R12.png",
+        "换一幅底图，在同一进程中再次从菜单截图，等待选择时单按 R，将恢复的选区另存为新文件"
+      ],
+      "assertions": [
+        "第二次另存后目录中只有原始 A 和 R12.png，后者的尺寸、位置和全部像素匹配第二幅底图中的 B",
+        "按 R 后 B 的宽高、输入框和另存按钮位置与第二次另存前一致，新文件逐像素匹配第三幅底图中的 B",
+        "候选退出后目录中只有这三张已核验的 PNG，内容均未改变"
+      ]
+    },
+    {
       "id": "capture.region.editor",
       "title": "区域截图交给 Finepin 编辑器并导出",
       "status": "planned",
