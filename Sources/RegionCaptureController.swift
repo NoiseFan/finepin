@@ -557,79 +557,93 @@ final class RegionCaptureController: NSObject {
         let selectedEntries = windowEntries.filter { ids.contains($0.id) }
         guard selectedEntries.count == ids.count else { return nil }
         let spaces = displayCoordinateSpaces()
-        let windows: [FinepinWindowCaptureWindow]
-        do {
-            guard isCurrentSession(token), !Task.isCancelled else { return nil }
-            windows = try selectedEntries.compactMap { entry in
-                guard let contentWindow = contentWindows[entry.id] else { return nil }
-                // ScreenCaptureKit does not expose a separately measured shadow
-                // alpha frame here. Keep the metadata estimate explicit until a
-                // desktop pixel readback proves the coordinate conversion.
-                let quartzRenderedFrame = contentWindow.frame
-                let renderedFrame = appKitBounds(fromQuartzBounds: quartzRenderedFrame,
-                                                 spaces: spaces).union(entry.bounds)
-                let center = CGPoint(x: renderedFrame.midX, y: renderedFrame.midY)
-                let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
-                    ?? NSScreen.screens.first(where: { $0.frame.intersects(renderedFrame) })
-                guard let displayID = screen.flatMap(displayID(for:)) else { return nil }
-                return try FinepinWindowCaptureWindow(
-                    id: entry.id,
-                    contentFrame: entry.bounds,
-                    renderedFrame: renderedFrame,
-                    screenIdentifier: "display-\(displayID)",
-                    backingScale: screen?.backingScaleFactor ?? 1,
-                    shadowSource: .explicit)
-            }
-            .sorted { lhs, rhs in
-                guard let left = windowEntries.firstIndex(where: { $0.id == lhs.id }),
-                      let right = windowEntries.firstIndex(where: { $0.id == rhs.id }) else { return false }
-                return left > right
-            }
-        } catch {
-            NSLog("Finepin: invalid window metadata: \(error)")
-            return nil
-        }
-
-        let availableIDs = Set(content.windows.map(\.windowID))
-        let plan: FinepinWindowCapturePlan
-        do {
-            plan = try FinepinWindowCapturePlan(windowsBackToFront: windows,
-                                                selectedIDs: ids,
-                                                availableWindowIDs: availableIDs)
-        } catch {
-            NSLog("Finepin: unable to build window capture plan: \(error)")
-            return nil
-        }
-
+        var budget = WindowRasterBudget()
+        var windows: [FinepinWindowCaptureWindow] = []
         var images: [UInt32: CGImage] = [:]
-        for placement in plan.placements {
-            guard isCurrentSession(token), !Task.isCancelled else { return nil }
-            guard let contentWindow = contentWindows[placement.id] else { return nil }
-            let filter = SCContentFilter(desktopIndependentWindow: contentWindow)
-            let configuration = SCStreamConfiguration()
-            configuration.width = placement.sourcePixelSize.width
-            configuration.height = placement.sourcePixelSize.height
-            configuration.showsCursor = false
-            do {
-                images[placement.id] = try await SingleFrameCapture.captureImage(
-                    contentFilter: filter,
-                    configuration: configuration)
-            } catch {
-                if !Task.isCancelled { NSLog("Finepin: failed to capture window \(placement.id): \(error)") }
-                return nil
+        do {
+            // The picker freezes front-to-back order and the content origins.
+            // Measure native framing before computing the union and placements.
+            for entry in selectedEntries.reversed() {
+                guard isCurrentSession(token), !Task.isCancelled,
+                      let window = contentWindows[entry.id] else { return nil }
+                let frame = appKitBounds(fromQuartzBounds: window.frame, spaces: spaces)
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+                        ?? NSScreen.screens.first(where: { $0.frame.intersects(frame) }),
+                      let displayID = displayID(for: screen) else { return nil }
+                let filter = SCContentFilter(desktopIndependentWindow: window)
+                let scale: CGFloat
+                if #available(macOS 14, *) {
+                    scale = CGFloat(filter.pointPixelScale)
+                } else {
+                    scale = screen.backingScaleFactor
+                }
+                guard scale.isFinite, scale > 0,
+                      let width = Int(exactly: ceil(frame.width * scale)),
+                      let height = Int(exactly: ceil(frame.height * scale)) else { return nil }
+                let size = try FinepinPixelSize(width: width, height: height)
+                @MainActor func captureFramed(_ available: WindowRasterBudget?) async throws -> NativeWindowCapture.Layer {
+                    guard self.isCurrentSession(token), !Task.isCancelled else { throw CancellationError() }
+                    if #available(macOS 14, *) {
+                        return try await NativeWindowCapture.capture(size: size, scale: scale, budget: available) { config in
+                            guard self.isCurrentSession(token), !Task.isCancelled else { throw CancellationError() }
+                            return try await SingleFrameCapture.streamSample(contentFilter: filter, configuration: config)
+                        }
+                    }
+                    if var preflight = available { try preflight.reserve(size) }
+                    let image = try SingleFrameCapture.legacyWindow(window.windowID, framed: true)
+                    guard image.width >= width, image.height >= height,
+                          FinepinPixelSize.fits(width: image.width, height: image.height) else {
+                        throw FinepinWindowCapturePlan.Error.invalidPixelSize
+                    }
+                    return try NativeWindowCapture.Layer(image, budget: available)
+                }
+                if ids.count == 1 {
+                    let image = try await captureFramed(nil).image
+                    guard isCurrentSession(token), !Task.isCancelled,
+                          let canvas = FinepinWindowCapturePlan.makeCanvas(width: image.width, height: image.height) else {
+                        return nil
+                    }
+                    canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                    guard let result = canvas.makeImage() else { return nil }
+                    return WindowBitmap(image: result, outputScale: scale)
+                }
+                let (layer, insets) = try await NativeWindowCapture.groupLayer(size: size, scale: scale, budget: budget) {
+                    guard self.isCurrentSession(token), !Task.isCancelled else { throw CancellationError() }
+                    if #available(macOS 14, *) {
+                        let plain = NativeWindowCapture.configuration(for: size)
+                        plain.width = width
+                        plain.height = height
+                        plain.ignoreShadowsSingleWindow = true
+                        let sample = try await SingleFrameCapture.streamSample(contentFilter: filter, configuration: plain)
+                        guard let geometry = sample.geometry, geometry.scaleFactor == scale, geometry.contentScale == 1,
+                              geometry.contentRect == CGRect(origin: .zero, size: frame.size) else {
+                            throw FinepinWindowCapturePlan.Error.invalidRenderedBounds
+                        }
+                        return sample.image
+                    } else {
+                        return try SingleFrameCapture.legacyWindow(window.windowID, framed: false)
+                    }
+                } framed: { available in
+                    try await captureFramed(available)
+                }
+                try budget.reserve(rowBytes: layer.backingBytes, rows: 1)
+                guard isCurrentSession(token), !Task.isCancelled else { return nil }
+                let contentFrame = CGRect(origin: entry.bounds.origin, size: frame.size)
+                windows.append(try FinepinWindowCaptureWindow(
+                    id: entry.id, contentFrame: contentFrame, shadowInsets: insets,
+                    screenIdentifier: "display-\(displayID)", backingScale: scale, shadowSource: .nativeCapture))
+                images[entry.id] = layer.image
             }
-            guard isCurrentSession(token), !Task.isCancelled else { return nil }
+            let plan = try FinepinWindowCapturePlan(windowsBackToFront: windows, selectedIDs: ids,
+                                                    availableWindowIDs: Set(contentWindows.keys))
+            try budget.reserve(plan.canvasPixelSize)
+            guard let image = plan.compose(images) else { return nil }
+            return WindowBitmap(image: image, outputScale: plan.outputScale)
+        } catch {
+            if !Task.isCancelled { NSLog("Finepin: failed to capture window selection: \(error)") }
+            return nil
         }
-
-        let pixelSize = plan.canvasPixelSize
-        guard let context = FinepinWindowCapturePlan.makeCanvas(width: pixelSize.width,
-                                                               height: pixelSize.height) else { return nil }
-        for placement in plan.placements {
-            guard let image = images[placement.id] else { return nil }
-            context.draw(image, in: placement.pixelFrame)
-        }
-        guard let image = context.makeImage() else { return nil }
-        return WindowBitmap(image: image, outputScale: plan.outputScale)
     }
 
     private func clearWindowSelectionState() {
