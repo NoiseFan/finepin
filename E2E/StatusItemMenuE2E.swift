@@ -97,27 +97,40 @@ private struct StatusMenu {
 
     func statusItem(expected: String) throws -> AXUIElement {
         try wait("status-item", expected: "visible enabled AXMenuBarItem title=\(expected)") { actual in
-            guard let bar = attribute(application, kAXExtrasMenuBarAttribute),
+            guard let bar = try attribute(application, kAXExtrasMenuBarAttribute),
                   CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
-            let items = children(bar as! AXUIElement)
-            actual = items.map(describe).joined(separator: ",")
-            guard let item = items.first(where: { matches($0, role: kAXMenuBarItemRole, title: expected) }),
-                  let frame = onScreen(item), centerHits(item, frame: frame, actual: &actual) else { return nil }
+            let items = try children(bar as! AXUIElement)
+            actual = try items.map(describe).joined(separator: ",")
+            guard let item = try items.first(where: { try matches($0, role: kAXMenuBarItemRole, title: expected) }),
+                  let frame = try onScreen(item), try centerHits(item, frame: frame, actual: &actual) else { return nil }
             return item
         }
     }
 
     func open(_ item: AXUIElement) throws {
-        try StatusItemMenuE2E.requireDesktop()
-        guard process.isRunning else { throw RunnerError.assertionFailed("open-menu expected=running actual=exited") }
-        guard !children(item).contains(where: { role($0) == kAXMenuRole && onScreen($0) != nil }) else {
-            throw RunnerError.assertionFailed("open-menu expected=closed-before-press actual=visible")
+        try wait("before-press", expected: "closed menu") { actual -> Void? in
+            let nodes = try children(item)
+            if nodes.isEmpty {
+                actual = "no attached menu"
+                return ()
+            }
+            guard nodes.count == 1, let menu = nodes.first, try role(menu) == kAXMenuRole,
+                  let size = try sizeOf(menu) else {
+                actual = "unknown menu state"
+                return nil
+            }
+            guard size == .zero else {
+                throw RunnerError.assertionFailed("before-press expected=closed actual=menu-size-\(size)")
+            }
+            actual = "menu size=\(size)"
+            return ()
         }
         // Timeouts are scoped to each AX object, including the actual press target.
         AXUIElementSetMessagingTimeout(item, 0.15)
         let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
         print("STEP_START name=open-menu press=\(result.rawValue)")
         // AppKit may still be tracking the menu when AXPress times out.
+        try checkAccess(result, operation: "AXPress")
         guard result == .success || result == .cannotComplete else {
             try StatusItemMenuE2E.requireDesktop()
             throw RunnerError.assertionFailed("open-menu expected=AXPress actual=\(result.rawValue)")
@@ -126,31 +139,36 @@ private struct StatusMenu {
 
     func expectVisibleQuit(in item: AXUIElement, title: String) throws {
         try wait("open-menu", expected: "visible AXMenu > enabled AXMenuItem title=\(title)") { actual -> Void? in
-            guard let menu = children(item).first(where: { role($0) == kAXMenuRole }),
-                  let bounds = onScreen(menu) else {
+            guard let menu = try children(item).first(where: { try role($0) == kAXMenuRole }),
+                  let bounds = try onScreen(menu) else {
                 actual = "no on-screen AXMenu"
                 return nil
             }
-            let entries = children(menu)
-            actual = entries.map(describe).joined(separator: ",")
-            let candidates = entries.filter { matches($0, role: kAXMenuItemRole, title: title) }
-            guard candidates.count == 1, let quit = candidates.first, children(quit).isEmpty,
-                  let frame = onScreen(quit), bounds.contains(frame),
-                  centerHits(quit, frame: frame, actual: &actual) else { return nil }
+            let entries = try children(menu)
+            actual = try entries.map(describe).joined(separator: ",")
+            let candidates = try entries.filter { try matches($0, role: kAXMenuItemRole, title: title) }
+            guard candidates.count == 1, let quit = candidates.first, try children(quit, allowLeaf: true).isEmpty,
+                  let frame = try onScreen(quit), bounds.contains(frame),
+                  try centerHits(quit, frame: frame, actual: &actual) else { return nil }
             return ()
         }
     }
 
     // A closed menu can expose the full AX subtree. Hit-test against this child only.
-    private func centerHits(_ element: AXUIElement, frame: CGRect, actual: inout String) -> Bool {
+    private func centerHits(_ element: AXUIElement, frame: CGRect, actual: inout String) throws -> Bool {
         var hit: AXUIElement?
         let result = AXUIElementCopyElementAtPosition(application, Float(frame.midX), Float(frame.midY), &hit)
+        try checkAccess(result, operation: "hit-test")
         let same = result == .success && hit.map { CFEqual($0, element) } == true
         actual += " frame=\(frame) hit=\(result.rawValue) same=\(same)"
         return same
     }
 
-    private func wait<T>(_ step: String, expected: String, observe: (inout String) -> T?) throws -> T {
+    private struct ReadFailure: Error {
+        let detail: String
+    }
+
+    private func wait<T>(_ step: String, expected: String, observe: (inout String) throws -> T?) throws -> T {
         let deadline = ProcessInfo.processInfo.systemUptime + 4
         var actual = "missing"
         repeat {
@@ -158,50 +176,76 @@ private struct StatusMenu {
             guard process.isRunning else {
                 throw RunnerError.assertionFailed("\(step) expected=\(expected) actual=exited status=\(process.terminationStatus)")
             }
-            if let value = observe(&actual) {
-                print("STEP_PASS name=\(step) expected=\(expected) actual=\(actual)")
-                return value
+            do {
+                if let value = try observe(&actual) {
+                    print("STEP_PASS name=\(step) expected=\(expected) actual=\(actual)")
+                    return value
+                }
+            } catch let failure as ReadFailure {
+                actual = failure.detail
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         } while ProcessInfo.processInfo.systemUptime < deadline
         throw RunnerError.assertionFailed("\(step) expected=\(expected) actual=\(actual)")
     }
 
-    private func matches(_ element: AXUIElement, role expectedRole: String, title: String) -> Bool {
+    private func matches(_ element: AXUIElement, role expectedRole: String, title: String) throws -> Bool {
         var pid: pid_t = 0
-        return AXUIElementGetPid(element, &pid) == .success && pid == process.processIdentifier
-            && role(element) == expectedRole && attribute(element, kAXTitleAttribute) as? String == title
+        let result = AXUIElementGetPid(element, &pid)
+        try checkAccess(result, operation: "AXUIElementGetPid")
+        return try result == .success && pid == process.processIdentifier
+            && role(element) == expectedRole && attribute(element, kAXTitleAttribute, optional: true) as? String == title
             && attribute(element, kAXEnabledAttribute) as? Bool == true
     }
 
-    private func describe(_ element: AXUIElement) -> String {
-        let name = attribute(element, kAXTitleAttribute) as? String ?? "<missing>"
-        let enabled = attribute(element, kAXEnabledAttribute) as? Bool == true
-        return "\(role(element)) title=\(name) enabled=\(enabled)"
+    private func describe(_ element: AXUIElement) throws -> String {
+        let name = try attribute(element, kAXTitleAttribute, optional: true) as? String ?? "<missing>"
+        let enabled = try attribute(element, kAXEnabledAttribute) as? Bool == true
+        return "\(try role(element)) title=\(name) enabled=\(enabled)"
     }
 
-    private func role(_ element: AXUIElement) -> String {
-        attribute(element, kAXRoleAttribute) as? String ?? "-"
+    private func role(_ element: AXUIElement) throws -> String {
+        try attribute(element, kAXRoleAttribute) as? String ?? "-"
     }
 
-    private func children(_ element: AXUIElement) -> [AXUIElement] {
-        attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    private func children(_ element: AXUIElement, allowLeaf: Bool = false) throws -> [AXUIElement] {
+        guard let value = try attribute(element, kAXChildrenAttribute, optional: allowLeaf) else { return [] }
+        guard let children = value as? [AXUIElement] else {
+            throw ReadFailure(detail: "invalid AXChildren array")
+        }
+        return children
     }
 
-    private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    private func checkAccess(_ result: AXError, operation: String) throws {
+        if result == .apiDisabled {
+            throw RunnerError.desktopBlocked("expected=runner-Accessibility actual=apiDisabled operation=\(operation)")
+        }
+    }
+
+    private func attribute(_ element: AXUIElement, _ name: String, optional: Bool = false) throws -> CFTypeRef? {
         var value: CFTypeRef?
         AXUIElementSetMessagingTimeout(element, 0.25)
-        AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        try checkAccess(result, operation: name)
+        if optional && (result == .noValue || result == .attributeUnsupported) { return nil }
+        guard result == .success, let value else {
+            throw ReadFailure(detail: "attribute=\(name) AXError=\(result.rawValue)")
+        }
         return value
     }
 
-    private func onScreen(_ element: AXUIElement) -> CGRect? {
-        var position = CGPoint.zero
+    private func sizeOf(_ element: AXUIElement) throws -> CGSize? {
         var size = CGSize.zero
-        guard let origin = attribute(element, kAXPositionAttribute), CFGetTypeID(origin) == AXValueGetTypeID(),
-              let extent = attribute(element, kAXSizeAttribute), CFGetTypeID(extent) == AXValueGetTypeID(),
+        guard let value = try attribute(element, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID(),
+              AXValueGetValue(value as! AXValue, .cgSize, &size) else { return nil }
+        return size
+    }
+
+    private func onScreen(_ element: AXUIElement) throws -> CGRect? {
+        var position = CGPoint.zero
+        guard let origin = try attribute(element, kAXPositionAttribute), CFGetTypeID(origin) == AXValueGetTypeID(),
               AXValueGetValue(origin as! AXValue, .cgPoint, &position),
-              AXValueGetValue(extent as! AXValue, .cgSize, &size) else { return nil }
+              let size = try sizeOf(element) else { return nil }
         let frame = CGRect(origin: position, size: size)
         guard !frame.isEmpty else { return nil }
         let visible = NSScreen.screens.contains { screen in
