@@ -736,6 +736,22 @@
       ]
     },
     {
+      "id": "capture.window.shift-vanished",
+      "title": "Shift 双选中一窗关闭后拒绝整组并重试余窗",
+      "status": "ready",
+      "requires": ["window-capture-product-flow", "screen-recording", "desktop-session", "built-app", "authorized-fixture-desktop", "accessibility", "post-events", "save-panel", "runner-screen-recording", "macos-15.2", "single-1x", "visible-left-456x224"],
+      "steps": [
+        "进入区域截图，核对重叠点的前窗虚线，向原选择器进程定向投递 Shift 和两次单击，依次核对一窗、两窗实线",
+        "保持 Shift 关闭前窗，确认前窗消失、后窗仍在且双选保留，再定向松开 Shift",
+        "核对原浮层附属的窗口截图失败提示及空目录，按一次 OK，离开并返回旧重叠点，单击后窗并另存 PNG"
+      ],
+      "assertions": [
+        "双选时同帧可见两窗独有区的连续绿线，关闭前窗至松键前无部分预览、提示或文件",
+        "松键后整组失败，未出现部分画布、工具栏或输出文件，原选择器恢复且旧重叠点只高亮后窗",
+        "旧重叠点仅确认存活的后窗，唯一 PNG 与重试前更新的 224×144 后窗图案逐像素一致"
+      ]
+    },
+    {
       "id": "capture.window.failure-recovery",
       "title": "窗口关闭或取图失败后恢复",
       "status": "ready",

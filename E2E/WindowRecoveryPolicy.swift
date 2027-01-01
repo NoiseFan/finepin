@@ -301,8 +301,21 @@ enum PostConfirmEvidence {
     }
 }
 
+enum RecoveryTrigger: String {
+    case postConfirm = "post-confirm-recovery"
+    case shiftVanished = "shift-vanished"
+
+    func acceptsInput(_ delta: [Int64]) -> Bool {
+        switch self {
+        case .postConfirm: return PostConfirmEvidence.singleClick(delta)
+        // PID-directed events must leave both system input sources untouched.
+        case .shiftVanished: return delta.count == 24 && delta.allSatisfy { $0 == 0 }
+        }
+    }
+}
+
 enum RecoveryEdge: String {
-    case hovered, dimmed, clear, unknown
+    case hovered, dimmed, clear, selected, unknown
     enum InvalidStrip: Error { case sizeOrFormat, transparent }
 
     // In this 368 px strip the rear ends at 224 and the front at 368.
@@ -365,6 +378,7 @@ enum RecoveryEdge: String {
             if gridOnly {
                 return unoutlined == 100 && dimmed == 0 && green == 0 && !yellow.contains(true) ? .clear : .unknown
             }
+            if dimmed == 0 && green == 100 { return .selected }
             if dimmed == 100 && green == 0 && unoutlined == 100 { return .dimmed }
 
             if dimmed == 0 && green == 0 && unoutlined == 40 {

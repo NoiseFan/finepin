@@ -91,7 +91,7 @@ extension RecoveryPicker {
             throw RunnerError.desktopBlocked("sheet-display-or-input-changed")
         }
         try binding.requireCurrent()
-        try verifyUnmodifiedClick(since: before)
+        try verifyConfirmationInput(since: before)
     }
 
     // The measured failure sheet has exactly two labels and one direct
@@ -160,7 +160,7 @@ extension RecoveryPicker {
 
     @discardableResult
     func requireSheet(_ original: SheetGeometry) throws -> SheetGeometry {
-        guard let before = clickStart else { throw RunnerError.desktopBlocked("sheet-missing-click") }
+        guard let before = inputStart else { throw RunnerError.desktopBlocked("sheet-missing-click") }
         try requireSession(before)
         guard let sheet = try pickerTree().sheet, CFEqual(sheet, original.sheet) else {
             throw RunnerError.desktopBlocked("sheet-original-verification-failed")
@@ -174,7 +174,7 @@ extension RecoveryPicker {
             pinnedSheet = current
             print("SHEET_BOUND attached=true heading=true message=true uniqueDefaultOK=true focus=both")
         }
-        try verifyUnmodifiedClick(since: before)
+        try verifyConfirmationInput(since: before)
         return current
     }
 
@@ -257,7 +257,7 @@ extension RecoveryPicker {
             let current = try requireSheet(geometry)
             if round == 4 { try expectEmpty() }
             let final = try physicalSample(geometry, prior: first)
-            try verifyUnmodifiedClick(since: before)
+            try verifyConfirmationInput(since: before)
             let elapsed = DispatchTime.now().uptimeNanoseconds - start
             let phase = state.observe(first: first, final: final, sameTarget: current.same(as: geometry), elapsed: elapsed)
             guard phase != .stop else { throw RunnerError.desktopBlocked("sheet-order-changed-or-deadline") }
@@ -283,7 +283,7 @@ extension RecoveryPicker {
               equals(front, ax.application) || (NSApp.isActive && equals(front, AXUIElementCreateApplication(getpid()))) else {
             throw RunnerError.desktopBlocked("sheet-pending-system-focus-lost")
         }
-        try verifyUnmodifiedClick(since: before)
+        try verifyConfirmationInput(since: before)
     }
 
     // The sole retryable AX error is an unanswered first window-list read.
@@ -338,7 +338,7 @@ extension RecoveryPicker {
     }
 
     func dismissFailure() throws {
-        guard let before = clickStart, closeTime != nil, pair.frontClosed else {
+        guard let before = inputStart, closeTime != nil, pair.frontClosed else {
             throw RunnerError.desktopBlocked("sheet-missing-confirmed-close")
         }
         let bound = try initialSheet(before: before)
@@ -350,7 +350,7 @@ extension RecoveryPicker {
         guard AXUIElementSetMessagingTimeout(ok, 4) == .success else {
             throw RunnerError.desktopBlocked("sheet-OK-timeout-unavailable")
         }
-        try verifyUnmodifiedClick(since: before)
+        try verifyConfirmationInput(since: before)
         let press = AXUIElementPerformAction(ok, kAXPressAction as CFString)
         print("STEP_START name=sheet-dismiss-single-OK result=\(press.rawValue)")
         try ax.checkAccess(press, operation: "window-failure-OK")

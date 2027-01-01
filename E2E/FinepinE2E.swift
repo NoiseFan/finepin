@@ -34,6 +34,7 @@ private enum ReadyCase: String {
     case regionAspectLock = "capture.region.aspect-lock"
     case windowOverlapHoverSave = "capture.window.overlap-hover-save"
     case windowShadowWhiteBackground = "capture.window.shadow-white-background"
+    case windowShiftVanished = "capture.window.shift-vanished"
     case windowFailureRecovery = "capture.window.failure-recovery"
     case windowCompleteImage = "capture.window.complete-image"
     case windowSingleSavePNG = "capture.window.single-save-png"
@@ -207,6 +208,8 @@ struct FinepinE2E {
                     throw RunnerError.desktopBlocked("window-shadow requires=single-3840x2160-1x")
                 }
                 try WindowSavePNGE2E.run(appURL: appURL, compareNativeShadow: true)
+            case .windowShiftVanished:
+                try WindowRecoveryE2E.run(appURL: validatedApp(), throughEditor: false, trigger: .shiftVanished)
             case .windowFailureRecovery:
                 try WindowRecoveryE2E.run(appURL: validatedApp(), throughEditor: false)
             case .windowCompleteImage:
