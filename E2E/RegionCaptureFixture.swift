@@ -16,6 +16,7 @@ final class RegionCaptureFixture {
     private let screen: NSScreen
     private var overlay: AXUIElement?
     private var clickedOverlayNumber: Int?
+    private var draggedOverlayNumber: Int?
     private var lastCanvasHit: String?
     private var editorSheet: (editor: AXUIElement, panel: AXUIElement, field: AXUIElement, name: String)?
     private(set) var selectionFrames: SelectionFrames?
@@ -642,6 +643,7 @@ final class RegionCaptureFixture {
         guard CGWarpMouseCursorPosition(original) == .success else {
             throw RunnerError.assertionFailed("CLEANUP_FAILED region-pointer")
         }
+        draggedOverlayNumber = windowNumber
     }
 
     func prepareGrid(round: Int) throws -> [RegionCopyFixture.RGB] {
@@ -889,6 +891,7 @@ final class RegionCaptureFixture {
         overlay = nil
         editorSheet = nil
         clickedOverlayNumber = nil
+        draggedOverlayNumber = nil
         selectionFrames = nil
     }
 
@@ -1897,7 +1900,12 @@ extension RegionCaptureFixture {
         // Cmd-S in the native editor writes directly to a normal folder.
         // The only output action here is the verified Save As button.
         try pressWindowOutput(outputs, in: editor, id: "output.saveAs")
-        let panel: AXUIElement = try menu.wait("window-editor-sheet", expected: "original editor and filename", seconds: 8) { actual in
+        let panel = try waitForEditorSaveSheet(in: editor, step: "window-editor-sheet")
+        return (panel, controls.image.size)
+    }
+
+    private func waitForEditorSaveSheet(in editor: AXUIElement, step: String) throws -> AXUIElement {
+        try menu.wait(step, expected: "original editor and filename", seconds: 8) { actual in
             guard let panel = try self.sheet(in: editor),
                   let parent = try self.attribute(panel, kAXParentAttribute), CFEqual(parent, editor),
                   let field = try self.editorFilename(in: panel, editor: editor),
@@ -1910,6 +1918,67 @@ extension RegionCaptureFixture {
             actual = "editor-sheet=true default-name=true dual-focus=true"
             return panel
         }
-        return (panel, controls.image.size)
+    }
+}
+
+extension RegionCaptureFixture {
+    func openToolbarEditor(expectedTitle: String) throws -> (window: AXUIElement, saveAs: AXUIElement) {
+        let id = "output.editor"
+        guard guardedSavePanel, let selectionFrames, try waitForSelection() == selectionFrames, let overlay,
+              let button = try find(id, in: overlay), let frame = try menu.onScreen(button) else {
+            throw RunnerError.assertionFailed("region-editor expected=stable-selection-and-editor-button actual=missing")
+        }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let number = try stableOverlayNumber(step: id) { try windowOverlay(at: center, exact: button) }
+        try requireSession()
+        try verifyOutputDirectory()
+        var detail = ""
+        // This panel is nonactivating. Only the candidate or our own grid may remain active.
+        let system = AXUIElementCreateSystemWide()
+        let host = AXUIElementCreateApplication(getpid())
+        guard number == draggedOverlayNumber, try waitForSelection() == selectionFrames,
+              let original = try find(id, in: overlay), CFEqual(original, button),
+              try owned(button), try menu.role(button) == kAXButtonRole,
+              let owner = try attribute(button, kAXWindowAttribute), CFEqual(owner, overlay),
+              try menu.onScreen(button) == frame, screen.frame.contains(frame),
+              try controlCenterHits(button, frame: frame, isField: false, step: id, actual: &detail),
+              try windowOverlay(at: center, exact: button) == number,
+              let active = try attribute(system, kAXFocusedApplicationAttribute),
+              CFEqual(active, application) || (CFEqual(active, host) && NSApp.isActive),
+              NSEvent.pressedMouseButtons == 0, try attribute(button, kAXEnabledAttribute) as? Bool == true,
+              AXUIElementSetMessagingTimeout(button, 4) == .success else {
+            throw RunnerError.desktopBlocked("region-editor expected=original-focused-toolbar actual=unverified \(detail)")
+        }
+        let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        try checkAccess(result, operation: id)
+        guard result == .success else {
+            throw RunnerError.assertionFailed("region-\(id) expected=AXPress-success actual=\(result.rawValue)")
+        }
+        print("STEP_PASS name=region-\(id) AXPress=success")
+        let controls = try CaptureSettingsE2E.regionEditor(self, replacing: overlay, title: expectedTitle)
+        guard let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]],
+              visible.contains(where: { $0[kCGWindowOwnerPID as String] as? Int == Int(process.processIdentifier) }),
+              !visible.contains(where: { $0[kCGWindowNumber as String] as? Int == number }) else {
+            throw RunnerError.assertionFailed("region-editor expected=original-overlay-hidden actual=unverified")
+        }
+        print("STEP_PASS name=region-editor-handoff hiddenOverlay=\(number)")
+        return controls
+    }
+
+    func openEditorSavePanel(in editor: AXUIElement, saveAs: AXUIElement) throws -> AXUIElement {
+        try verifyOutputDirectory()
+        try RegionSavePNGE2E.checkDirectory(directory, previous: [:], newName: nil)
+        let panels = try windows()
+        var detail = ""
+        guard panels.count == 1, CFEqual(panels[0], editor), try owned(editor), try sheet(in: editor) == nil,
+              try attribute(application, kAXFrontmostAttribute) as? Bool == true,
+              let focused = try attribute(application, kAXFocusedWindowAttribute), CFEqual(focused, editor),
+              let controls = try windowControls(in: editor, preview: false, action: "output.saveAs", actual: &detail),
+              CFEqual(controls.button, saveAs) else {
+            throw RunnerError.desktopBlocked("region-editor expected=original-editor-and-save-as actual=unverified \(detail)")
+        }
+        try pressWindowOutput(controls, in: editor, id: "output.saveAs")
+        return try waitForEditorSaveSheet(in: editor, step: "region-editor-sheet")
     }
 }

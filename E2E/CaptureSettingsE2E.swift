@@ -258,25 +258,33 @@ struct CaptureSettingsE2E {
         let close: AXUIElement
     }
 
-    private func waitForEditor(_ fixture: RegionCaptureFixture, replacing settings: AXUIElement,
-                               title: String, restoring original: AXUIElement? = nil) throws -> EditorControls {
+    static func regionEditor(_ fixture: RegionCaptureFixture, replacing overlay: AXUIElement,
+                             title: String) throws -> (window: AXUIElement, saveAs: AXUIElement) {
+        let controls = CaptureSettingsE2E(menu: StatusMenu(process: fixture.process), chinese: false)
+        let editor = try controls.waitForEditor(fixture, replacing: overlay, title: title, step: "region-editor")
+        return (editor.window, editor.saveAs)
+    }
+
+    private func waitForEditor(_ fixture: RegionCaptureFixture, replacing source: AXUIElement,
+                               title: String, restoring original: AXUIElement? = nil,
+                               step: String = "full-screen-editor") throws -> EditorControls {
         let expected = "focused \(title), Screenshot canvas, enabled output.saveAs"
         var firstEditor = original
-        return try menu.wait("full-screen-editor", expected: expected, seconds: 8) { actual in
+        return try menu.wait(step, expected: expected, seconds: 8) { actual in
             let windows = try fixture.captureWindows()
             actual = "windows=\(windows.count)"
-            for window in windows where !CFEqual(window, settings) {
+            for window in windows where !CFEqual(window, source) {
                 if let firstEditor, !CFEqual(window, firstEditor) {
-                    throw RunnerError.assertionFailed("full-screen-editor expected=one-editor actual=another-window")
+                    throw RunnerError.assertionFailed("\(step) expected=one-editor actual=another-window")
                 }
                 firstEditor = window
                 let observed = try menu.attribute(window, kAXTitleAttribute, optional: true) as? String
                 actual += " title=\(observed ?? "<untitled>")"
                 guard observed == title else {
-                    throw RunnerError.assertionFailed("full-screen-editor expected=\(expected) actual=\(actual)")
+                    throw RunnerError.assertionFailed("\(step) expected=\(expected) actual=\(actual)")
                 }
             }
-            guard windows.count == 1, let editor = windows.first, !CFEqual(editor, settings),
+            guard windows.count == 1, let editor = windows.first, !CFEqual(editor, source),
                   try owned(editor), try menu.role(editor) == kAXWindowRole,
                   try menu.attribute(menu.application, kAXFrontmostAttribute) as? Bool == true,
                   let focused = try menu.attribute(menu.application, kAXFocusedWindowAttribute), CFEqual(focused, editor),
@@ -322,14 +330,16 @@ struct CaptureSettingsE2E {
             switch try menu.role(child) {
             case kAXImageRole:
                 if try menu.attribute(child, kAXDescriptionAttribute, optional: true) as? String == "Screenshot canvas" {
+                    guard canvas == nil else { throw RunnerError.assertionFailed("editor duplicate-canvas") }
                     canvas = child
                 }
             case kAXButtonRole:
                 if try menu.attribute(child, kAXIdentifierAttribute, optional: true) as? String == "output.saveAs" {
+                    guard saveAs == nil else { throw RunnerError.assertionFailed("editor duplicate-save-as") }
                     saveAs = child
                 }
             case kAXSheetRole:
-                throw RunnerError.assertionFailed("full-screen-editor expected=no-sheet actual=sheet")
+                throw RunnerError.assertionFailed("editor expected=no-sheet actual=sheet")
             default:
                 try editorControls(in: child, canvas: &canvas, saveAs: &saveAs)
             }
