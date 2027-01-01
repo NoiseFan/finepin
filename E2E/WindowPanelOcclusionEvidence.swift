@@ -10,13 +10,28 @@ struct PanelOcclusionPixelReport: CustomStringConvertible, Equatable {
     let greenPixels: Int
     let yellowDashColumns: Int
     let yellowAlternatingColumns: Int
+    let centerYellowAlternatingColumns: Int
 
     var description: String {
-        "size=\(width)x\(height) opaque=\(opaquePixels) nonOpaque=\(nonOpaquePixels) nonBlack=\(nonBlackPixels) yellow=\(yellowPixels) green=\(greenPixels) dashColumns=\(yellowDashColumns) alternating=\(yellowAlternatingColumns)"
+        "size=\(width)x\(height) opaque=\(opaquePixels) nonOpaque=\(nonOpaquePixels) nonBlack=\(nonBlackPixels) yellow=\(yellowPixels) green=\(greenPixels) dashColumns=\(yellowDashColumns) alternating=\(yellowAlternatingColumns) centerAlternating=\(centerYellowAlternatingColumns)"
     }
 }
 
 enum PanelOcclusionPixelEvidence {
+    static func validOpaqueFrame(_ report: PanelOcclusionPixelReport) -> Bool {
+        report.opaquePixels == report.width * report.height && report.nonOpaquePixels == 0
+    }
+
+    static func acceptsNoOutline(_ report: PanelOcclusionPixelReport) -> Bool {
+        validOpaqueFrame(report) && report.nonBlackPixels * 10 >= report.width * report.height
+            && report.yellowPixels == 0 && report.greenPixels == 0
+    }
+
+    static func acceptsYellowOutline(_ report: PanelOcclusionPixelReport) -> Bool {
+        validOpaqueFrame(report) && report.yellowPixels >= 4
+            && report.centerYellowAlternatingColumns == 2
+    }
+
     static func inspect(_ image: CGImage) -> PanelOcclusionPixelReport? {
         let width = image.width
         let height = image.height
@@ -61,10 +76,19 @@ enum PanelOcclusionPixelEvidence {
             let transitions = zip(rows, rows.dropFirst()).filter { $0 != $1 }.count
             return rows.contains(true) && rows.contains(false) && transitions >= 2
         }.count
+        let centerColumns = [max(0, width / 2 - 1), min(width - 1, width / 2)]
+        let centerAlternating = Set(centerColumns).filter { column in
+            let rows = yellowPattern[column]
+            let matchesPhase = (0..<10).contains { phase in
+                rows.enumerated().allSatisfy { index, value in value == ((index + phase) % 10 < 6) }
+            }
+            return yellowRows[column] >= 4 && matchesPhase
+        }.count
         return PanelOcclusionPixelReport(width: width, height: height, opaquePixels: opaque,
                                          nonOpaquePixels: nonOpaque, nonBlackPixels: nonBlack,
                                          yellowPixels: yellow, greenPixels: green,
                                          yellowDashColumns: dashColumns,
-                                         yellowAlternatingColumns: alternating)
+                                         yellowAlternatingColumns: alternating,
+                                         centerYellowAlternatingColumns: centerAlternating)
     }
 }

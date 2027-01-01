@@ -52,14 +52,25 @@ enum WindowPanelOcclusionSmoke {
             let yellow = (x == 7 || x == 8) && (y % 10 < 6)
             return yellow ? (238, 191, 27, 255) : (46, 56, 71, 255)
         })
-        guard let clean = PanelOcclusionPixelEvidence.inspect(noOutline), clean.yellowPixels == 0,
-              clean.greenPixels == 0, clean.nonOpaquePixels == 0,
-              clean.nonBlackPixels > 0, clean.opaquePixels == 640 else {
+        let sparse = image(width: 16, height: 40, pixels: { x, y in
+            x == 0 && y == 0 ? (238, 191, 27, 255) : (0, 0, 0, 0)
+        })
+        let block = image(width: 16, height: 40, pixels: { x, y in
+            (x == 7 || x == 8) && y < 4 ? (238, 191, 27, 255) : (46, 56, 71, 255)
+        })
+        guard let clean = PanelOcclusionPixelEvidence.inspect(noOutline),
+              PanelOcclusionPixelEvidence.acceptsNoOutline(clean) else {
             throw SmokeError("no-outline pixel evidence rejected")
         }
-        guard let active = PanelOcclusionPixelEvidence.inspect(outline), active.yellowPixels >= 4,
-              active.yellowDashColumns >= 2, active.yellowAlternatingColumns >= 2 else {
+        guard let active = PanelOcclusionPixelEvidence.inspect(outline),
+              PanelOcclusionPixelEvidence.acceptsYellowOutline(active) else {
             throw SmokeError("yellow-outline pixel evidence missing")
+        }
+        guard let sparseReport = PanelOcclusionPixelEvidence.inspect(sparse),
+              !PanelOcclusionPixelEvidence.acceptsNoOutline(sparseReport),
+              let blockReport = PanelOcclusionPixelEvidence.inspect(block),
+              !PanelOcclusionPixelEvidence.acceptsYellowOutline(blockReport) else {
+            throw SmokeError("invalid sparse or block evidence accepted")
         }
     }
 

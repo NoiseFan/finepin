@@ -552,10 +552,8 @@ enum WindowPanelOcclusionE2E {
     }
 
     private static func requireNoOutline(_ image: CGImage, label: String) throws {
-        guard let report = PanelOcclusionPixelEvidence.inspect(image), report.opaquePixels > 0,
-              report.nonOpaquePixels == 0,
-              report.nonBlackPixels * 10 >= report.opaquePixels,
-              report.yellowPixels == 0, report.greenPixels == 0 else {
+        guard let report = PanelOcclusionPixelEvidence.inspect(image),
+              PanelOcclusionPixelEvidence.acceptsNoOutline(report) else {
             throw RunnerError.assertionFailed("\(label) expected=no-visible-outline actual=\(String(describing: PanelOcclusionPixelEvidence.inspect(image)))")
         }
         print("PIXEL_PASS name=\(label) yellow=0 green=0 opaque=\(report.opaquePixels)")
@@ -563,9 +561,8 @@ enum WindowPanelOcclusionE2E {
     }
 
     private static func requireYellowOutline(_ image: CGImage, label: String) throws {
-        guard let report = PanelOcclusionPixelEvidence.inspect(image), report.nonOpaquePixels == 0,
-              report.yellowPixels >= 4, report.yellowDashColumns >= 2,
-              report.yellowAlternatingColumns >= 2 else {
+        guard let report = PanelOcclusionPixelEvidence.inspect(image),
+              PanelOcclusionPixelEvidence.acceptsYellowOutline(report) else {
             throw RunnerError.assertionFailed("\(label) expected=yellow-hover-outline actual=\(String(describing: PanelOcclusionPixelEvidence.inspect(image)))")
         }
         print("PIXEL_PASS name=\(label) yellow=\(report.yellowPixels)")
