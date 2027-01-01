@@ -3,7 +3,7 @@ import ApplicationServices
 
 @MainActor
 enum WindowRecoveryE2E {
-    static func run(appURL: URL, throughEditor: Bool) throws {
+    static func run(appURL: URL, throughEditor: Bool, trigger: RecoveryTrigger = .postConfirm) throws {
         guard #available(macOS 15.2, *),
               ProcessInfo.processInfo.environment["FINEPIN_AUTHORIZED_FIXTURE_DESKTOP"] == "1",
               CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess() else {
@@ -28,7 +28,7 @@ enum WindowRecoveryE2E {
             try WindowInputAudit.perform(throughEditor: throughEditor, editor: {
                 try stage("complete-image-editor") { try WindowSavePNGE2E.run(appURL: appURL, editorLayout: layout) }
             }, recovery: {
-                try stage("post-confirm-recovery") { try runAfterConfirmation(appURL: appURL, layout: layout) }
+                try stage(trigger.rawValue) { try runPicker(appURL: appURL, layout: layout, trigger: trigger) }
             }, observe: WindowRecoveryInput.observe, log: { print($0) })
         } catch let failure as WindowInputAudit.Blocked {
             throw RunnerError.desktopBlocked("window-recovery input-or-pointer-unverified phase=\(failure.phase.rawValue)")
@@ -44,10 +44,10 @@ enum WindowRecoveryE2E {
         try result.get()
     }
 
-    private static func runAfterConfirmation(appURL: URL, layout: RecoveryLayout) throws {
+    private static func runPicker(appURL: URL, layout: RecoveryLayout, trigger: RecoveryTrigger) throws {
         var saved: [String: Data] = [:]
         try RegionCaptureFixture.withCandidate(appURL: appURL, guardedSavePanel: true, strictCleanup: true, afterExit: { directory in
-            guard saved.count == 2 else {
+            guard saved.count == (trigger == .postConfirm ? 2 : 1) else {
                 throw RunnerError.assertionFailed("recovery-output-count actual=\(saved.count)")
             }
             try RegionSavePNGE2E.checkDirectory(directory, previous: saved, newName: nil)
@@ -60,26 +60,33 @@ enum WindowRecoveryE2E {
             _ = try fixture.prepareGrid(round: 1)
             let pair = RecoveryWindows(layout: layout)
             try pair.withWindows(fixture) {
-                try exercisePicker(fixture, pair: pair, saved: &saved)
+                try exercisePicker(fixture, pair: pair, trigger: trigger, saved: &saved)
             }
         }
     }
 
-    private static func exercisePicker(_ fixture: RegionCaptureFixture, pair: RecoveryWindows,
+    private static func exercisePicker(_ fixture: RegionCaptureFixture, pair: RecoveryWindows, trigger: RecoveryTrigger,
                                        saved: inout [String: Data]) throws {
         _ = try fixture.enterRegion(round: 1)
-        let picker = try RecoveryPicker(fixture, pair: pair)
+        let picker = try RecoveryPicker(fixture, pair: pair, trigger: trigger)
         try picker.expectEmpty()
 
         try picker.withRestoredPointer {
             // A click here initially belongs to the front window. Only
             // removing that candidate can expose the back at the same point.
             try picker.approachFront()
-            try picker.clickOnceThenClose()
+            switch trigger {
+            case .postConfirm: try picker.clickOnceThenClose()
+            case .shiftVanished: try picker.selectBothCloseFrontThenRelease()
+            }
             try picker.dismissFailure()
             // Prove automatic re-selection before any move can trigger it.
             try picker.verifyRestoredHover()
-            // Then leave and return to the same physical point.
+            // Leave the back as well, so a stale, static hover cannot pass.
+            if trigger == .shiftVanished {
+                try picker.move(to: pair.layout.point(408), above: fixture.recoveryGrid())
+                try picker.expectEdges(.clear, .clear, step: "shift-leave-both", gridOnly: true)
+            }
             try picker.move(to: pair.exposed, above: pair.back)
             try picker.expectEdges(.hovered, .dimmed, step: "after-alert-back-only")
             try picker.expectEmpty()
@@ -92,6 +99,7 @@ enum WindowRecoveryE2E {
         let name = "Recovery-\(UUID().uuidString).png"
         let first = try saveBack(fixture, name: name, palette: pair.palette, previous: [:])
         saved[name] = first
+        guard trigger == .postConfirm else { return }
 
         // A fresh success-only session, in the same process.
         let originalPID = fixture.process.processIdentifier
@@ -151,14 +159,16 @@ final class RecoveryPicker {
     let overlay: AXUIElement
     let pair: RecoveryWindows
     let binding: RecoveryBinding
+    let trigger: RecoveryTrigger
     private var startPointer: CGPoint?
     private var lastMove: CGPoint?
-    private(set) var clickStart: [UInt32]?
+    private(set) var inputStart: [UInt32]?
     private(set) var closeTime: UInt64?
     var pinnedSheet: SheetGeometry?
     let originalDisplay: CGDirectDisplayID
 
-    init(_ fixture: RegionCaptureFixture, pair: RecoveryWindows) throws {
+    init(_ fixture: RegionCaptureFixture, pair: RecoveryWindows, trigger: RecoveryTrigger = .postConfirm) throws {
+        self.trigger = trigger
         self.fixture = fixture
         self.pair = pair
         ax = StatusMenu(process: fixture.process)
@@ -251,7 +261,7 @@ final class RecoveryPicker {
         }
     }
 
-    private func requirePoint(_ point: CGPoint, above window: NSWindow) throws {
+    func requirePoint(_ point: CGPoint, above window: NSWindow) throws {
         try requireTarget()
         try requireLocalHit(point)
         guard window.level == .normal, try fixture.hoverOverlay(at: point, above: window) == Int(binding.id),
@@ -311,11 +321,31 @@ final class RecoveryPicker {
         }
     }
 
-    func verifyUnmodifiedClick(since before: [UInt32]) throws {
+    func beginDirectedSelection() throws -> [UInt32] {
+        guard trigger == .shiftVanished, inputStart == nil, closeTime == nil, lastMove == pair.overlap else {
+            throw RunnerError.desktopBlocked("shift-selection expected=fresh-picker-at-overlap")
+        }
+        let before = inputCounts()
+        try requireIdleHelp("before-shift")
+        inputStart = before
+        return before
+    }
+
+    func closeSelectedFront() throws {
+        guard trigger == .shiftVanished, let inputStart, closeTime == nil, pair.canCloseOriginalFront else {
+            throw RunnerError.desktopBlocked("shift-close expected=live-original-front")
+        }
+        try verifyConfirmationInput(since: inputStart)
+        pair.recordTimedClose()
+        pair.front.close()
+        closeTime = DispatchTime.now().uptimeNanoseconds
+    }
+
+    func verifyConfirmationInput(since before: [UInt32]) throws {
         let delta = zip(inputCounts(), before).map { Int64($0) - Int64($1) }
-        guard PostConfirmEvidence.singleClick(delta), CGEvent(source: nil)?.location == pair.overlap,
+        guard trigger.acceptsInput(delta), CGEvent(source: nil)?.location == pair.overlap,
               NSEvent.pressedMouseButtons == 0 else {
-            throw RunnerError.desktopBlocked("postconfirm-input expected=one-unmodified-pair actual=\(delta)")
+            throw RunnerError.desktopBlocked("confirmation-input trigger=\(trigger.rawValue) actual=\(delta)")
         }
     }
 
@@ -356,7 +386,7 @@ final class RecoveryPicker {
               AXUIElementSetMessagingTimeout(overlay, 0.25) == .success else {
             throw RunnerError.desktopBlocked("capture-help phase=\(phase) original-picker-unverified")
         }
-        let sample = readCaptureHelp(initial: clickStart == nil)
+        let sample = readCaptureHelp(initial: inputStart == nil)
         print("CAPTURE_HELP phase=\(phase) sample=\(sample.detail)")
         guard helpBaseline.matches(sample.value),
               sample.value != .original || helpBaseline.matches(readCaptureHelp().value) else {
@@ -400,7 +430,7 @@ final class RecoveryPicker {
                 throw RunnerError.desktopBlocked("capture-help refused-or-expired code=\(sample.code.rawValue) state=\(sample.value.rawValue)")
             case .close:
                 // No further AX calls between the positive reply and close.
-                try verifyUnmodifiedClick(since: before)
+                try verifyConfirmationInput(since: before)
                 guard fixture.process.isRunning, fixture.process.processIdentifier == binding.pid,
                       pair.canCloseOriginalFront else { throw RunnerError.desktopBlocked("capture-help target-lost") }
                 let now = DispatchTime.now().uptimeNanoseconds
@@ -420,7 +450,7 @@ final class RecoveryPicker {
     // original AX/CG target BEFORE down, and post exactly one balanced pair.
     func clickOnceThenClose() throws {
         let point = pair.overlap
-        guard !pair.frontClosed, clickStart == nil, closeTime == nil,
+        guard trigger == .postConfirm, !pair.frontClosed, inputStart == nil, closeTime == nil,
               let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
               let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
             throw RunnerError.desktopBlocked("postconfirm-input expected=one-titled-window-and-event-pair")
@@ -438,7 +468,7 @@ final class RecoveryPicker {
               fixture.process.isRunning, NSEvent.pressedMouseButtons == 0, inputCounts() == before else {
             throw RunnerError.desktopBlocked("postconfirm-input expected=stable-picker")
         }
-        clickStart = before
+        inputStart = before
         let downTime = DispatchTime.now().uptimeNanoseconds
         down.timestamp = downTime
         down.post(tap: .cghidEventTap)
@@ -449,7 +479,7 @@ final class RecoveryPicker {
         let sent = DispatchTime.now().uptimeNanoseconds
         try closeWhenConfirmed(baseline, before: before, down: downTime, up: upTime, sent: sent)
         try waitForClosedFront(.afterUp, before: before)
-        try verifyUnmodifiedClick(since: before)
+        try verifyConfirmationInput(since: before)
         try binding.requireCurrent()
         print("STEP_PASS name=mouse-up-then-close awaiting=Window-Capture-Unavailable")
     }
@@ -465,7 +495,7 @@ final class RecoveryPicker {
                 return "bound=true attachedSheet=not-read"
             case .atSheet:
                 guard let pinnedSheet else { throw RunnerError.desktopBlocked("sheet-not-bound") }
-                try verifyUnmodifiedClick(since: before)
+                try verifyConfirmationInput(since: before)
                 guard fixture.process.isRunning, fixture.process.processIdentifier == binding.pid else {
                     throw RunnerError.desktopBlocked("postconfirm-close original-candidate-lost")
                 }
@@ -473,23 +503,23 @@ final class RecoveryPicker {
                 // A read failure here must not fall into StatusMenu.wait's retry path.
                 do { try requireSheet(pinnedSheet) }
                 catch { throw RunnerError.desktopBlocked("postconfirm-sheet stage=\(phase.rawValue) reason=\(error)") }
-                try verifyUnmodifiedClick(since: before)
+                try verifyConfirmationInput(since: before)
                 return "bound=true attachedSheet=true"
             }
         }
     }
 
     func verifyRestoredHover() throws {
-        guard let before = clickStart, lastMove == pair.overlap, pinnedSheet == nil else {
+        guard let before = inputStart, lastMove == pair.overlap, pinnedSheet == nil else {
             throw RunnerError.desktopBlocked("sheet-recovery missing-original-click")
         }
-        try verifyUnmodifiedClick(since: before)
+        try verifyConfirmationInput(since: before)
         try requirePoint(pair.overlap, above: pair.back)
         try requireIdleHelp("restored-picker")
         try expectEmpty()
         try expectEdges(.hovered, .dimmed, step: "restored-back-before-any-move")
         try requirePoint(pair.overlap, above: pair.back)
-        try verifyUnmodifiedClick(since: before)
+        try verifyConfirmationInput(since: before)
     }
 
     func confirmBack() throws {
