@@ -362,6 +362,22 @@
       ]
     },
     {
+      "id": "capture.region.toolbar-editor-save-png",
+      "title": "区域截图从工具栏交给编辑器，未编辑另存原选区 PNG",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "desktop-session", "screen-recording", "accessibility", "post-events", "editor", "save-panel"],
+      "steps": [
+        "从菜单进入区域截图，在带定位色块的底图上拖出 224 × 144 pt 选区，中心右移 27 pt、下移 19 pt",
+        "按一次工具栏的打开编辑器，在收到原选区的编辑器里按一次另存为",
+        "核对附属面板、临时目录和唯一文件名后保存，退出候选再核对文件"
+      ],
+      "assertions": [
+        "原浮层消失，同进程唯一的前台编辑器标题显示选区像素尺寸，画布可命中且另存为可用",
+        "编辑器和面板关闭，焦点回到色块窗口，候选仍在运行",
+        "唯一 PNG 的尺寸、四色分界、偏心色块、边缘和透明度逐像素符合原选区，候选退出后文件不变"
+      ]
+    },
+    {
       "id": "capture.region.editor",
       "title": "区域截图交给 Finepin 编辑器并导出",
       "status": "planned",
