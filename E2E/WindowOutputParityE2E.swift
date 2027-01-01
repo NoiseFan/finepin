@@ -22,7 +22,13 @@ enum WindowOutputParityE2E {
     static func run(appURL: URL) throws {
         try preflight()
         let isolation = try OutputIsolation()
-        defer { isolation.cleanup() }
+        var isolationCleaned = false
+        defer {
+            if !isolationCleaned {
+                do { try isolation.cleanup() }
+                catch { fputs("CLEANUP_FAILED window-parity isolation=\(error)\n", stderr) }
+            }
+        }
         try isolation.verifyFoundationDesktopResolution()
         var artifacts: [Artifact] = []
         var desktop: DesktopOutputLedger?
@@ -68,6 +74,8 @@ enum WindowOutputParityE2E {
                               desktop: desktop, artifacts: &artifacts)
             }
         }
+        try isolation.cleanup()
+        isolationCleaned = true
         completed = true
     }
 
@@ -334,24 +342,33 @@ private final class OutputIsolation {
         guard mkdir(root.path, 0o700) == 0, mkdir(desktop.path, 0o700) == 0 else {
             throw RunnerError.desktopBlocked("window-parity expected=private-isolation-directories actual=unavailable")
         }
-        parentFD = open("/private/tmp", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        rootFD = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        desktopFD = open(desktop.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        if parentFD < 0 {
+        let openedParent = open("/private/tmp", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if openedParent < 0 {
+            rmdir(desktop.path); rmdir(root.path)
             throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable")
         }
-        if rootFD < 0 { close(parentFD); throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable") }
-        if desktopFD < 0 {
-            close(rootFD); close(parentFD)
+        let openedRoot = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if openedRoot < 0 {
+            close(openedParent); rmdir(desktop.path); unlinkat(openedParent, rootName, AT_REMOVEDIR)
+            throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable")
+        }
+        let openedDesktop = open(desktop.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if openedDesktop < 0 {
+            unlinkat(openedRoot, "Desktop", AT_REMOVEDIR); close(openedRoot)
+            unlinkat(openedParent, rootName, AT_REMOVEDIR); close(openedParent)
             throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable")
         }
         var rootInfo = stat(), desktopInfo = stat()
-        guard fstat(rootFD, &rootInfo) == 0, fstat(desktopFD, &desktopInfo) == 0,
+        guard fstat(openedRoot, &rootInfo) == 0, fstat(openedDesktop, &desktopInfo) == 0,
               rootInfo.st_mode & 0o7777 == 0o700, desktopInfo.st_mode & 0o7777 == 0o700,
               rootInfo.st_uid == geteuid(), desktopInfo.st_uid == geteuid() else {
-            close(desktopFD); close(rootFD); close(parentFD)
+            close(openedDesktop); unlinkat(openedRoot, "Desktop", AT_REMOVEDIR); close(openedRoot)
+            unlinkat(openedParent, rootName, AT_REMOVEDIR); close(openedParent)
             throw RunnerError.desktopBlocked("window-parity expected=private-owned-0700-directories actual=unverified")
         }
+        parentFD = openedParent
+        rootFD = openedRoot
+        desktopFD = openedDesktop
         rootDevice = rootInfo.st_dev
         rootInode = rootInfo.st_ino
         environment = ["HOME": root.path, "CFFIXED_USER_HOME": root.path]
@@ -360,8 +377,8 @@ private final class OutputIsolation {
 
     func verifyFoundationDesktopResolution() throws {
         let probe = Process()
-        probe.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
-        probe.arguments = ["-e", "import Foundation; print(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(\"Desktop\").path)"]
+        probe.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+        probe.arguments = ["--probe-desktop"]
         probe.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
         let output = Pipe()
         probe.standardOutput = output
@@ -369,7 +386,15 @@ private final class OutputIsolation {
         do { try probe.run() } catch {
             throw RunnerError.desktopBlocked("window-parity expected=Foundation-home-probe actual=unavailable")
         }
-        probe.waitUntilExit()
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while probe.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        guard !probe.isRunning else {
+            probe.terminate()
+            probe.waitUntilExit()
+            throw RunnerError.desktopBlocked("window-parity expected=bounded-home-probe actual=timeout")
+        }
         let observed = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard probe.terminationStatus == 0, observed == desktop.path else {
@@ -378,21 +403,19 @@ private final class OutputIsolation {
         print("OUTPUT_ISOLATION_PASS foundationDesktop=\(observed ?? "missing")")
     }
 
-    func cleanup() {
+    func cleanup() throws {
         guard !cleaned else { return }
         defer { cleaned = true }
         var rootInfo = stat()
         guard fstat(rootFD, &rootInfo) == 0, rootInfo.st_dev == rootDevice, rootInfo.st_ino == rootInode,
               Set((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []) == ["Desktop"] else {
-            fputs("CLEANUP_FAILED window-parity isolation=unknown-or-nonempty\n", stderr)
             close(desktopFD); close(rootFD); close(parentFD)
-            return
+            throw RunnerError.assertionFailed("CLEANUP_FAILED window-parity isolation=unknown-or-nonempty")
         }
         guard unlinkat(rootFD, "Desktop", AT_REMOVEDIR) == 0,
               unlinkat(parentFD, rootName, AT_REMOVEDIR) == 0 else {
-            fputs("CLEANUP_FAILED window-parity isolation=remove-private-root\n", stderr)
             close(desktopFD); close(rootFD); close(parentFD)
-            return
+            throw RunnerError.assertionFailed("CLEANUP_FAILED window-parity isolation=remove-private-root")
         }
         print("CLEANUP_PASS window-parity private-output-root")
         close(desktopFD); close(rootFD); close(parentFD)
