@@ -6,6 +6,7 @@ import Foundation
 struct RectangleViewport: Equatable {
     let frame: CGRect
     let zoom: CGFloat
+    let captureArea: CGRect
 
     init(selection: CGRect, canvas: CGRect?) throws {
         if let canvas {
@@ -17,8 +18,19 @@ struct RectangleViewport: Equatable {
             zoom = fit
             frame = CGRect(x: canvas.midX - 92 * fit, y: canvas.midY - 60 * fit,
                            width: 184 * fit, height: 120 * fit)
+            // The leftmost replayed edge is at -24 image pixels. Include the
+            // larger of a 2 px half-stroke and a 6 pt handle, plus AA fringe.
+            // A partially visible ring still matters when its center is off-canvas.
+            let reach = 24 * fit + max(2 * fit, 6) + 1
+            let left = max(ceil(canvas.minX), floor(frame.minX - reach))
+            let right = ceil(frame.maxX) + 8
+            let area = CGRect(x: left, y: floor(frame.minY) - 4, width: right - left,
+                              height: ceil(frame.maxY) - floor(frame.minY) + 8)
+            guard canvas.contains(area) else { throw RunnerError.desktopBlocked("rectangle outside-canvas=\(area)") }
+            captureArea = area
         } else {
             frame = selection
+            captureArea = selection.integral
             zoom = 1
         }
     }
@@ -114,8 +126,26 @@ struct RectanglePixels {
                 }
             }
         }
-        // Check flat interiors, the shifted grid and marker, old stroke locations and
-        // left letterbox. Ignore interpolation seams and the overlay's resize knobs.
+        // Compare every fully outside pixel to the unobstructed right gutter
+        // on the same row. This catches the guide and the black/white handles
+        // as well as the red stroke, regardless of the editor background.
+        if editor {
+            guard area.contains(view.captureArea) else { return "incomplete-crop-gutter" }
+            let left = Int(view.captureArea.minX - area.minX)
+            let end = Int(floor(frame.minX) - area.minX)
+            let reference = Int(ceil(frame.maxX) - area.minX) + 4
+            for row in 0..<Int(area.height) {
+                let ref = (row * w + reference) * 4
+                for column in left..<end {
+                    let i = (row * w + column) * 4
+                    for channel in 0..<4 where abs(Int(bytes[i+channel]) - Int(bytes[ref+channel])) > 4 {
+                        return "crop-leak=\(area.minX + CGFloat(column)),\(area.minY + CGFloat(row))"
+                            + " expected=\(bytes[ref...ref+3]) actual=\(bytes[i...i+3])"
+                    }
+                }
+            }
+        }
+        // Ignore interpolation seams and the overlay's resize knobs.
         let sx: CGFloat = cropped ? 80 : 120, sy: CGFloat = cropped ? 40 : 64
         let margin: CGFloat = editor ? 2 : 7
         let safe = frame.insetBy(dx: margin, dy: margin)
@@ -124,7 +154,6 @@ struct RectanglePixels {
             for column in stride(from: 0, to: w, by: 2) {
                 let x = area.minX + CGFloat(column) + 0.5
                 let i = (row * w + column) * 4
-                if editor && x < frame.minX - 1 && matches(i, Self.red, tolerance: 16) { return "crop-leak=\(x),\(y)" }
                 guard safe.contains(CGPoint(x: x, y: y)) else { continue }
                 let gx = (x - frame.minX) / z - sx, gy = (y - frame.minY) / z - sy
                 if abs(gx) < 1.1 || abs(gy) < 1.1 { continue }

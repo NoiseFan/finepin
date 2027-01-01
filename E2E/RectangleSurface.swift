@@ -243,7 +243,7 @@ final class RectangleSurface {
                 actual = "frame=\(view.frame) \(reason)"
                 return nil
             }
-            actual = "frame=\(view.frame) zoom=\(view.zoom) grid+stroke+feedback=matched"
+            actual = "frame=\(view.frame) zoom=\(view.zoom) area=\(bitmap.area) grid+stroke+feedback=matched"
             return ()
         }
     }
@@ -255,7 +255,7 @@ final class RectangleSurface {
 private extension RectangleSurface {
     func capture(_ view: RectangleViewport) throws -> RectanglePixels {
         let bounds = try verify()
-        let area = (editor ? view.frame.insetBy(dx: -16, dy: -4) : view.frame).integral
+        let area = view.captureArea
         guard bounds.contains(area), area.width <= 4096, area.height <= 4096 else {
             throw RunnerError.desktopBlocked("rectangle capture-area=\(area)")
         }
