@@ -283,7 +283,7 @@ struct WindowCaptureProgress {
 enum PostConfirmEvidence {
     static func alertText(_ values: [String]) -> (heading: Bool, message: Bool) {
         let heading = "Window Capture Unavailable"
-        let message = "A selected window is no longer available. Finepin cleared the window group and returned to selection."
+        let message = "Finepin couldn’t capture the selected windows. Click OK to select again."
         return (values.filter { $0 == heading }.count == 1, values.filter { $0 == message }.count == 1)
     }
 

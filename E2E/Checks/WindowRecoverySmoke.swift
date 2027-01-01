@@ -227,8 +227,9 @@ enum WindowRecoverySmoke {
         check("stale-positive", oldHelp?.observe(english, start: sent + 4, end: sent + 6) != .stop)
 
         let heading = "Window Capture Unavailable"
-        let message = "A selected window is no longer available. Finepin cleared the window group and returned to selection."
-        for labels in [[heading, message], [heading], [message], [heading, message, heading], [heading, "other"]] {
+        let message = "Finepin couldn’t capture the selected windows. Click OK to select again."
+        let obsolete = "A selected window is no longer available. Finepin cleared the window group and returned to selection."
+        for labels in [[heading, message], [heading, obsolete], [heading], [message], [heading, message, heading], [heading, "other"]] {
             let result = PostConfirmEvidence.alertText(labels)
             check("specific-alert", result.heading && result.message, expected: labels == [heading, message])
         }
@@ -256,7 +257,7 @@ enum WindowRecoverySmoke {
         check("changed-alert", AlertHitPolicy.surface(overlay: 1, previous: 3, top: top, below: below, final: top) != nil)
         check("picker", AlertHitPolicy.surface(overlay: 2, previous: 2, top: top, below: top, final: top) != nil)
         for labels in [[heading, message], [message, heading], [heading], [message], [heading, "other"],
-                       [heading, message, "extra"], [heading, heading], [message, message]] {
+                       [heading, obsolete], [obsolete, heading], [heading, message, "extra"], [heading, heading], [message, message]] {
             for mask in 0..<64 {
                 for count in 0...2 {
                     let allowed = PostConfirmEvidence.failureSheet(labels: labels, buttons: count,

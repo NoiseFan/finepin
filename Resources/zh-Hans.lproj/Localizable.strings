@@ -15,7 +15,7 @@
 "capture.copy.failure.retry" = "重试";
 "capture.window.inProgress" = "正在截取所选窗口…";
 "capture.window.failure.title" = "无法截取窗口";
-"capture.window.failure.message" = "所选窗口已不可用。Finepin 已清除本组窗口并返回选择状态。";
+"capture.window.failure.message" = "Finepin 无法截取所选窗口。点击“好”后可重新选择。";
 "capture.window.failure.dismiss" = "好";
 "capture.window.canvas" = "窗口截图画布";
 "editor.title" = "Finepin 编辑器";

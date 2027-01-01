@@ -78,7 +78,10 @@ private struct InactiveService {
         FinepinWindowTargets.Entry(id: 7, bounds: CGRect(x: 50, y: 50, width: 120, height: 100)),
         FinepinWindowTargets.Entry(id: 8, bounds: CGRect(x: -350, y: 50, width: 120, height: 100))
     ]
-    private var liveIDs: Set<UInt32> = [7, 8]
+    private var listedIDs: [UInt32]? = [7, 8]
+    private var windowListSnapshot: Any? {
+        listedIDs?.map { [kCGWindowNumber as String: $0] }
+    }
     private var selectedRect: CGRect?, magnifier: CGPoint?
     private var screenshots = 0, previews = 0
     private var regionOnly = false
@@ -134,7 +137,7 @@ private struct InactiveService {
         handleWindowCaptureFailure(on: 1)
         moveWindowPointer(to: .zero, on: left)
         try check(left.presentations == 0 && right.presentations == 1 && windowCaptureTask == nil && magnifier == nil)
-        liveIDs.remove(7)
+        listedIDs = [8]
         right.attachedSheet = nil
         alert.reply?(.ok)
         NSEvent.mouseLocation = CGPoint(x: -299, y: 100)
@@ -149,6 +152,44 @@ private struct InactiveService {
         await windowCaptureTask?.value
         try check(left.help == nil && right.help == nil)
         try check(screenshots == 2 && previews == 1 && windowFailureAlert == nil)
+    }
+
+    private func refreshAfterFailure() async throws {
+        let panel = panels[1]
+        let point = CGPoint(x: 90, y: 90)
+        NSEvent.mouseLocation = point
+        // Both windows cover the same point. Only the back window can produce a preview.
+        let back = CGRect(x: 60, y: 60, width: 140, height: 120)
+        windowEntries[1] = .init(id: 8, bounds: back)
+        windowSelectionController = .init(targets: .init(frontToBack: windowEntries))
+        click(panel)
+        await windowCaptureTask?.value
+        guard let alert = windowFailureAlert else { throw Failure(line: #line) }
+        listedIDs = nil
+        panel.attachedSheet = nil
+        alert.reply?(.ok)
+        await drainCompletion()
+        try check(acceptsSelectionInput && panel.firstResponder === panel.view && previews == 0)
+
+        listedIDs = [8]
+        moveWindowPointer(to: point, on: panel)
+        try check(windowSelectionController?.hoveredWindowID == 8 && panel.view.hoveredWindowRect == back)
+        click(panel)
+        await windowCaptureTask?.value
+        try check(screenshots == 2 && previews == 1 && panel.presentations == 1)
+    }
+
+    private func emptyWindowList() throws {
+        let panel = panels[1]
+        let point = CGPoint(x: 90, y: 90)
+        moveWindowPointer(to: point, on: panel)
+        try check(windowSelectionController?.hoveredWindowID == 7)
+        listedIDs = []
+        moveWindowPointer(to: point, on: panel)
+        try check(windowSelectionController?.hoveredWindowID == nil && panel.view.hoveredWindowRect == nil)
+        listedIDs = [7, 8]
+        click(panel)
+        try check(windowCaptureTask == nil && selectedRect == nil)
     }
 
     private func helpRestoration() async throws {
@@ -236,11 +277,14 @@ private struct InactiveService {
         do {
             let first = WindowSheetChecks(), second = WindowSheetChecks(), third = WindowSheetChecks()
             try await first.recovery()
+            let transient = WindowSheetChecks(), empty = WindowSheetChecks()
+            try await transient.refreshAfterFailure()
+            try empty.emptyWindowList()
             try await second.cancellation()
             try await third.lateCallbacks()
             let help = WindowSheetChecks()
             try await help.helpRestoration()
-            print("PASS offline sheet ownership, reentry, focus, hover, magnifier, retry, cancellation and late callbacks")
+            print("PASS offline sheet ownership, failed and empty window lists, reentry, focus, hover, magnifier, retry, cancellation and late callbacks")
         } catch {
             print("FAIL offline window sheet: \(error)")
             exit(1)

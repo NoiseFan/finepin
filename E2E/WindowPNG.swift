@@ -67,7 +67,8 @@ enum WindowPNG {
         }
     }
 
-    static func verify(_ png: Data, canvasSize: CGSize, target: WindowCaptureTarget) throws {
+    static func verify(_ png: Data, canvasSize: CGSize, target: WindowCaptureTarget,
+                       requireContentEdges: Bool = false) throws {
         let titleStamp = target.titleStamp
         let stampColor = WindowCaptureTarget.stampColor
         let background = target.background
@@ -96,6 +97,7 @@ enum WindowPNG {
         context.setBlendMode(.copy)
         context.draw(image, in: canvas)
         let pixels = data.assumingMemoryBound(to: UInt8.self)
+        defer { withExtendedLifetime(context) {} }
         let colors = target.markers.map(\.color) + [stampColor]
         let expected = target.markers.map { $0.rect.offsetBy(dx: 0, dy: titleHeight).applying(transform) }
             + [titleStamp.applying(transform)]
@@ -151,19 +153,27 @@ enum WindowPNG {
         }
         print("WINDOW_SPACING centers=\(centers) offsets=\(spacing)")
 
-        // Reject a partial image even when the four color samples survived.
-        // Stay inside the rounded native corners and the title-bar separator.
-        let interior = CGRect(x: dx, y: dy + titleHeight * scale, width: frame.width,
-                              height: target.contentSize.height * scale).insetBy(dx: 16 * scale, dy: 16 * scale)
+        // The editor can keep the original dimensions and markers while
+        // cropping and padding the edges. Check the straight sides too, leaving
+        // the outer 2 pt for native borders and 16 pt at each rounded corner.
+        let content = CGRect(x: dx, y: dy + titleHeight * scale, width: frame.width,
+                             height: target.contentSize.height * scale)
+        let interior = content.insetBy(dx: 16 * scale, dy: 16 * scale)
+        let checked = requireContentEdges ? content.insetBy(dx: 2 * scale, dy: 2 * scale) : interior
         let marks = areas.prefix(4).map(\.bounds)
-        for y in Int(interior.minY)..<Int(interior.maxY) {
-            for x in Int(interior.minX)..<Int(interior.maxX) {
+        for y in Int(checked.minY)..<Int(checked.maxY) {
+            let middle = y >= Int(interior.minY) && y < Int(interior.maxY)
+            let row = middle ? checked : interior
+            for x in Int(row.minX)..<Int(row.maxX) {
                 let p = pixels + 4 * (y * image.width + x)
                 if p[0] == background.red, p[1] == background.green, p[2] == background.blue { continue }
                 guard marks.contains(where: { $0.contains(CGPoint(x: x, y: y)) }) else {
                     throw RunnerError.assertionFailed("window-png content x=\(x) y=\(y) actual=\(p[0]),\(p[1]),\(p[2])")
                 }
             }
+        }
+        if requireContentEdges {
+            print("STEP_PASS name=window-editor-edges content=\(content) straightSides=\(checked)")
         }
         let stampBounds = titleStamp.applying(transform).offsetBy(dx: dx, dy: dy)
         // AppKit may position an accessory between device pixels. Allow
