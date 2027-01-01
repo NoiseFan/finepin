@@ -66,7 +66,7 @@ struct EditorWidthChecks {
                                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let image = context.makeImage() else { throw Failure(line: #line) }
         let directory = URL(fileURLWithPath: raw)
-        for width: CGFloat in [420, 500, 548, 620, 960] {
+        for width: CGFloat in [420, 449, 450, 500, 548, 620, 821, 822, 960, 1000] {
             available = CGRect(x: 0, y: 0, width: width, height: 720)
             for pin in [false, true] {
                 let source = try EditorSource(sessionID: UUID(), image: image, surface: pin ? .pin : .quickActions)
@@ -74,6 +74,7 @@ struct EditorWidthChecks {
                                               repin: { _ in unexpectedOutput = true; return false })
                 defer { editor.discard() }
                 editor.canvas.document = EditorDocument(crop: image)
+                editor.canvas.onChange?()
                 let window = editor.window
                 guard let content = window.contentView else { throw Failure(line: #line) }
                 func verify(_ stage: String) throws {
@@ -86,7 +87,23 @@ struct EditorWidthChecks {
                     print("VERIFY", label)
                     try check(!window.isVisible && window.frame.width <= width + 0.01, label)
                     try check(content.bounds.width <= window.frame.width + 0.01, label)
-                    try check(bars.count == (pin ? 2 : 1))
+                    try check(bars.count == (pin ? 2 : 3))
+                    if !pin {
+                        let expected = ScreenshotEditorLayout(size: content.bounds.size)
+                        try check(bars.map(\.frame) == [expected.toolbar, expected.history, expected.footer], label)
+                        try check(panel.frame == expected.styles && editor.canvas.frame == expected.canvas, label)
+                        try check(window.title.hasSuffix("180 × 110 px"))
+                        try check(window.standardWindowButton(.closeButton)?.accessibilityIdentifier() == "cancel")
+                        let ids = bars.map { $0.subviews.compactMap { ($0 as? NSButton)?.accessibilityIdentifier() } }
+                        try check(ids[0] == ScreenshotEditorLayout.tools.map { "tool." + $0.rawValue })
+                        try check(ids[1] == ["undo", "redo"])
+                        try check(ids[2] == ["output.saveAs", "output.save", "output.copy"])
+                        let footer = bars[2].subviews.compactMap { $0 as? NSButton }
+                        let titles = [String(localized: "editor.saveAs"), String(localized: "editor.save"),
+                                      String(localized: "toolbar.copy")]
+                        try check(footer.map(\.title) == titles && footer.allSatisfy { $0.isEnabled })
+                        try check(footer.map { $0.frame.width } == [72, 112, 56])
+                    }
                     let bitmap = try render(content)
                     for bar in bars {
                         try check(content.bounds.contains(bar.frame), label)
@@ -97,6 +114,10 @@ struct EditorWidthChecks {
                             let frame = content.convert(button.bounds, from: button)
                             try check(!button.isHidden && frame.width > 12 && frame.height > 12, id)
                             try check(content.bounds.contains(frame), id)
+                            if !pin && bar !== bars.last {
+                                try check(frame.size == CGSize(width: 32, height: 32), id)
+                                try check(button.image?.size == CGSize(width: 24, height: 24), id)
+                            }
                             if button === buttons.first || button === buttons.last || id == "output.saveAs" || id == "tool.number" {
                                 try check(hasInk(in: frame, bitmap: bitmap), id)
                             }
@@ -115,7 +136,9 @@ struct EditorWidthChecks {
                         guard let slider = panel.subviews.compactMap({ $0 as? NSSlider }).first,
                               let action = slider.action else { throw Failure(line: #line) }
                         if id == "number" {
-                            try check(slider.isHidden && panel.frame.width == 188)
+                            try check(slider.isHidden)
+                            if pin { try check(panel.frame.width == 188) }
+                            else { try check(panel.frame == ScreenshotEditorLayout(size: content.bounds.size).styles) }
                             let swatches = panel.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
                             try check(swatches.count == 8)
                             for swatch in swatches {

@@ -18,6 +18,9 @@
 "capture.window.failure.message" = "Finepin couldn’t capture the selected windows. Click OK to select again.";
 "capture.window.failure.dismiss" = "OK";
 "capture.window.canvas" = "Window screenshot canvas";
+"editor.saveAs" = "Save As";
+"editor.save" = "Save to Folder";
+"editor.width" = "Width";
 "editor.title" = "Finepin Editor";
 "editor.canvas" = "Screenshot canvas";
 "editor.output.failure" = "Your edits are still here. Try again or continue editing.";

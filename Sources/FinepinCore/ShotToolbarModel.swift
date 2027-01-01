@@ -87,3 +87,45 @@ public enum ShotToolbarLayout {
         return CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
 }
+
+/// Content coordinates include the transparent native title bar. Wrapping
+/// depends only on window width so changing tools never moves the image.
+struct ScreenshotEditorLayout {
+    static let tools: [ShotToolbarTool] = [
+        .rectangle, .circle, .line, .arrow, .highlighter, .pen, .mosaic, .text, .number, .regionHighlight
+    ]
+    static let outputs: [(ShotToolbarOutput, CGFloat)] = [(.saveAs, 72), (.save, 112), (.copy, 56)]
+    static let toolsWidth = CGFloat(tools.count) * 34 - 2
+    static let historyWidth: CGFloat = 68
+    static let outputWidth = outputs.reduce(CGFloat.zero) { $0 + $1.1 + 8 } - 8
+
+    let title: CGRect
+    let toolbar: CGRect
+    let styles: CGRect
+    let history: CGRect
+    let canvas: CGRect
+    let footer: CGRect
+
+    static func initialSize(in area: CGSize) -> CGSize {
+        CGSize(width: min(1000, max(420, floor(area.width * 0.9))),
+               height: min(750, max(240, floor(area.height * 0.85))))
+    }
+
+    init(size: CGSize) {
+        let right = size.width - 16
+        let top = size.height - 32
+        title = CGRect(x: 88, y: top, width: right - 88, height: 32)
+        toolbar = CGRect(x: 16, y: top - 40, width: Self.toolsWidth, height: 32)
+        let historyX = right - Self.historyWidth
+        // The widest row includes eight presets, a custom color and a slider.
+        let wrap = historyX - toolbar.maxX < 12 + 360 + 12
+        let rowY = toolbar.minY - (wrap ? 40 : 0)
+        let styleX = wrap ? 16 : toolbar.maxX + 12
+        let historyY = historyX >= toolbar.maxX + 12 ? toolbar.minY : rowY
+        history = CGRect(x: historyX, y: historyY, width: Self.historyWidth, height: 32)
+        let styleEnd = historyY == rowY ? historyX - 12 : right
+        styles = CGRect(x: styleX, y: rowY, width: min(360, styleEnd - styleX), height: 32)
+        canvas = CGRect(x: 0, y: 40, width: size.width, height: rowY - 48)
+        footer = CGRect(x: right - Self.outputWidth, y: 8, width: Self.outputWidth, height: 24)
+    }
+}
