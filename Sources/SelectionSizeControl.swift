@@ -1,6 +1,24 @@
 import AppKit
 
 @MainActor
+private final class SelectionSizeCell: NSTextFieldCell {
+    // Restore the original text slot inside the one-point clipping margins.
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        super.drawingRect(forBounds: rect.insetBy(dx: -1, dy: 0))
+    }
+
+    // Only this field editor needs the compact padding.
+    private let editor = NSTextView(frame: .zero)
+
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        editor.isFieldEditor = true
+        editor.isRichText = false
+        editor.textContainer?.lineFragmentPadding = 1
+        return editor
+    }
+}
+
+@MainActor
 private final class SelectionSizeField: NSTextField {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -64,13 +82,18 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
         super.init(frame: CGRect(x: 0, y: 0, width: 128, height: 25))
         appearance = NSAppearance(named: .darkAqua)
         for field in [width, height] {
+            field.cell = SelectionSizeCell(textCell: "")
+            field.isEditable = true
             field.isBordered = false
+            field.clipsToBounds = true
             field.drawsBackground = false
             field.focusRingType = .none
             field.alignment = .center
             field.font = .systemFont(ofSize: 14, weight: .semibold)
             field.textColor = .white
             field.usesSingleLineMode = true
+            // Single-line mode alone still lets AppKit wrap the field editor.
+            field.cell?.isScrollable = true
             field.delegate = self
             field.setAccessibilityIdentifier(field === width ? "selection.width" : "selection.height")
             let label = field === width ? String(localized: "selection.width") : String(localized: "selection.height")
@@ -104,7 +127,7 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
         }
         for field in [width, height] where field.currentEditor() != nil && !isDisabled {
             NSColor.white.withAlphaComponent(0.23).setFill()
-            let path = NSBezierPath(roundedRect: field.frame.insetBy(dx: 0, dy: -2), xRadius: 3, yRadius: 3)
+            let path = NSBezierPath(roundedRect: field.frame.insetBy(dx: -1, dy: -2), xRadius: 3, yRadius: 3)
             path.fill()
             (SelectionSize.pointValue(editor?.string ?? "") == nil ? NSColor.systemYellow : .white).setStroke()
             path.stroke()
@@ -113,7 +136,17 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        return isDisabled || hit === unit ? self : hit
+        if isDisabled || hit === unit { return self }
+        guard hit === self else { return hit }
+
+        // Clipping removes one point on each side, but the entire original
+        // slot must still activate the field or position its existing caret.
+        let local = convert(point, from: superview)
+        for field in [width, height] where field.frame.insetBy(dx: -1, dy: 0).contains(local) {
+            if let editor = field.currentEditor() { return editor }
+            return field
+        }
+        return self
     }
 
     private static let outlineColor = NSColor(srgbRed: 0, green: 119 / 255, blue: 246 / 255, alpha: 1).cgColor
@@ -199,10 +232,13 @@ final class SelectionSizeControl: NSView, NSTextFieldDelegate {
             setFrameSize(next)
             superview?.needsLayout = true
         }
-        width.frame = CGRect(x: 9, y: 4, width: left + 4, height: 17)
-        lock.frame = CGRect(x: width.frame.maxX, y: 0, width: 22, height: 25)
-        height.frame = CGRect(x: lock.frame.maxX, y: 4, width: right + 4, height: 17)
-        unit.frame = CGRect(x: height.frame.maxX + 5, y: 4, width: 19, height: 17)
+        // Leave the focus stroke outside each clipping field. Keep the lock and unit in place.
+        let widthSlot = CGRect(x: 9, y: 4, width: left + 4, height: 17)
+        lock.frame = CGRect(x: widthSlot.maxX, y: 0, width: 22, height: 25)
+        let heightSlot = CGRect(x: lock.frame.maxX, y: 4, width: right + 4, height: 17)
+        width.frame = widthSlot.insetBy(dx: 1, dy: 0)
+        height.frame = heightSlot.insetBy(dx: 1, dy: 0)
+        unit.frame = CGRect(x: heightSlot.maxX + 5, y: 4, width: 19, height: 17)
         needsDisplay = true
         width.stringValue = w
         height.stringValue = h
