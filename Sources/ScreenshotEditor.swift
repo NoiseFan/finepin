@@ -67,6 +67,9 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
             window.setAccessibilityTitle(window.title)
             window.standardWindowButton(.closeButton)?.setAccessibilityIdentifier("cancel")
             window.backgroundColor = NSColor(srgbRed: 29 / 255, green: 31 / 255, blue: 30 / 255, alpha: 1)
+            // On macOS 14+ the dirty rect can include the entire content view.
+            // Keep the canvas and its subviews from painting over the toolbar.
+            canvas.clipsToBounds = true
             canvas.canvasBackground = NSColor(srgbRed: 36 / 255, green: 38 / 255, blue: 37 / 255, alpha: 1)
             styles.useEditorRow()
             window.contentView = ScreenshotEditorContent(size: size, title: window.title, viewport: viewport,
