@@ -37,6 +37,7 @@ private enum ReadyCase: String {
     case windowFailureRecovery = "capture.window.failure-recovery"
     case windowCompleteImage = "capture.window.complete-image"
     case windowSingleSavePNG = "capture.window.single-save-png"
+    case regionRectangleHistoryCrop = "capture.region.rectangle-history-crop"
     case regionToolbarEditorSavePNG = "capture.region.toolbar-editor-save-png"
     case regionSavePNG = "capture.region.save-png"
     case regionRestore = "capture.region.restore-after-cancel"
@@ -213,6 +214,8 @@ struct FinepinE2E {
                 try WindowRecoveryE2E.run(appURL: validatedApp(), throughEditor: true)
             case .windowSingleSavePNG:
                 try WindowSavePNGE2E.run(appURL: validatedApp())
+            case .regionRectangleHistoryCrop:
+                try RegionRectangleHistoryCropE2E.run(appURL: validatedApp())
             case .regionToolbarEditorSavePNG:
                 try RegionEditorE2E.run(appURL: validatedApp())
             case .regionSavePNG:

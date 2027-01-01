@@ -362,6 +362,22 @@
       ]
     },
     {
+      "id": "capture.region.rectangle-history-crop",
+      "title": "矩形折返缩放撤销后裁切交接，在编辑器回放历史并移动导出",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "desktop-session", "screen-recording", "runner-screen-recording", "accessibility", "post-events", "editor", "save-panel", "macos-15.2", "single-1x", "default-rectangle-style"],
+      "steps": [
+        "从菜单框选 224 × 144 pt，快捷操作用默认红色 4 px 画矩形，切换黑色反馈，从描边移动，按住右下角连续折返两次再松手",
+        "撤销缩放，拖选区左上角右移 40、下移 24 pt，裁去左侧描边，交给编辑器并缩小窗口",
+        "重做缩放，逐次撤销三次至空，再逐次重做三次，取消选择并从描边重新选中移动，带选中反馈另存 PNG"
+      ],
+      "assertions": [
+        "对照本轮四色底图和偏心标记，核对折返各停点、松手和每步历史的实际描边及手柄位置，整次缩放只占一步",
+        "交接和调整窗口后重做仍可用，按实测画布重新定位，裁切部分不画到留白区",
+        "唯一 184 × 120 PNG 逐像素匹配底图和最终矩形，无手柄及虚线，退出后文件不变，回收窗口、进程和临时目录"
+      ]
+    },
+    {
       "id": "capture.region.toolbar-editor-save-png",
       "title": "区域截图从工具栏交给编辑器，未编辑另存原选区 PNG",
       "status": "ready",
