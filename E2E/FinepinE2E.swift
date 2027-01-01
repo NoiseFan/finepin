@@ -191,11 +191,7 @@ struct FinepinE2E {
             case .regionAspectLock:
                 try RegionAspectLockE2E.run(appURL: validatedApp())
             case .windowPanelOcclusion:
-                if ProcessInfo.processInfo.environment["FINEPIN_PANEL_OCCLUSION_MEMORY_ONLY"] == "1" {
-                    try WindowPanelOcclusionE2E.runMemoryOnly()
-                } else {
-                    try WindowPanelOcclusionE2E.run(appURL: validatedApp())
-                }
+                try WindowPanelOcclusionE2E.run(appURL: validatedApp())
             case .windowOverlapHoverSave:
                 try WindowPreselectE2E.run(appURL: validatedApp())
             case .windowShadowWhiteBackground:

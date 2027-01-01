@@ -640,7 +640,7 @@
       "id": "capture.window.panel-occlusion",
       "title": "浮动面板遮挡普通窗口和桌面时不高亮、不穿透并在同轮恢复可选",
       "status": "ready",
-      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "macos-15.2", "single-3840x2160-1x"],
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "runner-screen-recording", "accessibility", "post-events", "macos-15.2", "single-3840x2160-1x"],
       "steps": [
         "A 在普通窗口重叠处放置浮动面板，新开区域选择并点击面板覆盖点",
         "B 保持同一选择器移到面板外的普通窗口，观察高亮后确认窗口",

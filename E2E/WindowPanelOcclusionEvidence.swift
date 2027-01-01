@@ -1,0 +1,49 @@
+import CoreGraphics
+
+struct PanelOcclusionPixelReport: CustomStringConvertible, Equatable {
+    let width: Int
+    let height: Int
+    let opaquePixels: Int
+    let yellowPixels: Int
+    let greenPixels: Int
+
+    var description: String {
+        "size=\(width)x\(height) opaque=\(opaquePixels) yellow=\(yellowPixels) green=\(greenPixels)"
+    }
+}
+
+enum PanelOcclusionPixelEvidence {
+    static func inspect(_ image: CGImage) -> PanelOcclusionPixelReport? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                        | CGBitmapInfo.byteOrder32Big.rawValue) else {
+            return nil
+        }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data else { return nil }
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        var opaque = 0
+        var yellow = 0
+        var green = 0
+        for index in 0..<(width * height) {
+            let pixel = pixels + index * 4
+            let red = Int(pixel[0])
+            let greenValue = Int(pixel[1])
+            let blue = Int(pixel[2])
+            let alpha = Int(pixel[3])
+            guard alpha > 0 else { continue }
+            opaque += 1
+            if alpha == 255, red >= 190, greenValue >= 145, blue <= 95 { yellow += 1 }
+            if alpha == 255, greenValue > 120, greenValue > red + 50, greenValue > blue + 30 { green += 1 }
+        }
+        return PanelOcclusionPixelReport(width: width, height: height, opaquePixels: opaque,
+                                         yellowPixels: yellow, greenPixels: green)
+    }
+}

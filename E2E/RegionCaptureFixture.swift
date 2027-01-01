@@ -22,6 +22,7 @@ final class RegionCaptureFixture {
     private(set) var selectionFrames: SelectionFrames?
     let guardedSavePanel: Bool
     private let directoryFD: Int32?
+    private let expectedGridFrame: CGRect
 
     func verifyOutputDirectory() throws {
         guard let directoryFD else {
@@ -91,7 +92,8 @@ final class RegionCaptureFixture {
 
     enum Destination: String { case quickActions, editor }
 
-    static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero, destination: Destination = .quickActions,
+    static func withCandidate(appURL: URL, syntheticGridFrame: CGRect? = nil,
+                              selectionOffset: CGPoint = .zero, destination: Destination = .quickActions,
                               guardedSavePanel: Bool = false, strictCleanup: Bool = false,
                               afterExit: (URL) throws -> Void = { _ in },
                               _ body: (RegionCaptureFixture) throws -> Void) throws {
@@ -139,7 +141,7 @@ final class RegionCaptureFixture {
             try process.run()
             let session = RegionCaptureFixture(process: process, screen: screen, directory: directory,
                                                guardedSavePanel: guardedSavePanel, directoryFD: descriptor,
-                                               selectionOffset: selectionOffset)
+                                               selectionOffset: selectionOffset, gridFrame: syntheticGridFrame)
             fixture = session
             try session.menu.waitForCandidate(appURL)
             print("CANDIDATE path=\(appURL.path) pid=\(process.processIdentifier) scale=\(session.scale)")
@@ -194,13 +196,14 @@ final class RegionCaptureFixture {
     }
 
     private init(process: Process, screen: NSScreen, directory: URL, guardedSavePanel: Bool,
-                 directoryFD: Int32?, selectionOffset: CGPoint) {
+                 directoryFD: Int32?, selectionOffset: CGPoint, gridFrame: CGRect?) {
         menu = StatusMenu(process: process)
         self.screen = screen
         self.directory = directory
         self.guardedSavePanel = guardedSavePanel
         self.directoryFD = directoryFD
-        let frame = screen.frame
+        let frame = gridFrame ?? screen.frame
+        self.expectedGridFrame = frame
         selection = CGRect(x: floor(frame.midX) - 112, y: floor(frame.midY) - 72, width: 224, height: 144)
             .offsetBy(dx: selectionOffset.x, dy: selectionOffset.y)
         window = FixtureWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -456,6 +459,7 @@ final class RegionCaptureFixture {
     }
 
     var displaySize: CGSize { screen.frame.size }
+    var gridFrame: CGRect { expectedGridFrame }
 
     func expectScreenSelection(_ size: CGSize, step: String) throws {
         selection = CGRect(origin: .zero, size: size)
@@ -915,7 +919,7 @@ final class RegionCaptureFixture {
 
     private func requireSession() throws {
         try StatusItemMenuE2E.requireDesktop()
-        guard CGPreflightPostEventAccess(), NSScreen.screens == [screen], window.frame == screen.frame,
+        guard CGPreflightPostEventAccess(), NSScreen.screens == [screen], window.frame == expectedGridFrame,
               window.isVisible, window.isOnActiveSpace else {
             throw RunnerError.desktopBlocked("expected=isolated-display-and-input actual=unavailable")
         }
@@ -927,7 +931,7 @@ final class RegionCaptureFixture {
     private var fixtureFocused: Bool {
         NSApp.isActive && window.isKeyWindow && window.isVisible && window.isOnActiveSpace
             && window.occlusionState.contains(.visible)
-            && NSWindow.windowNumber(at: NSPoint(x: screen.frame.midX, y: screen.frame.midY),
+            && NSWindow.windowNumber(at: NSPoint(x: window.frame.midX, y: window.frame.midY),
                                      belowWindowWithWindowNumber: 0) == window.windowNumber
     }
 
@@ -1585,6 +1589,10 @@ extension RegionCaptureFixture {
         }
         if stable { return try stableOverlayNumber(step: "hover-grid", read: read) }
         return try read()
+    }
+
+    func overlayNumber(at point: CGPoint) throws -> Int? {
+        try windowOverlay(at: point)
     }
 
     // Bind both points to one panel before moving. The same pinned number
