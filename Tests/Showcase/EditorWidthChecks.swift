@@ -7,7 +7,13 @@ final class SelectionOverlayView: NSView {
 
 @main @MainActor
 struct EditorWidthChecks {
-    static let board = NSPasteboard.withUniqueName()
+    struct DisabledBoard {
+        enum Kind { case string }
+        func string(forType: Kind) -> String? { nil }
+        func clearContents() {}
+        func setString(_ string: String, forType: Kind) -> Bool { false }
+    }
+    static let board = DisabledBoard()
     static var available = CGRect.zero
     static var unexpectedOutput = false
     struct Failure: Error {
@@ -39,21 +45,28 @@ struct EditorWidthChecks {
         return bitmap
     }
 
-    static func hasInk(in frame: CGRect, bitmap: NSBitmapImageRep) -> Bool {
+    static func hasInk(in frame: CGRect, bitmap: NSBitmapImageRep, blueCopy: Bool = false) -> Bool {
         let area = frame.insetBy(dx: 2, dy: 2)
         let rows = Int(2 * area.minY)..<Int(2 * area.maxY)
         let columns = Int(2 * area.minX)..<Int(2 * area.maxX)
         guard !rows.isEmpty && !columns.isEmpty, rows.lowerBound >= 0, rows.upperBound <= bitmap.pixelsHigh,
               columns.lowerBound >= 0, columns.upperBound <= bitmap.pixelsWide else { return false }
         var darkest: CGFloat = 1, brightest: CGFloat = 0
+        var blue = 0, white = 0
         for y in rows {
             for x in columns {
                 if let pixel = bitmap.colorAt(x: x, y: bitmap.pixelsHigh - y - 1)?.usingColorSpace(.sRGB) {
                     darkest = min(darkest, pixel.brightnessComponent)
                     brightest = max(brightest, pixel.brightnessComponent)
+                    if blueCopy && pixel.alphaComponent > 0.95 && pixel.blueComponent > 0.9 {
+                        if pixel.redComponent < 0.1 && (0.3...0.55).contains(pixel.greenComponent) { blue += 1 }
+                        if pixel.redComponent > 0.9 && pixel.greenComponent > 0.9 { white += 1 }
+                    }
                 }
             }
         }
+        // White copy text and the blue surface both have maximum HSV brightness.
+        if blueCopy { return blue > 100 && white > 12 }
         return brightest - darkest > 0.12
     }
 
@@ -109,8 +122,7 @@ struct EditorWidthChecks {
     }
 
     static func run() throws {
-        _ = NSApplication.shared
-        defer { board.releaseGlobally() }
+        NSApplication.shared.setActivationPolicy(.prohibited)
         guard let raw = CommandLine.arguments.dropFirst().first,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: 180, height: 110, bitsPerComponent: 8, bytesPerRow: 0,
@@ -156,6 +168,31 @@ struct EditorWidthChecks {
                         try check(footer.map { $0.frame.width } == [72, 112, 56])
                     }
                     let bitmap = try render(content)
+                    if !pin {
+                        // Inspect the composed window, including any paint from later siblings.
+                        guard let title = content.subviews.compactMap({ $0 as? NSTextField }).first else {
+                            throw Failure(line: #line, detail: "missing editor title")
+                        }
+                        try check(title.stringValue == window.title && hasInk(in: title.frame, bitmap: bitmap),
+                                  "occluded title " + label)
+                        for control in panel.subviews where !control.isHidden {
+                            let frame = content.convert(control.bounds, from: control)
+                            let detail = "occluded style \(control.accessibilityIdentifier()) " + label
+                            if let swatch = control as? NSButton {
+                                let x = Int(2 * frame.midX), y = bitmap.pixelsHigh - Int(2 * frame.midY) - 1
+                                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
+                                    throw Failure(line: #line, detail: detail)
+                                }
+                                let actual = [color.redComponent, color.greenComponent, color.blueComponent]
+                                let expected = [swatch.tag >> 16, (swatch.tag >> 8) & 255, swatch.tag & 255]
+                                try check(color.alphaComponent > 0.95 && zip(actual, expected).allSatisfy {
+                                    abs($0 * 255 - CGFloat($1)) <= 4
+                                }, detail + " rgb=\(actual)")
+                            } else {
+                                try check(hasInk(in: frame, bitmap: bitmap), detail)
+                            }
+                        }
+                    }
                     for bar in bars {
                         try check(content.bounds.contains(bar.frame), label)
                         let buttons = bar.subviews.compactMap { $0 as? NSButton }
@@ -169,8 +206,8 @@ struct EditorWidthChecks {
                                 try check(frame.size == CGSize(width: 32, height: 32), id)
                                 try check(button.image?.size == CGSize(width: 24, height: 24), id)
                             }
-                            if button === buttons.first || button === buttons.last || id == "output.saveAs" || id == "tool.number" {
-                                try check(hasInk(in: frame, bitmap: bitmap), id)
+                            if !pin || button === buttons.first || button === buttons.last || id == "output.saveAs" || id == "tool.number" {
+                                try check(hasInk(in: frame, bitmap: bitmap, blueCopy: !pin && id == "output.copy"), id)
                             }
                             for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
                                 try check(content.hitTest(CGPoint(x: x, y: frame.midY)) === button, id)
@@ -217,6 +254,15 @@ struct EditorWidthChecks {
                 try verify("open")
                 window.setContentSize(CGSize(width: width, height: 500))
                 try verify("expand")
+                if !pin {
+                    try check(content.bounds.size == CGSize(width: width, height: 500), "actual expanded size")
+                    if width == 1000 {
+                        let reference = CGSize(width: 1000, height: 750)
+                        window.setContentSize(reference)
+                        try verify("reference")
+                        try check(content.bounds.size == reference, "actual reference size")
+                    }
+                }
                 window.setContentSize(CGSize(width: 420, height: 420))
                 try verify("shrink")
                 try check(!unexpectedOutput)

@@ -2,8 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-mkdir -p .build
-temp=$(mktemp -d .build/editor-width.XXXXXXXX)
+root="${FINEPIN_BUILD_ROOT:-.build}"
+mkdir -p "$root"
+temp=$(mktemp -d "$root/editor-width.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
 app="$temp/EditorWidth.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
@@ -16,6 +17,7 @@ done
 # controlled available frame and disable output in this layout-only fixture.
 sed -e '/^        let area = screen?.visibleFrame/c\
         let area = EditorWidthChecks.available' \
+    -e 's/NSPasteboard/EditorWidthChecks.DisabledBoard/g' \
     -e '/NSApp.activate(/d' -e '/window.makeKeyAndOrderFront(/d' -e '/window.deminiaturize(/d' \
     -e 's/    private let window: NSWindow/    let window: NSWindow/' \
     -e 's/    private let canvas = EditorCanvas()/    let canvas = EditorCanvas()/' \
@@ -25,7 +27,7 @@ sed -e '/^        let area = screen?.visibleFrame/c\
 
 checks=Tests/Showcase/EditorWidthChecks.swift
 if grep -nE 'precondition|fatalError|assert(ionFailure)?\(|[][:alnum:]_)}]!([^=]|$)|func main\(.*\)[^{]*throws' "$checks" ||
-   grep -nE 'NSApp\.activate|orderFront|makeKeyAndOrderFront|CGWindowList|NSPasteboard\.general|SCShareableContent|postToPid' "$checks" "$temp"/*.swift; then
+   grep -nE 'NSApp\.activate|orderFront|makeKeyAndOrderFront|CGWindowList|NSPasteboard|SCShareableContent|postToPid' "$checks" "$temp"/*.swift; then
     echo 'Unexpected live adapter or unsafe failure path in editor width fixture.' >&2
     exit 1
 fi
