@@ -708,11 +708,11 @@ final class RegionCaptureController: NSObject {
     // The event that opened the sheet must not also start a new selection.
     private func refreshClosedWindows() -> Bool {
         guard !regionOnly, let controller = windowSelectionController else { return true }
+        // A failed enumeration says nothing about which frozen targets have closed.
+        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+                as? [[String: Any]] else { return true }
+        let liveIDs = Set(windows.compactMap { $0[kCGWindowNumber as String] as? UInt32 })
         var closedSelected = false
-        let liveIDs = Set((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
-                           as? [[String: Any]] ?? []).compactMap {
-            $0[kCGWindowNumber as String] as? UInt32
-        })
         var updated = controller
         for entry in windowEntries where !liveIDs.contains(entry.id) {
             closedSelected = closedSelected || updated.selectedWindowIDs.contains(entry.id)

@@ -149,9 +149,9 @@ final class RegionCaptureFixture {
             failure = error
         }
 
-        var cleaned = fixture == nil || StatusItemMenuE2E.cleanUp(process)
+        let candidateExited = fixture == nil || StatusItemMenuE2E.cleanUp(process)
         // A late output from the candidate must be observed before removing the directory.
-        if cleaned, failure == nil {
+        if candidateExited, failure == nil {
             do {
                 if let descriptor { try verifyDirectory(descriptor, at: directory) }
                 try afterExit(directory)
@@ -161,7 +161,7 @@ final class RegionCaptureFixture {
         }
         if let descriptor, failure != nil {
             do {
-                guard cleaned else { throw RunnerError.desktopBlocked("candidate-still-running") }
+                guard candidateExited else { throw RunnerError.desktopBlocked("candidate-still-running") }
                 try verifyDirectory(descriptor, at: directory)
                 let empty = try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty
                 try verifyDirectory(descriptor, at: directory)
@@ -173,28 +173,22 @@ final class RegionCaptureFixture {
             }
         }
         fixture?.window.close()
-        if fixture?.window.isVisible == true { cleaned = false }
-        do {
-            if let descriptor { try verifyDirectory(descriptor, at: directory) }
-            try FileManager.default.removeItem(at: directory)
-        } catch {
-            cleaned = false
-            fputs("CLEANUP_FAILED directory=unverified-or-not-removed\n", stderr)
-        }
-        if let descriptor, close(descriptor) != 0 {
-            cleaned = false
-            fputs("CLEANUP_FAILED directory=handle-not-closed\n", stderr)
-        }
-        if !cleaned {
-            fputs("CLEANUP_FAILED expected=child-window-and-directory-released\n", stderr)
-            if strictCleanup {
-                if let failure { fputs("ORIGINAL_FAILURE \(failure)\n", stderr) }
-                throw RunnerError.desktopBlocked("CLEANUP_FAILED region-fixture")
-            }
-        }
-        if cleaned, descriptor != nil { print("CLEANUP_PASS region-private-directory") }
-        if let failure { throw failure }
-        guard cleaned else { throw RunnerError.assertionFailed("CLEANUP_FAILED region-fixture") }
+        try RegionFixtureCleanup.finish(
+            candidateExited: candidateExited, windowClosed: fixture?.window.isVisible != true,
+            protectedDirectory: descriptor != nil, failure: failure, strict: strictCleanup,
+            removeDirectory: {
+                if let descriptor { try verifyDirectory(descriptor, at: directory) }
+                try FileManager.default.removeItem(at: directory)
+            },
+            releaseHandle: { descriptor.map { close($0) == 0 } ?? true },
+            report: { message in
+                if message.hasPrefix("ORIGINAL_FAILURE") { fputs("\(message)\n", stderr) }
+                else if message.hasPrefix("CLEANUP_FAILED") { fputs("\(message) path=\(directory.path)\n", stderr) }
+                else { print(message) }
+            },
+            cleanupError: strictCleanup ? RunnerError.desktopBlocked("CLEANUP_FAILED region-fixture")
+                                        : RunnerError.assertionFailed("CLEANUP_FAILED region-fixture")
+        )
         print("CLEANUP_PASS region-fixture")
     }
 

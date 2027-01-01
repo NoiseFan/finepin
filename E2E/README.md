@@ -445,3 +445,5 @@ mkdir -p .build
 xcrun swiftc -swift-version 6 -parse-as-library E2E/WindowRecoveryPolicy.swift E2E/Checks/WindowRecoverySmoke.swift -o .build/window-recovery-smoke
 .build/window-recovery-smoke
 ```
+
+用 `bash E2E/Checks/check-window-edges.sh` 在内存中核对完整成图的编辑器导出判据。保留非对称阴影、原尺寸、标题栏和四色标，分别把内容左、右、左右两侧、上或下 8 px 刷白。原内部检查仍接受这些图片，编辑器检查须逐一拒绝。直边检查避开最外 2 pt 原生边框和四角 16 pt 区域。真实窗口的边框及阴影仍需在隔离桌面验收。

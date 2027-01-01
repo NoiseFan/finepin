@@ -23,7 +23,8 @@ enum WindowSavePNGE2E {
                 try fixture.clickWindow(at: scene.click, verifyPointer: editorLayout != nil, checkTarget: scene.checkOrder)
                 let (panel, canvasSize) = try fixture.openWindowSavePanel(throughEditor: editorLayout != nil)
                 let png = try RegionSavePNGE2E.savePNG(fixture, panel: panel, name: name, previous: [:]) { png in
-                    try WindowPNG.verify(png, canvasSize: canvasSize, target: target)
+                    try WindowPNG.verify(png, canvasSize: canvasSize, target: target,
+                                         requireContentEdges: editorLayout != nil)
                 }
                 saved = (png, target)
                 try reference?.verify(png)

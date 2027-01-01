@@ -15,7 +15,7 @@
 "capture.copy.failure.retry" = "Try Again";
 "capture.window.inProgress" = "Capturing the selected windows…";
 "capture.window.failure.title" = "Window Capture Unavailable";
-"capture.window.failure.message" = "A selected window is no longer available. Finepin cleared the window group and returned to selection.";
+"capture.window.failure.message" = "Finepin couldn’t capture the selected windows. Click OK to select again.";
 "capture.window.failure.dismiss" = "OK";
 "capture.window.canvas" = "Window screenshot canvas";
 "editor.title" = "Finepin Editor";
