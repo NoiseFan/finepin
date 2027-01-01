@@ -53,10 +53,11 @@ enum WindowPanelOcclusionSmoke {
             return yellow ? (238, 191, 27, 255) : (46, 56, 71, 255)
         })
         guard let clean = PanelOcclusionPixelEvidence.inspect(noOutline), clean.yellowPixels == 0,
-              clean.greenPixels == 0, clean.opaquePixels == 640 else {
+              clean.greenPixels == 0, clean.nonBlackPixels > 0, clean.opaquePixels == 640 else {
             throw SmokeError("no-outline pixel evidence rejected")
         }
-        guard let active = PanelOcclusionPixelEvidence.inspect(outline), active.yellowPixels >= 4 else {
+        guard let active = PanelOcclusionPixelEvidence.inspect(outline), active.yellowPixels >= 4,
+              active.yellowDashColumns > 0 else {
             throw SmokeError("yellow-outline pixel evidence missing")
         }
     }

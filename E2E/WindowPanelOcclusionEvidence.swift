@@ -4,11 +4,13 @@ struct PanelOcclusionPixelReport: CustomStringConvertible, Equatable {
     let width: Int
     let height: Int
     let opaquePixels: Int
+    let nonBlackPixels: Int
     let yellowPixels: Int
     let greenPixels: Int
+    let yellowDashColumns: Int
 
     var description: String {
-        "size=\(width)x\(height) opaque=\(opaquePixels) yellow=\(yellowPixels) green=\(greenPixels)"
+        "size=\(width)x\(height) opaque=\(opaquePixels) nonBlack=\(nonBlackPixels) yellow=\(yellowPixels) green=\(greenPixels) dashColumns=\(yellowDashColumns)"
     }
 }
 
@@ -30,8 +32,10 @@ enum PanelOcclusionPixelEvidence {
         guard let data = context.data else { return nil }
         let pixels = data.assumingMemoryBound(to: UInt8.self)
         var opaque = 0
+        var nonBlack = 0
         var yellow = 0
         var green = 0
+        var yellowRows = Array(repeating: 0, count: width)
         for index in 0..<(width * height) {
             let pixel = pixels + index * 4
             let red = Int(pixel[0])
@@ -40,10 +44,14 @@ enum PanelOcclusionPixelEvidence {
             let alpha = Int(pixel[3])
             guard alpha > 0 else { continue }
             opaque += 1
+            if red > 4 || greenValue > 4 || blue > 4 { nonBlack += 1 }
             if alpha == 255, red >= 190, greenValue >= 145, blue <= 95 { yellow += 1 }
+            if alpha == 255, red >= 190, greenValue >= 145, blue <= 95 { yellowRows[index % width] += 1 }
             if alpha == 255, greenValue > 120, greenValue > red + 50, greenValue > blue + 30 { green += 1 }
         }
+        let dashColumns = yellowRows.filter { $0 >= 4 }.count
         return PanelOcclusionPixelReport(width: width, height: height, opaquePixels: opaque,
-                                         yellowPixels: yellow, greenPixels: green)
+                                         nonBlackPixels: nonBlack, yellowPixels: yellow,
+                                         greenPixels: green, yellowDashColumns: dashColumns)
     }
 }
