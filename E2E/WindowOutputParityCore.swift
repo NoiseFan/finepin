@@ -37,6 +37,16 @@ enum WindowOutputParityError: Error, CustomStringConvertible {
 }
 
 enum WindowOutputParityCore {
+    static func acceptsClipboardGeneration(before: Int, after: Int,
+                                           expected: Data, actual: Data?) -> Bool {
+        after == before + 1 && actual == expected
+    }
+
+    static func matchesOwnedFile(expectedDevice: Int64, expectedInode: UInt64, expectedData: Data,
+                                 actualDevice: Int64, actualInode: UInt64, actualData: Data) -> Bool {
+        expectedDevice == actualDevice && expectedInode == actualInode && expectedData == actualData
+    }
+
     static func requireOpaque(_ surface: WindowOutputPixelSurface) throws {
         for index in stride(from: 3, to: surface.rgba.count, by: 4) where surface.rgba[index] != 255 {
             throw WindowOutputParityError.nonOpaque(index: index / 4, alpha: surface.rgba[index])

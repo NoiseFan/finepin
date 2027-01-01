@@ -20,6 +20,10 @@ enum WindowOutputParityE2E {
     }
 
     static func run(appURL: URL) throws {
+        try preflight()
+        let isolation = try OutputIsolation()
+        defer { isolation.cleanup() }
+        try isolation.verifyFoundationDesktopResolution()
         var artifacts: [Artifact] = []
         var desktop: DesktopOutputLedger?
         var completed = false
@@ -31,6 +35,7 @@ enum WindowOutputParityE2E {
             }
         }
         try RegionCaptureFixture.withCandidate(appURL: appURL, guardedSavePanel: true, strictCleanup: true,
+                                               processEnvironment: isolation.environment,
                                                afterExit: { directory in
             try RegionSavePNGE2E.checkDirectory(directory, previous: [:], newName: nil)
             guard let desktop else {
@@ -47,7 +52,7 @@ enum WindowOutputParityE2E {
             }
             print("STEP_PASS name=window-output-parity outputs=copy,save,editor dimensions=\(first.surface.width)x\(first.surface.height) pixels=\(first.surface.width * first.surface.height)")
         }) { fixture in
-            desktop = try DesktopOutputLedger()
+            desktop = try DesktopOutputLedger(isolation: isolation)
             guard let desktop else { throw RunnerError.assertionFailed("window-parity expected=desktop-ledger actual=missing") }
             try WindowScene.withWindows(fixture, buttonlessTarget: true) { scene in
                 let reference = try NativeShadowCapture.reference(for: scene, fixture: fixture)
@@ -56,7 +61,7 @@ enum WindowOutputParityE2E {
                 }
                 let receiver = RegionCopyFixture(screen: screen)
                 try runCopy(round: 1, fixture: fixture, scene: scene, reference: reference,
-                            receiver: receiver, artifacts: &artifacts)
+                            receiver: receiver, desktop: desktop, artifacts: &artifacts)
                 try runSave(round: 2, fixture: fixture, scene: scene, reference: reference,
                             desktop: desktop, artifacts: &artifacts)
                 try runEditor(round: 3, fixture: fixture, scene: scene, reference: reference,
@@ -66,10 +71,26 @@ enum WindowOutputParityE2E {
         completed = true
     }
 
+    private static func preflight() throws {
+        guard #available(macOS 14.4, *),
+              ProcessInfo.processInfo.environment["FINEPIN_AUTHORIZED_FIXTURE_DESKTOP"] == "1",
+              CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess(),
+              NSScreen.screens.count == 1, let screen = NSScreen.screens.first,
+              screen.frame == CGRect(x: 0, y: 0, width: 3840, height: 2160),
+              screen.backingScaleFactor == 1,
+              NSRunningApplication.runningApplications(withBundleIdentifier: "dev.finepin.app").isEmpty else {
+            throw RunnerError.desktopBlocked("window-parity preflight expected=authorized-macOS14.4-screen-recording-post-events-single-3840x2160-1x-no-existing-Finepin")
+        }
+        try StatusItemMenuE2E.requireDesktop()
+        print("PREFLIGHT_PASS window-parity authorized=true screen=3840x2160 scale=1")
+    }
+
     private static func runCopy(round: Int, fixture: RegionCaptureFixture, scene: WindowScene,
                                 reference: NativeShadowReference, receiver: RegionCopyFixture,
+                                desktop: DesktopOutputLedger,
                                 artifacts: inout [Artifact]) throws {
         print("STEP_START name=window-output-parity round=\(round) kind=copy")
+        try desktop.assertRestored()
         guard NSPasteboard.general.pasteboardItems?.isEmpty == true else {
             throw RunnerError.desktopBlocked("window-copy expected=empty-isolated-clipboard actual=occupied")
         }
@@ -77,7 +98,7 @@ enum WindowOutputParityE2E {
         defer {
             do { try clipboard.restore() }
             catch { fputs("CLEANUP_FAILED window-copy clipboard=\(error)\n", stderr) }
-            receiver.window.orderOut(nil)
+            receiver.window.close()
         }
         let before = try clipboard.seed()
         receiver.receiver.prepare(palette: [
@@ -105,10 +126,11 @@ enum WindowOutputParityE2E {
         guard clipboard.changeCount == copiedChangeCount else {
             throw RunnerError.assertionFailed("window-copy expected=unchanged-receipt actual=replaced")
         }
-        clipboard.trackCopiedPNG()
+        try clipboard.trackCopiedPNG(expectedChangeCount: copiedChangeCount, expectedPNG: png)
         try clipboard.restore()
-        receiver.window.orderOut(nil)
+        receiver.window.close()
         try fixture.expectClosed()
+        try desktop.assertRestored()
         artifacts.append(Artifact(kind: .copy, previewSize: preview.image.size, surface: try surface(from: png)))
         print("STEP_PASS name=window-copy-receiver bytes=\(png.count) clipboardBefore=\(before)")
     }
@@ -117,6 +139,7 @@ enum WindowOutputParityE2E {
                                 reference: NativeShadowReference, desktop: DesktopOutputLedger,
                                 artifacts: inout [Artifact]) throws {
         print("STEP_START name=window-output-parity round=\(round) kind=save")
+        try desktop.assertRestored()
         _ = try fixture.enterRegion(round: round)
         try fixture.clickWindow(at: scene.click, checkTarget: scene.checkOrder)
         let preview = try waitForControls(fixture: fixture, action: "output.save", label: "Window screenshot canvas")
@@ -128,6 +151,7 @@ enum WindowOutputParityE2E {
                    requireContentEdges: false)
         desktop.adopt(entry)
         try desktop.remove(entry)
+        try desktop.assertRestored()
         artifacts.append(Artifact(kind: .save, previewSize: preview.image.size, surface: try surface(from: entry.data)))
     }
 
@@ -135,6 +159,7 @@ enum WindowOutputParityE2E {
                                   reference: NativeShadowReference, desktop: DesktopOutputLedger,
                                   artifacts: inout [Artifact]) throws {
         print("STEP_START name=window-output-parity round=\(round) kind=editor")
+        try desktop.assertRestored()
         _ = try fixture.enterRegion(round: round)
         try fixture.clickWindow(at: scene.click, checkTarget: scene.checkOrder)
         let preview = try waitForControls(fixture: fixture, action: "output.editor", label: "Window screenshot canvas")
@@ -149,6 +174,7 @@ enum WindowOutputParityE2E {
                    requireContentEdges: true)
         desktop.adopt(entry)
         try desktop.remove(entry)
+        try desktop.assertRestored()
         artifacts.append(Artifact(kind: .editor, previewSize: preview.image.size, surface: try surface(from: entry.data)))
     }
 
@@ -283,92 +309,183 @@ enum WindowOutputParityE2E {
 }
 
 @MainActor
+private final class OutputIsolation {
+    let root: URL
+    let desktop: URL
+    let desktopFD: Int32
+    let environment: [String: String]
+    private let parentFD: Int32
+    private let rootFD: Int32
+    private let rootName: String
+    private let rootDevice: dev_t
+    private let rootInode: ino_t
+    private var cleaned = false
+
+    init() throws {
+        var temporaryRoot = stat()
+        guard lstat("/private/tmp", &temporaryRoot) == 0,
+              temporaryRoot.st_mode & S_IFMT == S_IFDIR, temporaryRoot.st_uid == 0 else {
+            throw RunnerError.desktopBlocked("window-parity expected=private-tmp actual=missing")
+        }
+        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        rootName = "DRUM7-C-W09-\(token)"
+        root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent(rootName, isDirectory: true)
+        desktop = root.appendingPathComponent("Desktop", isDirectory: true)
+        guard mkdir(root.path, 0o700) == 0, mkdir(desktop.path, 0o700) == 0 else {
+            throw RunnerError.desktopBlocked("window-parity expected=private-isolation-directories actual=unavailable")
+        }
+        parentFD = open("/private/tmp", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        rootFD = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        desktopFD = open(desktop.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if parentFD < 0 {
+            throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable")
+        }
+        if rootFD < 0 { close(parentFD); throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable") }
+        if desktopFD < 0 {
+            close(rootFD); close(parentFD)
+            throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable")
+        }
+        var rootInfo = stat(), desktopInfo = stat()
+        guard fstat(rootFD, &rootInfo) == 0, fstat(desktopFD, &desktopInfo) == 0,
+              rootInfo.st_mode & 0o7777 == 0o700, desktopInfo.st_mode & 0o7777 == 0o700,
+              rootInfo.st_uid == geteuid(), desktopInfo.st_uid == geteuid() else {
+            close(desktopFD); close(rootFD); close(parentFD)
+            throw RunnerError.desktopBlocked("window-parity expected=private-owned-0700-directories actual=unverified")
+        }
+        rootDevice = rootInfo.st_dev
+        rootInode = rootInfo.st_ino
+        environment = ["HOME": root.path, "CFFIXED_USER_HOME": root.path]
+        print("OUTPUT_ISOLATION root=\(root.path) desktop=\(desktop.path) fd=\(desktopFD)")
+    }
+
+    func verifyFoundationDesktopResolution() throws {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        probe.arguments = ["-e", "import Foundation; print(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(\"Desktop\").path)"]
+        probe.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+        let output = Pipe()
+        probe.standardOutput = output
+        probe.standardError = output
+        do { try probe.run() } catch {
+            throw RunnerError.desktopBlocked("window-parity expected=Foundation-home-probe actual=unavailable")
+        }
+        probe.waitUntilExit()
+        let observed = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard probe.terminationStatus == 0, observed == desktop.path else {
+            throw RunnerError.desktopBlocked("window-parity expected=isolated-Desktop actual=\(observed ?? "missing")")
+        }
+        print("OUTPUT_ISOLATION_PASS foundationDesktop=\(observed ?? "missing")")
+    }
+
+    func cleanup() {
+        guard !cleaned else { return }
+        defer { cleaned = true }
+        var rootInfo = stat()
+        guard fstat(rootFD, &rootInfo) == 0, rootInfo.st_dev == rootDevice, rootInfo.st_ino == rootInode,
+              Set((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []) == ["Desktop"] else {
+            fputs("CLEANUP_FAILED window-parity isolation=unknown-or-nonempty\n", stderr)
+            close(desktopFD); close(rootFD); close(parentFD)
+            return
+        }
+        guard unlinkat(rootFD, "Desktop", AT_REMOVEDIR) == 0,
+              unlinkat(parentFD, rootName, AT_REMOVEDIR) == 0 else {
+            fputs("CLEANUP_FAILED window-parity isolation=remove-private-root\n", stderr)
+            close(desktopFD); close(rootFD); close(parentFD)
+            return
+        }
+        print("CLEANUP_PASS window-parity private-output-root")
+        close(desktopFD); close(rootFD); close(parentFD)
+    }
+}
+
+@MainActor
 private final class DesktopOutputLedger {
     struct Entry {
         let name: String
-        let url: URL
         let device: dev_t
         let inode: ino_t
         let data: Data
     }
 
-    private let directory = URL.desktopDirectory
-    private let baseline: Set<String>
+    private let isolation: OutputIsolation
     private var owned: [String: Entry] = [:]
 
-    init() throws {
-        let current = try Self.contents(at: URL.desktopDirectory)
-        guard current.isEmpty else {
-            throw RunnerError.desktopBlocked("window-parity expected=empty-desktop actual=\(current.count)-entries")
+    init(isolation: OutputIsolation) throws {
+        self.isolation = isolation
+        guard try contents().isEmpty else {
+            throw RunnerError.desktopBlocked("window-parity expected=empty-private-desktop actual=nonempty")
         }
-        baseline = current
     }
 
     func takeNewPNG(label: String) throws -> Entry {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
         var last = "missing"
         while ProcessInfo.processInfo.systemUptime < deadline {
-            let current = try Self.contents(at: directory)
-            let new = current.subtracting(baseline)
+            let new = try contents()
             last = "new=\(new.sorted())"
             if new.count == 1, let name = new.first,
                name.wholeMatch(of: /^Finepin-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(?:-[0-9]+)?\.png$/) != nil {
-                let url = directory.appendingPathComponent(name)
-                let (device, inode) = try Self.identity(of: url)
-                let data = try Data(contentsOf: url)
-                guard !data.isEmpty else { throw RunnerError.assertionFailed("\(label) expected=nonempty-PNG actual=empty") }
-                let entry = Entry(name: name, url: url, device: device, inode: inode, data: data)
-                print("STEP_OBSERVED name=\(label)-folder file=\(name) bytes=\(data.count)")
+                let entry = try read(name: name)
+                print("STEP_OBSERVED name=\(label)-folder file=\(name) bytes=\(entry.data.count) fd=\(isolation.desktopFD)")
                 return entry
             }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         }
-        throw RunnerError.desktopBlocked("\(label) expected=one-owned-Finepin-PNG actual=\(last)")
+        throw RunnerError.desktopBlocked("\(label) expected=one-owned-private-PNG actual=\(last)")
     }
 
-    func adopt(_ entry: Entry) {
-        owned[entry.name] = entry
-    }
+    func adopt(_ entry: Entry) { owned[entry.name] = entry }
 
     func remove(_ entry: Entry) throws {
-        guard let current = owned[entry.name], current.data == entry.data,
-              try Self.identity(of: current.url) == (current.device, current.inode),
-              try Data(contentsOf: current.url) == current.data else {
-            throw RunnerError.assertionFailed("CLEANUP_FAILED desktop expected=owned-unchanged-file actual=replaced")
+        guard let current = owned[entry.name], current.data == entry.data else {
+            throw RunnerError.assertionFailed("CLEANUP_FAILED private-desktop expected=owned-unchanged-file actual=replaced")
         }
-        try FileManager.default.removeItem(at: current.url)
-        owned.removeValue(forKey: entry.name)
-        guard try Self.contents(at: directory) == baseline else {
-            throw RunnerError.assertionFailed("CLEANUP_FAILED desktop expected=baseline actual=changed")
+        let observed = try read(name: current.name)
+        guard WindowOutputParityCore.matchesOwnedFile(
+            expectedDevice: Int64(current.device), expectedInode: UInt64(current.inode), expectedData: current.data,
+            actualDevice: Int64(observed.device), actualInode: UInt64(observed.inode), actualData: observed.data) else {
+            throw RunnerError.assertionFailed("CLEANUP_FAILED private-desktop expected=owned-unchanged-file actual=replaced")
         }
+        guard unlinkat(isolation.desktopFD, current.name, 0) == 0 else {
+            throw RunnerError.assertionFailed("CLEANUP_FAILED private-desktop expected=unlink-owned-file actual=errno-\(errno)")
+        }
+        owned.removeValue(forKey: current.name)
+        try assertRestored()
     }
 
     func assertRestored() throws {
-        guard owned.isEmpty, try Self.contents(at: directory) == baseline else {
-            throw RunnerError.assertionFailed("CLEANUP_FAILED desktop expected=baseline actual=changed")
+        guard owned.isEmpty, try contents().isEmpty else {
+            throw RunnerError.assertionFailed("CLEANUP_FAILED private-desktop expected=empty actual=changed")
         }
-        print("CLEANUP_PASS desktop-baseline-restored")
+        print("CLEANUP_PASS private-desktop-empty")
     }
 
     func cleanupOwned() {
         for (_, entry) in owned {
-            guard let identity = try? Self.identity(of: entry.url),
-                  identity.0 == entry.device, identity.1 == entry.inode,
-                  (try? Data(contentsOf: entry.url)) == entry.data else { continue }
-            try? FileManager.default.removeItem(at: entry.url)
+            guard let current = try? read(name: entry.name),
+                  WindowOutputParityCore.matchesOwnedFile(
+                    expectedDevice: Int64(entry.device), expectedInode: UInt64(entry.inode), expectedData: entry.data,
+                    actualDevice: Int64(current.device), actualInode: UInt64(current.inode), actualData: current.data) else { continue }
+            _ = unlinkat(isolation.desktopFD, entry.name, 0)
         }
         owned.removeAll()
     }
 
-    private static func contents(at directory: URL) throws -> Set<String> {
-        Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)).subtracting([".DS_Store"])
+    private func contents() throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: isolation.desktop.path)).subtracting([".DS_Store"])
     }
 
-    private static func identity(of url: URL) throws -> (dev_t, ino_t) {
+    private func read(name: String) throws -> Entry {
+        let fd = openat(isolation.desktopFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw RunnerError.assertionFailed("private-desktop expected=open-owned-file actual=errno-\(errno)") }
+        defer { close(fd) }
         var info = stat()
-        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
-            throw RunnerError.assertionFailed("desktop-file expected=single-regular-file actual=unverified")
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
+            throw RunnerError.assertionFailed("private-desktop expected=single-regular-file actual=unverified")
         }
-        return (info.st_dev, info.st_ino)
+        let data = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
+        guard !data.isEmpty else { throw RunnerError.assertionFailed("private-desktop expected=nonempty-PNG actual=empty") }
+        return Entry(name: name, device: info.st_dev, inode: info.st_ino, data: data)
     }
 }

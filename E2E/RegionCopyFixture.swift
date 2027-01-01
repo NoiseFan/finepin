@@ -151,6 +151,16 @@ final class ClipboardFixture {
         if pasteboard.types == [.png] { ownedChangeCount = changeCount }
     }
 
+    func trackCopiedPNG(expectedChangeCount: Int, expectedPNG: Data) throws {
+        guard pasteboard.types == [.png],
+              WindowOutputParityCore.acceptsClipboardGeneration(
+                before: expectedChangeCount - 1, after: changeCount,
+                expected: expectedPNG, actual: pasteboard.data(forType: .png)) else {
+            throw RunnerError.assertionFailed("clipboard expected=verified-copy-generation actual=changed-or-replaced")
+        }
+        ownedChangeCount = expectedChangeCount
+    }
+
     func restore() throws {
         guard let ownedChangeCount else { return }
         self.ownedChangeCount = nil

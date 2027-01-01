@@ -93,6 +93,7 @@ final class RegionCaptureFixture {
 
     static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero, destination: Destination = .quickActions,
                               guardedSavePanel: Bool = false, strictCleanup: Bool = false,
+                              processEnvironment: [String: String] = [:],
                               afterExit: (URL) throws -> Void = { _ in },
                               _ body: (RegionCaptureFixture) throws -> Void) throws {
         try StatusItemMenuE2E.verifySignature(appURL)
@@ -132,6 +133,7 @@ final class RegionCaptureFixture {
         let process = Process()
         process.executableURL = appURL.appendingPathComponent("Contents/MacOS/Finepin")
         process.arguments = ["-AppleLanguages", "(en)", "-capture.destination", destination.rawValue]
+        process.environment = ProcessInfo.processInfo.environment.merging(processEnvironment) { _, new in new }
         var fixture: RegionCaptureFixture?
         var failure: Error?
         do {

@@ -7,28 +7,50 @@ trap 'rm -rf "$scratch"' EXIT
 cat > "$scratch/main.swift" <<'SWIFT'
 import Foundation
 
-let opaque = try WindowOutputPixelSurface(width: 2, height: 1,
-    rgba: [255, 0, 0, 255, 0, 255, 0, 255])
-try WindowOutputParityCore.compare([opaque, opaque])
-let mismatch = try WindowOutputPixelSurface(width: 2, height: 1,
-    rgba: [255, 0, 0, 255, 0, 0, 255, 255])
 do {
-    try WindowOutputParityCore.compare([opaque, mismatch])
-    throw NSError(domain: "expected-failure", code: 1)
-} catch let error as WindowOutputParityError {
-    guard case .pixelMismatch = error else { throw error }
-    print("NEGATIVE_PASS pixel-mismatch")
+    let opaque = try WindowOutputPixelSurface(width: 2, height: 1,
+        rgba: [255, 0, 0, 255, 0, 255, 0, 255])
+    try WindowOutputParityCore.compare([opaque, opaque])
+    let mismatch = try WindowOutputPixelSurface(width: 2, height: 1,
+        rgba: [255, 0, 0, 255, 0, 0, 255, 255])
+    do {
+        try WindowOutputParityCore.compare([opaque, mismatch])
+        throw NSError(domain: "expected-failure", code: 1)
+    } catch let error as WindowOutputParityError {
+        guard case .pixelMismatch = error else { throw error }
+        print("NEGATIVE_PASS pixel-mismatch")
+    }
+    let translucent = try WindowOutputPixelSurface(width: 1, height: 1,
+        rgba: [255, 255, 255, 254])
+    do {
+        try WindowOutputParityCore.compare([opaque, translucent])
+        throw NSError(domain: "expected-failure", code: 2)
+    } catch let error as WindowOutputParityError {
+        guard case .nonOpaque = error else { throw error }
+        print("NEGATIVE_PASS alpha")
+    }
+    let png = Data([1, 2, 3])
+    guard WindowOutputParityCore.acceptsClipboardGeneration(before: 7, after: 8, expected: png, actual: png) else {
+        throw NSError(domain: "clipboard-positive", code: 3)
+    }
+    guard !WindowOutputParityCore.acceptsClipboardGeneration(before: 7, after: 9, expected: png, actual: png),
+          !WindowOutputParityCore.acceptsClipboardGeneration(before: 7, after: 8, expected: png, actual: Data([9])) else {
+        throw NSError(domain: "clipboard-negative", code: 4)
+    }
+    guard WindowOutputParityCore.matchesOwnedFile(expectedDevice: 1, expectedInode: 2, expectedData: png,
+                                                  actualDevice: 1, actualInode: 2, actualData: png),
+          !WindowOutputParityCore.matchesOwnedFile(expectedDevice: 1, expectedInode: 2, expectedData: png,
+                                                   actualDevice: 1, actualInode: 3, actualData: png),
+          !WindowOutputParityCore.matchesOwnedFile(expectedDevice: 1, expectedInode: 2, expectedData: png,
+                                                   actualDevice: 1, actualInode: 2, actualData: Data([9])) else {
+        throw NSError(domain: "ownership-negative", code: 5)
+    }
+    print("NEGATIVE_PASS clipboard-generation-and-ownership")
+    print("POSITIVE_PASS equal-opaque-surfaces")
+} catch {
+    fputs("PURE_CHECK_FAILED \(error)\n", stderr)
+    exit(1)
 }
-let translucent = try WindowOutputPixelSurface(width: 1, height: 1,
-    rgba: [255, 255, 255, 254])
-do {
-    try WindowOutputParityCore.compare([opaque, translucent])
-    throw NSError(domain: "expected-failure", code: 2)
-} catch let error as WindowOutputParityError {
-    guard case .nonOpaque = error else { throw error }
-    print("NEGATIVE_PASS alpha")
-}
-print("POSITIVE_PASS equal-opaque-surfaces")
 SWIFT
 xcrun swiftc -swift-version 6 "$project_dir/E2E/WindowOutputParityCore.swift" "$scratch/main.swift" -o "$scratch/check"
 "$scratch/check"
