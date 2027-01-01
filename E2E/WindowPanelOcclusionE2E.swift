@@ -75,7 +75,11 @@ enum WindowPanelOcclusionE2E {
                 _ = try requireOriginalOverlay(fixture)
                 try verifyPanelStack(fixture, overlayID: overlayID, panel: panel,
                                      at: panelPoint, below: scene.front, screen: screen)
-                try click(at: blockedQuartz, known: &last)
+                try click(at: blockedQuartz, known: &last) {
+                    _ = try requireOriginalOverlay(fixture)
+                    try verifyPanelStack(fixture, overlayID: overlayID, panel: panel,
+                                         at: panelPoint, below: scene.front, screen: screen)
+                }
                 try assertWaiting(fixture, expectedOverlay: originalOverlay, step: "A-panel-over-window")
                 let afterImage = try PanelOverlayStrip.capture(panelStrip, fixture: fixture,
                                                                overlay: originalOverlay, id: overlayID,
@@ -145,7 +149,11 @@ enum WindowPanelOcclusionE2E {
                 _ = try requireOriginalOverlay(fixture)
                 try verifyPanelStack(fixture, overlayID: overlayID, panel: panel,
                                      at: desktop.appKit, below: nil, screen: screen)
-                try click(at: desktop.quartz, known: &last)
+                try click(at: desktop.quartz, known: &last) {
+                    _ = try requireOriginalOverlay(fixture)
+                    try verifyPanelStack(fixture, overlayID: overlayID, panel: panel,
+                                         at: desktop.appKit, below: nil, screen: screen)
+                }
                 try assertWaiting(fixture, expectedOverlay: originalOverlay, step: "C-panel-over-desktop")
                 let afterImage = try PanelOverlayStrip.capture(panelStrip, fixture: fixture,
                                                                overlay: originalOverlay, id: overlayID,
@@ -259,12 +267,11 @@ enum WindowPanelOcclusionE2E {
                 throw RunnerError.assertionFailed("window-panel-occlusion expected=overlay-panel-target-stack actual=\(lower)")
             }
         } else {
-            guard lower == 0 else {
-                throw RunnerError.assertionFailed("window-panel-occlusion expected=panel-over-bare-desktop actual=\(lower)")
-            }
             let quartzPoint = CGPoint(x: point.x, y: screen.frame.maxY - point.y)
-            let records = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                     kCGNullWindowID) as? [[String: Any]] ?? []
+            guard let records = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                           kCGNullWindowID) as? [[String: Any]] else {
+                throw RunnerError.desktopBlocked("window-panel-occlusion expected=desktop-window-enumeration")
+            }
             for record in records {
                 guard (record[kCGWindowLayer as String] as? Int ?? 0) == 0,
                       let bounds = record[kCGWindowBounds as String] as? NSDictionary,
@@ -335,7 +342,7 @@ enum WindowPanelOcclusionE2E {
             let nodes = try windows.flatMap { try axSummary($0, fixture: fixture) }
             let canvasCount = nodes.filter { $0.role == kAXImageRole as String
                 && $0.label == "Window screenshot canvas" }.count
-            let sizeFields = nodes.filter { ["selection.width", "selection.height", "selection.lock", "selection.fixed"].contains($0.identifier) }
+            let sizeFields = nodes.filter { ["selection.width", "selection.height", "selection.lock", "scroll"].contains($0.identifier) }
             last = "windows=\(windows.count) same=\(same) ids=\(ids.sorted())"
             if same && canvasCount == 1 && sizeFields.isEmpty
                 && (ids.contains("output.saveAs") || ids.contains("output.copy")) {
@@ -360,7 +367,9 @@ enum WindowPanelOcclusionE2E {
                     var sizeRaw: CFTypeRef?
                     guard AXUIElementCopyAttributeValue(cancel, kAXPositionAttribute as CFString, &positionRaw) == .success,
                           AXUIElementCopyAttributeValue(cancel, kAXSizeAttribute as CFString, &sizeRaw) == .success,
-                          let positionRaw, let sizeRaw else {
+                          let positionRaw, let sizeRaw,
+                          CFGetTypeID(positionRaw) == AXValueGetTypeID(),
+                          CFGetTypeID(sizeRaw) == AXValueGetTypeID() else {
                         throw RunnerError.assertionFailed("\(step) expected=cancel-button-frame")
                     }
                     var position = CGPoint.zero
@@ -399,7 +408,7 @@ enum WindowPanelOcclusionE2E {
         }
         var raw: CFTypeRef?
         let childCode = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &raw)
-        if childCode == .noValue { return result }
+        if childCode == .noValue || childCode == .attributeUnsupported { return result }
         guard childCode == .success, let children = raw as? [AXUIElement] else {
             throw RunnerError.desktopBlocked("AX children read failed code=\(childCode.rawValue)")
         }
@@ -417,7 +426,7 @@ enum WindowPanelOcclusionE2E {
         }
         var raw: CFTypeRef?
         let childCode = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &raw)
-        if childCode == .noValue { return nil }
+        if childCode == .noValue || childCode == .attributeUnsupported { return nil }
         guard childCode == .success, let children = raw as? [AXUIElement] else {
             throw RunnerError.desktopBlocked("AX children read failed code=\(childCode.rawValue)")
         }
@@ -444,7 +453,7 @@ enum WindowPanelOcclusionE2E {
                                  role: try fixture.attribute(element, kAXRoleAttribute, optional: true) as? String)]
         var raw: CFTypeRef?
         let childCode = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &raw)
-        if childCode == .noValue { return result }
+        if childCode == .noValue || childCode == .attributeUnsupported { return result }
         guard childCode == .success, let children = raw as? [AXUIElement] else {
             throw RunnerError.desktopBlocked("AX children read failed code=\(childCode.rawValue)")
         }
@@ -495,7 +504,8 @@ enum WindowPanelOcclusionE2E {
         known = point
     }
 
-    private static func click(at point: CGPoint, known: inout CGPoint) throws {
+    private static func click(at point: CGPoint, known: inout CGPoint,
+                              afterObserve: () throws -> Void) throws {
         guard WindowRecoveryInput.idle(at: known), CGEvent(source: nil)?.location == known else {
             throw RunnerError.desktopBlocked("window-panel-occlusion expected=known-pointer-before-click")
         }
@@ -503,6 +513,7 @@ enum WindowPanelOcclusionE2E {
         guard before.valid(original: point), WindowRecoveryInput.idle(at: point) else {
             throw RunnerError.desktopBlocked("window-panel-occlusion expected=dual-source-idle-before-click")
         }
+        try afterObserve()
         guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
                                  mouseCursorPosition: point, mouseButton: .left),
               let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
@@ -529,13 +540,21 @@ enum WindowPanelOcclusionE2E {
         guard hidDown == 1, hidUp == 1, combinedDown == 1, combinedUp == 1 else {
             throw RunnerError.desktopBlocked("window-panel-occlusion expected=one-down-one-up actual=hid:\(hidDown),\(hidUp) combined:\(combinedDown),\(combinedUp)")
         }
+        let eventCount = after.second.hid.activity.indices.filter { $0 != 4 && $0 != 5 }
+        guard eventCount.allSatisfy({ index in
+            after.second.hid.activity[index] &- before.first.hid.activity[index] == 0
+                && after.second.combined.activity[index] &- before.first.combined.activity[index] == 0
+        }) else {
+            throw RunnerError.desktopBlocked("window-panel-occlusion expected=no-unrelated-event-increment")
+        }
         known = point
         print("EVIDENCE INPUT point=\(point) delivered=true hidDown=1 hidUp=1 combinedDown=1 combinedUp=1 buttons=0")
     }
 
     private static func requireNoOutline(_ image: CGImage, label: String) throws {
         guard let report = PanelOcclusionPixelEvidence.inspect(image), report.opaquePixels > 0,
-              report.nonBlackPixels > 0,
+              report.nonOpaquePixels == 0,
+              report.nonBlackPixels * 10 >= report.opaquePixels,
               report.yellowPixels == 0, report.greenPixels == 0 else {
             throw RunnerError.assertionFailed("\(label) expected=no-visible-outline actual=\(String(describing: PanelOcclusionPixelEvidence.inspect(image)))")
         }
@@ -544,8 +563,9 @@ enum WindowPanelOcclusionE2E {
     }
 
     private static func requireYellowOutline(_ image: CGImage, label: String) throws {
-        guard let report = PanelOcclusionPixelEvidence.inspect(image), report.yellowPixels >= 4,
-              report.yellowDashColumns > 0 else {
+        guard let report = PanelOcclusionPixelEvidence.inspect(image), report.nonOpaquePixels == 0,
+              report.yellowPixels >= 4, report.yellowDashColumns >= 2,
+              report.yellowAlternatingColumns >= 2 else {
             throw RunnerError.assertionFailed("\(label) expected=yellow-hover-outline actual=\(String(describing: PanelOcclusionPixelEvidence.inspect(image)))")
         }
         print("PIXEL_PASS name=\(label) yellow=\(report.yellowPixels)")
