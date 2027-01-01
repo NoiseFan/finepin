@@ -18,6 +18,9 @@
 "capture.window.failure.message" = "Finepin 无法截取所选窗口。点击“好”后可重新选择。";
 "capture.window.failure.dismiss" = "好";
 "capture.window.canvas" = "窗口截图画布";
+"editor.saveAs" = "另存为";
+"editor.save" = "保存到文件夹";
+"editor.width" = "线宽";
 "editor.title" = "Finepin 编辑器";
 "editor.canvas" = "截图画布";
 "editor.output.failure" = "编辑内容已保留。你可以重试或继续编辑。";

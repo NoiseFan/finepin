@@ -87,3 +87,74 @@ public enum ShotToolbarLayout {
         return CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
 }
+
+/// Content coordinates include the transparent native title bar. Wrapping
+/// depends only on window width so changing tools never moves the image.
+struct ScreenshotEditorLayout {
+    static let tools: [ShotToolbarTool] = [
+        .rectangle, .circle, .line, .arrow, .highlighter, .pen, .mosaic, .text, .number, .regionHighlight
+    ]
+    static let outputs: [(ShotToolbarOutput, CGFloat)] = [(.saveAs, 72), (.save, 112), (.copy, 56)]
+    static let toolsWidth = CGFloat(tools.count) * 34 - 2
+    static let historyWidth: CGFloat = 68
+    static let outputWidth = outputs.reduce(CGFloat.zero) { $0 + $1.1 + 8 } - 8
+
+    let title: CGRect
+    let toolbar: CGRect
+    let styles: CGRect
+    let history: CGRect
+    let canvas: CGRect
+    let footer: CGRect
+
+    static func initialSize(in area: CGSize) -> CGSize {
+        CGSize(width: min(1000, max(420, floor(area.width * 0.9))),
+               height: min(750, max(240, floor(area.height * 0.85))))
+    }
+
+    init(size: CGSize) {
+        let right = size.width - 16
+        let top = size.height - 32
+        title = CGRect(x: 88, y: top, width: right - 88, height: 32)
+        toolbar = CGRect(x: 16, y: top - 40, width: Self.toolsWidth, height: 32)
+        let historyX = right - Self.historyWidth
+        // The widest row includes eight presets, a custom color and a slider.
+        let wrap = historyX - toolbar.maxX < 12 + 360 + 12
+        let rowY = toolbar.minY - (wrap ? 40 : 0)
+        let styleX = wrap ? 16 : toolbar.maxX + 12
+        let historyY = historyX >= toolbar.maxX + 12 ? toolbar.minY : rowY
+        history = CGRect(x: historyX, y: historyY, width: Self.historyWidth, height: 32)
+        let styleEnd = historyY == rowY ? historyX - 12 : right
+        styles = CGRect(x: styleX, y: rowY, width: min(360, styleEnd - styleX), height: 32)
+        canvas = CGRect(x: 0, y: 40, width: size.width, height: rowY - 48)
+        footer = CGRect(x: right - Self.outputWidth, y: 8, width: Self.outputWidth, height: 24)
+    }
+}
+
+/// Text and mosaic keep a fixed readout while the slider is tracking.
+/// Reserve the widest value up front so dragging cannot move the thumb's track.
+struct EditorSizeRow {
+    let swatches: [CGRect]
+    let title: CGRect
+    let slider: CGRect
+    let value: CGRect
+
+    init(width: CGFloat, colorCount: Int, titleWidth: CGFloat) {
+        let label = ceil(titleWidth)
+        let readout: CGFloat = 46
+        let gap: CGFloat = 6
+        let singleRow = CGFloat(colorCount) * 21 + 8
+        let wrap = width - singleRow - label - readout - 2 * gap < 56
+        swatches = (0..<colorCount).map { index in
+            if wrap {
+                if index == 8 { return CGRect(x: 76, y: 8.5, width: 15, height: 15) }
+                return CGRect(x: (index % 4) * 19, y: (index / 4) * 17, width: 15, height: 15)
+            }
+            return CGRect(x: CGFloat(index) * 21, y: 7.5, width: 17, height: 17)
+        }
+        let start = colorCount == 0 ? 0 : (wrap ? (colorCount > 8 ? 103 : 84) : singleRow)
+        title = CGRect(x: start, y: 7, width: label, height: 18)
+        let track = title.maxX + gap
+        slider = CGRect(x: track, y: 4, width: min(100, max(0, width - track - gap - readout)), height: 24)
+        value = CGRect(x: slider.maxX + gap, y: 8, width: readout, height: 16)
+    }
+}

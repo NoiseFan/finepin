@@ -7,6 +7,7 @@ final class ShotToolbar: NSView {
         case all(allowsScrolling: Bool)
         case regionActions, scrollActions
         case editorActions, pinEditor, pinOutputs
+        case editorTools, editorHistory, editorExports
     }
 
     private enum RegionColor {
@@ -16,6 +17,7 @@ final class ShotToolbar: NSView {
         static let cancel = NSColor(srgbRed: 1, green: 92 / 255, blue: 103 / 255, alpha: 1)
     }
 
+    private let contents: Contents
     private let isRegion: Bool
     private var metrics: ShotToolbarLayout.Metrics { isRegion ? ShotToolbarLayout.region : ShotToolbarLayout.standard }
     private let performAction: (ShotToolbarAction) -> Void
@@ -26,6 +28,7 @@ final class ShotToolbar: NSView {
     private(set) var state = ShotToolbarState()
 
     init(contents: Contents, regionScroll: Bool = false, perform: @escaping (ShotToolbarAction) -> Void) {
+        self.contents = contents
         self.performAction = perform
         isRegion = contents == .regionActions
         super.init(frame: .zero)
@@ -40,6 +43,12 @@ final class ShotToolbar: NSView {
             layer?.shadowOpacity = 0.3
             layer?.shadowRadius = 10
             layer?.shadowOffset = CGSize(width: 0, height: -5)
+        } else if contents == .editorTools || contents == .editorHistory || contents == .editorExports {
+            layer?.borderWidth = 0
+            if contents == .editorTools {
+                layer?.backgroundColor = NSColor(srgbRed: 45 / 255, green: 48 / 255, blue: 46 / 255, alpha: 1).cgColor
+                layer?.cornerRadius = 4
+            }
         } else {
             layer?.backgroundColor = NSColor(srgbRed: 41 / 255, green: 45 / 255, blue: 52 / 255, alpha: 1).cgColor
             layer?.borderColor = NSColor.white.withAlphaComponent(0.13).cgColor
@@ -78,6 +87,34 @@ final class ShotToolbar: NSView {
             addButton(.output(.save), key: "scroll.save", table: "ScrollCapture",
                       icon: ShotIcons.load(output: .save), symbol: "folder")
             addCopyButton()
+        case .editorTools:
+            for tool in ScreenshotEditorLayout.tools { addTool(tool) }
+        case .editorHistory:
+            addHistoryButtons()
+        case .editorExports:
+            for (output, _) in ScreenshotEditorLayout.outputs {
+                let title: String
+                switch output {
+                case .saveAs: title = String(localized: "editor.saveAs")
+                case .save: title = String(localized: "editor.save")
+                case .copy: title = String(localized: "toolbar.copy")
+                case .editor: continue
+                }
+                let action = ShotToolbarAction.output(output)
+                let button = ShotToolbarButton(title: title, target: self, action: #selector(buttonPressed(_:)))
+                button.isBordered = false
+                let ink = NSColor(srgbRed: 218 / 255, green: 219 / 255, blue: 217 / 255, alpha: 1)
+                button.attributedTitle = NSAttributedString(string: title, attributes: [
+                    .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                    .foregroundColor: output == .copy ? NSColor.white : ink
+                ])
+                button.identifier = NSUserInterfaceItemIdentifier(action.identifier)
+                button.setAccessibilityIdentifier(action.identifier)
+                button.setAccessibilityLabel(title)
+                addAction(action, to: button)
+                buttons[action] = button
+                addSubview(button)
+            }
         case .editorActions, .pinEditor:
             addTool(.rectangle)
             addTool(.circle)
@@ -102,6 +139,17 @@ final class ShotToolbar: NSView {
         case .pinOutputs:
             addOutputButtons()
         }
+        if contents == .editorExports || contents == .editorHistory {
+            for (action, button) in buttons {
+                button.wantsLayer = true
+                button.layer?.cornerRadius = 4
+                let surface = action == .output(.copy)
+                    ? NSColor(srgbRed: 0, green: 107 / 255, blue: 1, alpha: 1)
+                    : NSColor(srgbRed: 42 / 255, green: 43 / 255, blue: 42 / 255, alpha: 1)
+                button.layer?.backgroundColor = surface.cgColor
+                (button.cell as? NSButtonCell)?.imageDimsWhenDisabled = false
+            }
+        }
         update(state: state)
     }
 
@@ -113,6 +161,12 @@ final class ShotToolbar: NSView {
     override func mouseUp(with event: NSEvent) {}
 
     var preferredSize: CGSize {
+        switch contents {
+        case .editorTools: return CGSize(width: ScreenshotEditorLayout.toolsWidth, height: 32)
+        case .editorHistory: return CGSize(width: ScreenshotEditorLayout.historyWidth, height: 32)
+        case .editorExports: return CGSize(width: ScreenshotEditorLayout.outputWidth, height: 24)
+        default: break
+        }
         let count = toolButtons.count + buttons.count - (buttons[.scroll]?.isHidden == true ? 1 : 0)
         return metrics.size(buttonCount: count, dividerCount: dividers.count)
     }
@@ -157,7 +211,7 @@ final class ShotToolbar: NSView {
         self.state = state
         for (tool, button) in toolButtons {
             let selected = tool == state.selectedTool
-            if isRegion {
+            if isRegion || contents == .editorTools {
                 button.contentTintColor = selected ? RegionColor.selected : RegionColor.normal
             } else {
                 button.contentTintColor = selected ? .controlAccentColor : .white.withAlphaComponent(0.9)
@@ -176,6 +230,11 @@ final class ShotToolbar: NSView {
             }
         }
         for output in ShotToolbarOutput.allCases { buttons[.output(output)]?.isEnabled = state.canOutput }
+        if contents == .editorExports || contents == .editorHistory {
+            for button in buttons.values {
+                button.alphaValue = button.isEnabled ? 1 : 0.45
+            }
+        }
         if isRegion {
             for (action, button) in buttons {
                 let tint = action == .cancel ? RegionColor.cancel : RegionColor.normal
@@ -186,6 +245,22 @@ final class ShotToolbar: NSView {
 
     override func layout() {
         super.layout()
+        switch contents {
+        case .editorTools, .editorHistory:
+            let stride: CGFloat = contents == .editorTools ? 34 : 36
+            for (index, button) in subviews.enumerated() {
+                button.frame = CGRect(x: CGFloat(index) * stride, y: 0, width: 32, height: 32)
+            }
+            return
+        case .editorExports:
+            var x: CGFloat = 0
+            for (output, width) in ScreenshotEditorLayout.outputs {
+                buttons[.output(output)]?.frame = CGRect(x: x, y: 0, width: width, height: 24)
+                x += width + 8
+            }
+            return
+        default: break
+        }
         let metrics = self.metrics
         var x = metrics.inset
         for view in subviews where !view.isHidden {

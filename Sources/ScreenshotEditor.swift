@@ -8,8 +8,11 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     private let clipboard: NSPasteboard
     private let canvas = EditorCanvas()
     private let repin: ((EditorDocument) -> Bool)?
-    private lazy var outputs = ShotToolbar(contents: .pinOutputs) { [weak self] in self?.perform($0) }
-    private lazy var toolbar = ShotToolbar(contents: repin == nil ? .editorActions : .pinEditor) { [weak self] action in
+    private lazy var outputs = ShotToolbar(contents: repin == nil ? .editorExports : .pinOutputs) { [weak self] in
+        self?.perform($0)
+    }
+    private lazy var history = ShotToolbar(contents: .editorHistory) { [weak self] in self?.perform($0) }
+    private lazy var toolbar = ShotToolbar(contents: repin == nil ? .editorTools : .pinEditor) { [weak self] action in
         self?.perform(action)
     }
     private lazy var styles = ShapeStyleControls(compact: false) { [weak self] in self?.canvas.setStyle($0) }
@@ -30,11 +33,17 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         self.directory = directory
         self.clipboard = clipboard
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 960, height: 720)
-        let width = min(max(CGFloat(source.crop.width) + 40, 560), max(420, area.width * 0.9))
-        let height = min(max(CGFloat(source.crop.height) + 144, 420), area.height * 0.85)
-        let frame = CGRect(x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height)
-        window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                          backing: .buffered, defer: false)
+        var mask: NSWindow.StyleMask = [.titled, .closable, .resizable, .miniaturizable]
+        let size: CGSize
+        if repin == nil {
+            mask.insert(.fullSizeContentView)
+            size = ScreenshotEditorLayout.initialSize(in: area.size)
+        } else {
+            size = CGSize(width: min(max(CGFloat(source.crop.width) + 40, 560), max(420, area.width * 0.9)),
+                          height: min(max(CGFloat(source.crop.height) + 144, 420), area.height * 0.85))
+        }
+        let frame = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
+        window = NSWindow(contentRect: frame, styleMask: mask, backing: .buffered, defer: false)
         super.init()
         window.delegate = self
         window.identifier = NSUserInterfaceItemIdentifier("screenshot.editor")
@@ -49,10 +58,27 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         canvas.setAccessibilityLabel(String(localized: "editor.canvas"))
         canvas.onAction = { [weak self] in self?.perform($0) }
         canvas.onChange = { [weak self] in self?.updateToolbar() }
-        let content = window.contentView!
-        let footer = repin == nil ? toolbar : outputs
         let viewport = LongImageScrollView.container(for: canvas, source: source, enabled: longImage)
-        for view in [viewport, toolbar, styles] + (repin == nil ? [] : [outputs]) {
+        if repin == nil {
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
+            window.titleVisibility = .hidden
+            window.setAccessibilityTitle(window.title)
+            window.standardWindowButton(.closeButton)?.setAccessibilityIdentifier("cancel")
+            window.backgroundColor = NSColor(srgbRed: 29 / 255, green: 31 / 255, blue: 30 / 255, alpha: 1)
+            canvas.canvasBackground = NSColor(srgbRed: 36 / 255, green: 38 / 255, blue: 37 / 255, alpha: 1)
+            styles.useEditorRow()
+            window.contentView = ScreenshotEditorContent(size: size, title: window.title, viewport: viewport,
+                                                         tools: toolbar, styles: styles, history: history, outputs: outputs)
+        } else {
+            installPinEditor(viewport)
+        }
+    }
+
+    private func installPinEditor(_ viewport: NSView) {
+        let content = window.contentView!
+        for view in [viewport, toolbar, styles, outputs] {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -60,21 +86,17 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
         NSLayoutConstraint.activate([
             viewport.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             viewport.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            viewport.topAnchor.constraint(equalTo: repin == nil ? content.topAnchor : toolbar.bottomAnchor),
+            viewport.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             viewport.bottomAnchor.constraint(equalTo: styles.topAnchor, constant: -10),
             styles.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            styles.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+            styles.bottomAnchor.constraint(equalTo: outputs.topAnchor, constant: -8),
             toolbar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
+            outputs.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
+            toolbar.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+            outputs.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            outputs.widthAnchor.constraint(equalToConstant: outputs.preferredSize.width),
+            outputs.heightAnchor.constraint(equalToConstant: outputs.preferredSize.height)
         ])
-        if repin != nil {
-            NSLayoutConstraint.activate([
-                toolbar.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
-                outputs.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-                outputs.widthAnchor.constraint(equalToConstant: outputs.preferredSize.width),
-                outputs.heightAnchor.constraint(equalToConstant: outputs.preferredSize.height)
-            ])
-        }
     }
 
     func bringForward() {
@@ -153,7 +175,8 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
                                                canUndo: !composing && (canvas.dirtyText || document.canUndo),
                                                canRedo: !composing && !canvas.dirtyText && document.canRedo,
                                                canOutput: !canvas.drawing && !composing))
-        if repin != nil { outputs.update(state: toolbar.state) }
+        if repin == nil { history.update(state: toolbar.state) }
+        outputs.update(state: toolbar.state)
     }
 
     private func perform(_ action: ShotToolbarAction) {
@@ -255,5 +278,46 @@ final class ScreenshotEditor: NSObject, NSWindowDelegate {
     func discard() {
         onClose = nil
         window.close()
+    }
+}
+
+@MainActor
+private final class ScreenshotEditorContent: NSView {
+    private let caption: NSTextField
+    private let viewport: NSView
+    private let tools: ShotToolbar
+    private let styles: ShapeStyleControls
+    private let history: ShotToolbar
+    private let outputs: ShotToolbar
+
+    init(size: CGSize, title: String, viewport: NSView, tools: ShotToolbar,
+         styles: ShapeStyleControls, history: ShotToolbar, outputs: ShotToolbar) {
+        caption = NSTextField(labelWithString: title)
+        self.viewport = viewport
+        self.tools = tools
+        self.styles = styles
+        self.history = history
+        self.outputs = outputs
+        super.init(frame: CGRect(origin: .zero, size: size))
+        caption.font = .systemFont(ofSize: 12, weight: .semibold)
+        caption.textColor = NSColor(srgbRed: 152 / 255, green: 154 / 255, blue: 153 / 255, alpha: 1)
+        caption.lineBreakMode = .byTruncatingTail
+        caption.setAccessibilityElement(false)
+        for view in [caption, tools, styles, history, viewport, outputs] { addSubview(view) }
+        needsLayout = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let frames = ScreenshotEditorLayout(size: bounds.size)
+        let height = caption.intrinsicContentSize.height
+        caption.frame = frames.title.insetBy(dx: 0, dy: (frames.title.height - height) / 2)
+        tools.frame = frames.toolbar
+        styles.frame = frames.styles
+        history.frame = frames.history
+        viewport.frame = frames.canvas
+        outputs.frame = frames.footer
     }
 }

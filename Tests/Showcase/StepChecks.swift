@@ -159,7 +159,7 @@ extension RestoreSelectionSmoke {
         try send(6, to: canvas, flags: .command)
         try check(canvas.document?.markup.selectedStep?.step?.comment == "First ")
         let editorView = try require(canvas.window?.contentView, "editor root")
-        let bar = try require(editorView.subviews.compactMap { $0 as? ShotToolbar }.first, "editor bar")
+        let bar = try require(editorView.subviews.compactMap { $0 as? ShotToolbar }.last, "editor outputs")
         try button("output.copy", in: bar).performClick(nil)
         let png = try require(board.data(forType: .png), "editor PNG")
         let result = try require(NSBitmapImageRep(data: png), "output image")
@@ -285,29 +285,31 @@ extension RestoreSelectionSmoke {
             let canvas = editor.stepCanvas
             let content = try require(canvas.window?.contentView, "direct editor")
             content.layoutSubtreeIfNeeded()
-            let bar = try require(content.subviews.compactMap { $0 as? ShotToolbar }.first, "editor controls")
+            let groups = content.subviews.compactMap { $0 as? ShotToolbar }
+            try check(groups.count == 3, "editor tools, history and exports")
+            let bar = groups[0], history = groups[1], outputs = groups[2]
             try button("tool.number", in: bar).performClick(nil)
             try compose(canvas)
             try check(bar.state.nextStep == 4 && !bar.state.canRedo)
             let previous = try filenames()
             if consumer == "output.saveAs" {
                 let count = RestoreSavePanel.cancellations
-                try button(consumer, in: bar).performClick(nil)
+                try button(consumer, in: outputs).performClick(nil)
                 try check(try filenames() == previous)
                 try check(RestoreSavePanel.cancellations == count + 1 && canvas.window?.firstResponder === canvas)
                 try check(canvas.textInput == nil && canvas.document?.outputPNG() == expected)
                 let priorFailures = failures
-                try button("output.save", in: bar).performClick(nil)
+                try button("output.save", in: outputs).performClick(nil)
                 try check(failures == priorFailures + 1 && canvas.document?.outputPNG() == expected)
                 try check(try Data(contentsOf: rejected) == Data([27]))
-                try button("undo", in: bar).performClick(nil)
+                try button("undo", in: history).performClick(nil)
                 try check(canvas.document?.outputPNG() != expected)
-                try button("redo", in: bar).performClick(nil)
+                try button("redo", in: history).performClick(nil)
                 try check(canvas.document?.outputPNG() == expected)
                 RestoreSavePanel.destination = destination
             }
             let count = board.changeCount
-            try button(consumer, in: bar).performClick(nil)
+            try button(consumer, in: outputs).performClick(nil)
             if consumer == "output.copy" {
                 try check(board.changeCount > count && board.data(forType: .png) == expected)
             } else {

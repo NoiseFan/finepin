@@ -3,6 +3,8 @@ import AppKit
 @MainActor
 final class ShapeStyleControls: NSView {
     private let compact: Bool
+    private var editorRow = false
+    private var showingValue = false
     private let change: (ShapeStyle) -> Void
     private let sizeTitle = NSTextField(labelWithString: String(localized: "toolbar.fontSize"))
     private let widthLabel = NSTextField(labelWithString: "")
@@ -119,6 +121,65 @@ final class ShapeStyleControls: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {}
+
+    /// Use the same native slider, color actions and accessibility values
+    /// as the pin editor, without the floating panel surrounding them.
+    func useEditorRow() {
+        editorRow = true
+        layer?.backgroundColor = nil
+        layer?.borderWidth = 0
+        sizeTitle.font = .systemFont(ofSize: 14, weight: .medium)
+        sizeTitle.textColor = NSColor(srgbRed: 216 / 255, green: 218 / 255, blue: 217 / 255, alpha: 1)
+        sizeTitle.alignment = .left
+        widthLabel.alignment = .left
+        slider.tracking = { [weak self] in self?.trackEditorSlider($0) }
+        for swatch in swatches { swatch.editorRow = true }
+        sizeTitle.stringValue = String(localized: "editor.width")
+        layoutEditorRow()
+    }
+
+    override func layout() {
+        super.layout()
+        if editorRow { layoutEditorRow() }
+    }
+
+    func trackEditorSlider(_ active: Bool) {
+        showingValue = active
+        tracking?(active)
+        layoutEditorRow()
+    }
+
+    private func layoutEditorRow() {
+        if textMode || mosaicMode {
+            let colors: [NSView] = (swatches + [currentColor]).filter { !$0.isHidden }
+            let row = EditorSizeRow(width: bounds.width, colorCount: colors.count,
+                                    titleWidth: sizeTitle.intrinsicContentSize.width)
+            for (view, frame) in zip(colors, row.swatches) { view.frame = frame }
+            sizeTitle.isHidden = false
+            widthLabel.isHidden = false
+            sizeTitle.frame = row.title
+            slider.frame = row.slider
+            widthLabel.frame = row.value
+            return
+        }
+        var x: CGFloat = 0
+        for swatch in swatches where !swatch.isHidden {
+            swatch.frame = CGRect(x: x, y: 7.5, width: 17, height: 17)
+            x += 21
+        }
+        if !currentColor.isHidden {
+            currentColor.frame = CGRect(x: x, y: 7.5, width: 17, height: 17)
+            x += 21
+        }
+        if x > 0 { x += 8 }
+        sizeTitle.isHidden = stepNumber != nil || showingValue
+        widthLabel.isHidden = stepNumber != nil || !showingValue
+        let labelWidth = max(41, ceil(sizeTitle.intrinsicContentSize.width))
+        sizeTitle.frame = CGRect(x: x, y: 7, width: labelWidth, height: 18)
+        widthLabel.frame = CGRect(x: max(0, x - 4), y: 8, width: labelWidth + 14, height: 16)
+        x += labelWidth + 12
+        slider.frame = CGRect(x: x, y: 4, width: max(0, min(100, bounds.width - x)), height: 24)
+    }
 
     // Host coordinates are unflipped. The 6 pt pointer is outside the capsule.
     func placeCompact(beside toolbar: CGRect, anchorX: CGFloat, in visible: CGRect, preferAbove: Bool = false) {
@@ -246,25 +307,27 @@ final class ShapeStyleControls: NSView {
         dial.textMode = textMode
         let minimum = tool == .highlighter ? FreehandGeometry.Kind.highlighter.minimumWidth : (highlightMode ? 0 : 1)
         dial.range = mosaicMode ? MosaicSource.sizes : (textMode ? 8...144 : minimum...9999)
-        sizeTitle.isHidden = !textMode && !mosaicMode
-        sizeTitle.frame = mosaicMode ? NSRect(x: 8, y: 9, width: 90, height: 18) : NSRect(x: 185, y: 9, width: 54, height: 18)
-        slider.frame = textMode ? NSRect(x: 234, y: 6, width: 55, height: 22) : NSRect(x: 244, y: 6, width: 80, height: 22)
-        widthLabel.frame = textMode ? NSRect(x: 281, y: 9, width: 46, height: 18) : NSRect(x: 185, y: 9, width: 53, height: 18)
         dial.help = textMode ? String(localized: "toolbar.fontSize.drag") : String(localized: "shape.width.drag")
-        if mosaicMode {
-            slider.frame = NSRect(x: 100, y: 6, width: 103, height: 22)
-            widthLabel.frame = NSRect(x: 204, y: 9, width: 46, height: 18)
-            dial.help = String(localized: "mosaic.size.drag")
-        }
-        if !compact && !currentColor.isHidden {
-            currentColor.frame = CGRect(x: 185, y: 9, width: 16, height: 16)
-            for view in [sizeTitle, widthLabel, slider] {
-                view.frame.origin.x += extraWidth
+        if mosaicMode { dial.help = String(localized: "mosaic.size.drag") }
+        if !editorRow {
+            sizeTitle.isHidden = !textMode && !mosaicMode
+            sizeTitle.frame = mosaicMode ? NSRect(x: 8, y: 9, width: 90, height: 18) : NSRect(x: 185, y: 9, width: 54, height: 18)
+            slider.frame = textMode ? NSRect(x: 234, y: 6, width: 55, height: 22) : NSRect(x: 244, y: 6, width: 80, height: 22)
+            widthLabel.frame = textMode ? NSRect(x: 281, y: 9, width: 46, height: 18) : NSRect(x: 185, y: 9, width: 53, height: 18)
+            if mosaicMode {
+                slider.frame = NSRect(x: 100, y: 6, width: 103, height: 22)
+                widthLabel.frame = NSRect(x: 204, y: 9, width: 46, height: 18)
+            }
+            if !compact && !currentColor.isHidden {
+                currentColor.frame = CGRect(x: 185, y: 9, width: 16, height: 16)
+                for view in [sizeTitle, widthLabel, slider] {
+                    view.frame.origin.x += extraWidth
+                }
             }
         }
         let title = mosaicMode ? String(localized: "mosaic.size")
             : (textMode ? String(localized: "toolbar.fontSize") : String(localized: "shape.width"))
-        sizeTitle.stringValue = title
+        sizeTitle.stringValue = editorRow && !mosaicMode && !textMode ? String(localized: "editor.width") : title
         slider.setAccessibilityLabel(title)
         dial.setAccessibilityLabel(title)
         slider.tracksPixels = mosaicMode
@@ -283,6 +346,10 @@ final class ShapeStyleControls: NSView {
         widthLabel.stringValue = "\(style.width) " + (textMode ? "pt" : "px")
         slider.doubleValue = textMode || mosaicMode ? Double(style.width) : log(Double(style.width + (highlightMode ? 1 : 0)))
         slider.setAccessibilityValueDescription(widthLabel.stringValue)
+        if editorRow {
+            slider.toolTip = widthLabel.stringValue
+            layoutEditorRow()
+        }
     }
 
     @objc private func choose(_ button: NSButton) {
@@ -352,6 +419,7 @@ private final class CurrentColor: NSView {
 }
 
 private final class Swatch: NSButton {
+    var editorRow = false
     var onHover: ((Swatch?) -> Void)? {
         didSet {
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -381,7 +449,7 @@ private final class Swatch: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if onHover != nil { return Self.drawCircle(in: bounds, rgb: tag, chosen: chosen) }
+        if editorRow || onHover != nil { return Self.drawCircle(in: bounds, rgb: tag, chosen: chosen) }
         let outer = NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2))
         NSColor.white.withAlphaComponent(chosen ? 1 : 0.3).setFill()
         outer.fill()

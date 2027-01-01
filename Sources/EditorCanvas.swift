@@ -6,6 +6,7 @@ final class EditorCanvas: NSView {
     var onChange: (() -> Void)?
     var document: EditorDocument? { didSet { needsDisplay = true } }
     var embedded = false
+    var canvasBackground = NSColor.underPageBackgroundColor
     var toolActive = true
     var textInput: AnnotationTextView?
     var stepBubble: StepBubble?
@@ -101,7 +102,7 @@ final class EditorCanvas: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         if !embedded {
-            NSColor.underPageBackgroundColor.setFill()
+            canvasBackground.setFill()
             dirtyRect.fill()
         }
         guard let viewport, let context = NSGraphicsContext.current?.cgContext else { return }

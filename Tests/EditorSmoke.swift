@@ -157,12 +157,21 @@ extension RegionToolbarSmoke {
     }
 
     static func editorButtons(_ canvas: EditorCanvas) throws -> [NSButton] {
-        guard let toolbar = canvas.superview?.subviews.compactMap({ $0 as? ShotToolbar }).first else {
-            throw Failure("missing editor toolbar")
+        guard let bars = canvas.superview?.subviews.compactMap({ $0 as? ShotToolbar }), bars.count == 3,
+              let close = canvas.window?.standardWindowButton(.closeButton), close.accessibilityIdentifier() == "cancel" else {
+            throw Failure("missing editor toolbar, history, outputs or native close")
         }
-        let buttons = toolbar.subviews.compactMap { $0 as? NSButton }
-        precondition(buttons.map { $0.accessibilityIdentifier() } == ["tool.rectangle", "tool.circle", "tool.line", "tool.arrow", "tool.pen", "tool.highlighter", "tool.text", "tool.mosaic", "tool.regionHighlight", "tool.number", "undo", "redo", "cancel", "output.save", "output.saveAs", "output.copy"])
-        return Array(buttons.drop(while: { $0.accessibilityIdentifier() != "undo" }))
+        let groups = bars.map { $0.subviews.compactMap { $0 as? NSButton } }
+        let expected = [
+            ["tool.rectangle", "tool.circle", "tool.line", "tool.arrow", "tool.highlighter", "tool.pen",
+             "tool.mosaic", "tool.text", "tool.number", "tool.regionHighlight"],
+            ["undo", "redo"], ["output.saveAs", "output.save", "output.copy"]
+        ]
+        for (group, ids) in zip(groups, expected) {
+            guard group.map({ $0.accessibilityIdentifier() }) == ids else { throw Failure("editor button order") }
+        }
+        let outputs = groups[2]
+        return groups[1] + [close, outputs[1], outputs[0], outputs[2]]
     }
 
     static func draw(_ canvas: EditorCanvas, from: CGPoint, to: CGPoint) throws {
