@@ -63,7 +63,9 @@ struct SelectionSizeInputTest {
         }
 
         func activate(_ field: NSTextField, fraction: CGFloat) throws -> NSTextView {
-            let point = field.convert(CGPoint(x: field.bounds.width * fraction, y: field.bounds.midY), to: nil)
+            // Use the pre-clipping 32 pt slots, including the half-point inside each edge.
+            let left: CGFloat = field === fields[0] ? 9 : 63
+            let point = control.convert(CGPoint(x: left + 32 * fraction, y: 12.5), to: nil)
             try click(field, at: point)
             guard let editor = field.currentEditor() as? NSTextView, panel.firstResponder === editor else {
                 throw Failure(detail: "lost focus")
@@ -73,7 +75,7 @@ struct SelectionSizeInputTest {
 
         let width = fields[0], height = fields[1]
         for (field, original) in [(width, "224"), (height, "144")] {
-            for fraction: CGFloat in [0.5, 0.25, 0.75] {
+            for fraction: CGFloat in [0.5, 0.25, 0.75, 0.5 / 32, 31.5 / 32] {
                 let editor = try activate(field, fraction: fraction)
                 let range = editor.selectedRange()
                 editor.insertText("2", replacementRange: range)
