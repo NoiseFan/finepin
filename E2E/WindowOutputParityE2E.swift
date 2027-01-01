@@ -243,9 +243,18 @@ enum WindowOutputParityE2E {
                 return nil
             }
             let window = focused as! AXUIElement
+            let system = AXUIElementCreateSystemWide()
+            let host = AXUIElementCreateApplication(getpid())
+            let active = try menu.attribute(system, kAXFocusedApplicationAttribute, optional: true)
+            let preview = label == "Window screenshot canvas"
+            let activeOK = WindowOutputParityCore.acceptsActiveProcess(
+                preview: preview,
+                candidateActive: active.map({ CFEqual($0, menu.application) }) == true,
+                hostActive: active.map({ CFEqual($0, host) }) == true,
+                hostIsActive: NSApp.isActive)
             guard try menu.role(window) == kAXWindowRole,
                   expectedWindow.map({ CFEqual(window, $0) }) ?? true,
-                  try menu.attribute(menu.application, kAXFrontmostAttribute) as? Bool == true else {
+                  activeOK else {
                 actual = "focused-window=wrong-role"
                 return nil
             }
@@ -288,7 +297,7 @@ enum WindowOutputParityE2E {
                   try menu.attribute(button, kAXWindowAttribute).map({ CFEqual($0, window) }) == true,
                   try menu.centerHits(button, frame: buttonFrame, actual: &actual) else { return nil }
             let verifiedImage = try fixture.verifyWindowCanvasHit(
-                canvas, in: window, preview: label == "Window screenshot canvas", label: label)
+                canvas, in: window, preview: preview, label: label)
             guard verifiedImage == image else {
                 throw RunnerError.assertionFailed("window-canvas expected=stable-image-frame actual=changed")
             }
@@ -437,6 +446,11 @@ private final class OutputIsolation {
         }
         guard !probe.isRunning else {
             probe.terminate()
+            let drain = ProcessInfo.processInfo.systemUptime + 1
+            while probe.isRunning, ProcessInfo.processInfo.systemUptime < drain {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+            }
+            if probe.isRunning { kill(probe.processIdentifier, SIGKILL) }
             probe.waitUntilExit()
             throw RunnerError.desktopBlocked("window-parity expected=bounded-home-probe actual=timeout")
         }

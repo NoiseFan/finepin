@@ -40,6 +40,18 @@ do {
           !WindowOutputParityCore.canFinalizeIsolation(rootEntries: ["Desktop"], desktopEntries: ["late.png"]) else {
         throw NSError(domain: "output-lifecycle-negative", code: 7)
     }
+    guard WindowOutputParityCore.acceptsActiveProcess(preview: true, candidateActive: true,
+                                                      hostActive: false, hostIsActive: false),
+          WindowOutputParityCore.acceptsActiveProcess(preview: true, candidateActive: false,
+                                                      hostActive: true, hostIsActive: true),
+          !WindowOutputParityCore.acceptsActiveProcess(preview: true, candidateActive: false,
+                                                       hostActive: false, hostIsActive: true),
+          WindowOutputParityCore.acceptsActiveProcess(preview: false, candidateActive: true,
+                                                      hostActive: false, hostIsActive: true),
+          !WindowOutputParityCore.acceptsActiveProcess(preview: false, candidateActive: false,
+                                                       hostActive: true, hostIsActive: true) else {
+        throw NSError(domain: "frontmost-routing", code: 8)
+    }
     guard WindowOutputParityCore.acceptsClipboardGeneration(before: 7, after: 8, expected: png, actual: png) else {
         throw NSError(domain: "clipboard-positive", code: 3)
     }

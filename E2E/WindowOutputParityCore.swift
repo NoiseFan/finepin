@@ -58,6 +58,11 @@ enum WindowOutputParityCore {
         rootEntries == ["Desktop"] && desktopEntries.isEmpty
     }
 
+    static func acceptsActiveProcess(preview: Bool, candidateActive: Bool,
+                                     hostActive: Bool, hostIsActive: Bool) -> Bool {
+        preview ? candidateActive || (hostActive && hostIsActive) : candidateActive
+    }
+
     static func acceptsClipboardGeneration(before: Int, after: Int,
                                            expected: Data, actual: Data?) -> Bool {
         after == before + 1 && actual == expected
