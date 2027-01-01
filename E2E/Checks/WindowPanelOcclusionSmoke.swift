@@ -5,8 +5,13 @@ import Foundation
 enum WindowPanelOcclusionSmoke {
     static func main() {
         do {
+            if let mode = CommandLine.arguments.dropFirst().first {
+                try injectFailure(mode)
+                throw SmokeError("injected failure was swallowed")
+            }
             try checkWindowLayerSemantics()
             try checkPixelEvidence()
+            try checkPanelReadbackFailures()
             print("PANEL_OCCLUSION_SMOKE PASS blocked-window=1 blocked-desktop=1 recovered-window=1 pixel-positive-negative=1")
         } catch {
             print("PANEL_OCCLUSION_SMOKE FAIL \(error)")
@@ -72,6 +77,92 @@ enum WindowPanelOcclusionSmoke {
               !PanelOcclusionPixelEvidence.acceptsYellowOutline(blockReport) else {
             throw SmokeError("invalid sparse or block evidence accepted")
         }
+    }
+
+    private static let frame = CGRect(x: 1730, y: 974, width: 120, height: 96)
+    private static let expected = PanelLayerReadbackPolicy(id: 9, owner: 42, layer: 3, level: 3, frame: frame,
+                                                          point: CGPoint(x: 1775, y: 1022), below: 7)
+    private static let valid = PanelLayerReadback(number: 9, record: .present(id: 9, owner: 42, layer: 3, onScreen: true),
+        level: 3, frame: frame, top: 9, below: 7, visible: true, activeSpace: true, ownsWindow: true, ignoresMouse: false)
+    private static let retired = PanelRecord.present(id: 9, owner: 42, layer: 3, onScreen: false)
+
+    private static func checkPanelReadbackFailures() throws {
+        func check(_ label: String, _ expectedState: PanelLayerReadbackPolicy.State,
+                   _ change: (inout PanelLayerReadback) -> Void) throws {
+            var policy = expected
+            var sample = valid
+            change(&sample)
+            guard policy.observe(valid) == .waiting, policy.observe(sample) == expectedState else {
+                throw SmokeError("bad panel read accepted: \(label)")
+            }
+            if expectedState == .waiting {
+                guard policy.observe(valid) == .waiting, policy.observe(valid) == .ready else {
+                    throw SmokeError("stale first read after \(label)")
+                }
+            }
+            print("PANEL_CHECK fault=\(label) result=\(expectedState)")
+        }
+        try check("non-top", .waiting) { $0.top = 8 }
+        try check("wrong-below", .waiting) { $0.below = 6 }
+        try check("inactive-space", .waiting) { $0.activeSpace = false }
+        try check("hidden", .waiting) { $0.visible = false }
+        try check("missing", .waiting) { $0.record = PanelRecord([]) }
+        try check("unreadable", .blocked("cg-unreadable")) { $0.record = PanelRecord(nil) }
+        try check("invalid-number", .blocked("appkit-id")) { $0.number = -1 }
+        try check("wrong-level", .blocked("appkit-level")) { $0.level = 0 }
+        try check("pass-through", .blocked("click-through")) { $0.ignoresMouse = true }
+        try check("wrong-owner", .blocked("cg-owner")) { $0.record = .present(id: 9, owner: 99, layer: 3, onScreen: true) }
+        try check("unknown-owner", .blocked("cg-owner")) { $0.record = .present(id: 9, owner: nil, layer: 3, onScreen: true) }
+        try check("wrong-number", .blocked("cg-id")) { $0.record = .present(id: 8, owner: 42, layer: 3, onScreen: true) }
+        try check("wrong-layer", .blocked("cg-layer")) { $0.record = .present(id: 9, owner: 42, layer: 0, onScreen: true) }
+        try check("offscreen", .waiting) { $0.record = retired }
+        var outside = PanelLayerReadbackPolicy(id: 9, owner: 42, layer: 3, level: 3, frame: frame, point: .zero, below: 7)
+        var desktop = PanelLayerReadbackPolicy(id: 9, owner: 42, layer: 3, level: 3, frame: frame,
+                                              point: CGPoint(x: 1810, y: 1022), below: nil)
+        var changed = valid
+        changed.below = 0
+        guard outside.observe(valid) == .blocked("frame-or-point"),
+              desktop.observe(valid) == .waiting, desktop.observe(changed) == .waiting,
+              desktop.observe(changed) == .ready else { throw SmokeError("point or consecutive reads") }
+
+        for record in [retired, PanelRecord([])] {
+            var policy = expected
+            guard policy.cleanup(visible: false, record: record) == .waiting,
+                  policy.cleanup(visible: true, record: record) == .waiting,
+                  policy.cleanup(visible: false, record: record) == .waiting,
+                  policy.cleanup(visible: false, record: valid.record) == .waiting,
+                  policy.cleanup(visible: false, record: record) == .waiting,
+                  policy.cleanup(visible: false, record: record) == .ready else { throw SmokeError("retirement streak") }
+        }
+        for record in [PanelRecord(nil), PanelRecord([[:]]), PanelRecord([[:], [:]]),
+                       .present(id: 9, owner: 99, layer: 3, onScreen: false),
+                       .present(id: 8, owner: 42, layer: 3, onScreen: false),
+                       .present(id: 9, owner: 42, layer: 3, onScreen: nil)] {
+            var policy = expected
+            guard case .blocked = policy.cleanup(visible: false, record: record) else {
+                throw SmokeError("invalid cleanup record \(record)")
+            }
+        }
+        print("PANEL_CHECK point-miss=blocked consecutive=2 cleanup=absent-or-offscreen unreadable=blocked")
+    }
+
+    private static func injectFailure(_ mode: String) throws {
+        var policy = expected
+        var sample = valid
+        sample.record = .present(id: 9, owner: 99, layer: 3, onScreen: true)
+        try PanelLayerReadbackPolicy.withCleanup({
+            _ = try policy.observe(sample).confirmed { SmokeError("injected-\($0)") }
+        }, cleanup: {
+            let records = [retired, mode == "--fail-cleanup" ? PanelRecord(nil) : PanelRecord([])]
+            for record in records {
+                let state = policy.cleanup(visible: false, record: record)
+                if try state.confirmed(or: { SmokeError("cleanup-\($0)") }) {
+                    print("PANEL_SMOKE_CLEANUP verified=true reads=2")
+                    return
+                }
+            }
+            throw SmokeError("incomplete cleanup")
+        })
     }
 
     private static func image(width: Int, height: Int,

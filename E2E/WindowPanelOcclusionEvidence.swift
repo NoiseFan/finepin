@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 struct PanelOcclusionPixelReport: CustomStringConvertible, Equatable {
     let width: Int
@@ -90,5 +91,132 @@ enum PanelOcclusionPixelEvidence {
                                          yellowDashColumns: dashColumns,
                                          yellowAlternatingColumns: alternating,
                                          centerYellowAlternatingColumns: centerAlternating)
+    }
+}
+
+// A successful empty query is distinct from a failed query and a malformed entry.
+enum PanelRecord: Equatable, CustomStringConvertible {
+    case unreadable, absent, ambiguous
+    case present(id: CGWindowID?, owner: pid_t?, layer: Int?, onScreen: Bool?)
+
+    var description: String {
+        switch self {
+        case .unreadable: return "record=unreadable"
+        case .absent: return "record=absent"
+        case .ambiguous: return "record=ambiguous"
+        case let .present(id, owner, layer, onScreen):
+            return "record=present cgID=\(id.map(String.init) ?? "missing") ownerPID=\(owner.map(String.init) ?? "missing")"
+                + " layer=\(layer.map(String.init) ?? "missing") onScreen=\(onScreen.map(String.init) ?? "missing")"
+        }
+    }
+
+    init(_ records: [[String: Any]]?) {
+        guard let records else { self = .unreadable; return }
+        guard let record = records.first else { self = .absent; return }
+        guard records.count == 1 else { self = .ambiguous; return }
+        self = .present(id: record[kCGWindowNumber as String] as? CGWindowID,
+                        owner: record[kCGWindowOwnerPID as String] as? pid_t,
+                        layer: record[kCGWindowLayer as String] as? Int,
+                        onScreen: record[kCGWindowIsOnscreen as String] as? Bool)
+    }
+}
+
+struct PanelLayerReadback: Equatable {
+    var number: Int
+    var record: PanelRecord
+    var level: Int
+    var frame: CGRect
+    var top: Int
+    var below: Int
+    var visible: Bool
+    var activeSpace: Bool
+    var ownsWindow: Bool
+    var ignoresMouse: Bool
+}
+
+struct PanelLayerReadbackPolicy {
+    let id: CGWindowID
+    let owner: pid_t
+    let layer: Int
+    let level: Int
+    let frame: CGRect
+    let point: CGPoint
+    let below: Int?
+
+    enum State: Equatable {
+        case waiting, ready, blocked(String)
+
+        func confirmed(or failure: (String) -> Error) throws -> Bool {
+            if case .blocked(let reason) = self { throw failure(reason) }
+            return self == .ready
+        }
+    }
+
+    init(id: CGWindowID, owner: pid_t, layer: Int, level: Int, frame: CGRect, point: CGPoint, below: Int?) {
+        self.id = id
+        self.owner = owner
+        self.layer = layer
+        self.level = level
+        self.frame = frame
+        self.point = point
+        self.below = below
+    }
+
+    private var previous: PanelLayerReadback?
+    private var retiredReads = 0
+
+    // Retry only presentation lag. An identity or level change cannot be
+    // cleared by a later sample of another window.
+    mutating func observe(_ sample: PanelLayerReadback) -> State {
+        guard sample.number == Int(id), sample.ownsWindow else { return .blocked("appkit-id") }
+        guard sample.level == level else { return .blocked("appkit-level") }
+        guard !sample.ignoresMouse else { return .blocked("click-through") }
+        guard sample.frame == frame, frame.contains(point) else { return .blocked("frame-or-point") }
+        switch sample.record {
+        case .unreadable: return .blocked("cg-unreadable")
+        case .ambiguous: return .blocked("cg-count")
+        case .absent:
+            previous = nil
+            return .waiting
+        case let .present(number, pid, actualLayer, onScreen):
+            guard number == id else { return .blocked("cg-id") }
+            guard pid == owner else { return .blocked("cg-owner") }
+            guard actualLayer == layer else { return .blocked("cg-layer") }
+            guard onScreen == true, sample.visible, sample.activeSpace,
+                  sample.top == Int(id), sample.below != Int(id),
+                  below == nil || sample.below == below else {
+                previous = nil
+                return .waiting
+            }
+        }
+        defer { previous = sample }
+        return previous == sample ? .ready : .waiting
+    }
+
+    mutating func cleanup(visible: Bool, record: PanelRecord) -> State {
+        let gone: Bool
+        switch record {
+        case .unreadable: return .blocked("cg-unreadable")
+        case .ambiguous: return .blocked("cg-count")
+        case .absent: gone = true
+        case let .present(number, pid, _, onScreen):
+            guard number == id, pid == owner, let onScreen else { return .blocked("cg-identity-or-state") }
+            gone = !onScreen
+        }
+        retiredReads = !visible && gone ? retiredReads + 1 : 0
+        return retiredReads >= 2 ? .ready : .waiting
+    }
+
+    // Register teardown before presentation or any fallible checks.
+    static func withCleanup(_ body: () throws -> Void, cleanup: () throws -> Void) throws {
+        let result = Result { try body() }
+        do {
+            try cleanup()
+        } catch {
+            if case .failure(let original) = result { print("ORIGINAL_FAILURE \(original)") }
+            print("CLEANUP_FAILED floating-panel \(error)")
+            throw error
+        }
+        try result.get()
     }
 }

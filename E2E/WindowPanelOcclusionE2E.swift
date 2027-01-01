@@ -48,8 +48,7 @@ enum WindowPanelOcclusionE2E {
                                   screen: NSScreen, panelCenter: CGPoint) throws {
         let panelPoint = CGPoint(x: scene.front.frame.maxX - 15, y: scene.front.frame.midY)
         let blockedQuartz = quartz(panelPoint, screen: screen)
-        try BlockingPanel.withPanel(appKitPoint: panelCenter, screen: screen) { panel in
-            try verifyPanel(panel, at: panelPoint, below: scene.front)
+        try BlockingPanel.withPanel(center: panelCenter, screen: screen, point: panelPoint, below: scene.front) { panel in
             _ = try fixture.enterRegion(round: 1)
             let originalOverlay = try requireOriginalOverlay(fixture)
             try withPointer { last in
@@ -121,8 +120,7 @@ enum WindowPanelOcclusionE2E {
               !fixture.gridFrame.contains(desktop.appKit) else {
             throw RunnerError.assertionFailed("C-panel-over-desktop expected=bare-desktop-point actual=\(desktop.appKit)")
         }
-        try BlockingPanel.withPanel(appKitPoint: panelCenter, screen: screen) { panel in
-            try verifyPanel(panel, at: desktop.appKit, below: nil)
+        try BlockingPanel.withPanel(center: panelCenter, screen: screen, point: desktop.appKit, below: nil) { panel in
             _ = try fixture.enterRegion(round: 2)
             let originalOverlay = try requireOriginalOverlay(fixture)
             try withPointer { last in
@@ -234,29 +232,12 @@ enum WindowPanelOcclusionE2E {
         return CGRect(x: x, y: y, width: 16, height: 40)
     }
 
-    private static func verifyPanel(_ panel: NSPanel, at point: CGPoint, below: NSWindow?) throws {
-        guard panel.isVisible, panel.windowNumber > 0, panel.level == .floating, panel.frame.contains(point),
-              NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == panel.windowNumber,
-              let records = CGWindowListCopyWindowInfo(.optionIncludingWindow,
-                                                       CGWindowID(panel.windowNumber)) as? [[String: Any]],
-              records.count == 1, let record = records.first,
-              record[kCGWindowOwnerPID as String] as? pid_t == getpid(),
-              (record[kCGWindowLayer as String] as? Int ?? 0) > 0 else {
-            throw RunnerError.desktopBlocked("window-panel-occlusion expected=floating-panel-top-layer")
-        }
-        if let below {
-            guard NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: panel.windowNumber)
-                    == below.windowNumber else {
-                throw RunnerError.assertionFailed("window-panel-occlusion expected=panel-over-target")
-            }
-        }
-        print("EVIDENCE " + "PANEL point=\(point) level=\(panel.level.rawValue) window=\(panel.windowNumber) below=\(below?.windowNumber ?? 0)")
-    }
-
     private static func verifyPanelStack(_ fixture: RegionCaptureFixture, overlayID: CGWindowID,
-                                         panel: NSPanel, at point: CGPoint, below: NSWindow?,
+                                         panel: BlockingPanel, at point: CGPoint, below: NSWindow?,
                                          screen: NSScreen) throws {
-        guard NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == Int(overlayID),
+        guard panel.windowNumber == panel.originalNumber, panel.level == .floating,
+              panel.isOnActiveSpace, !panel.ignoresMouseEvents, panel.frame.contains(point),
+              NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == Int(overlayID),
               NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: Int(overlayID)) == panel.windowNumber,
               panel.isVisible, panel.windowNumber > 0 else {
             throw RunnerError.desktopBlocked("window-panel-occlusion expected=overlay-over-panel")
@@ -573,46 +554,103 @@ enum WindowPanelOcclusionE2E {
 
 @MainActor
 private final class BlockingPanel: NSPanel {
-    static func withPanel(appKitPoint: CGPoint, screen: NSScreen,
-                          _ body: (NSPanel) throws -> Void) throws {
-        let size = CGSize(width: 120, height: 96)
-        let frame = CGRect(x: appKitPoint.x - size.width / 2, y: appKitPoint.y - size.height / 2,
-                           width: size.width, height: size.height)
-        guard screen.visibleFrame.contains(frame) else {
-            throw RunnerError.desktopBlocked("window-panel-occlusion expected=visible-floating-panel")
+    private(set) var originalNumber = 0
+
+    static func withPanel(center: CGPoint, screen: NSScreen, point: CGPoint, below: NSWindow?,
+                          _ body: (BlockingPanel) throws -> Void) throws {
+        let frame = CGRect(x: center.x - 60, y: center.y - 48, width: 120, height: 96)
+        guard screen.visibleFrame.contains(frame), NSApp.isActive,
+              below.map({ $0.windowNumber > 0 && NSApp.window(withWindowNumber: $0.windowNumber) === $0
+                  && NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == $0.windowNumber }) ?? true else {
+            throw RunnerError.desktopBlocked("window-panel-occlusion expected=active-fixture-and-owned-target point=\(point) frame=\(frame)")
         }
-        let panel = Self(frame: frame)
-        panel.isReleasedWhenClosed = false
-        panel.level = .floating
-        panel.isOpaque = true
-        panel.backgroundColor = NSColor(calibratedWhite: 0.18, alpha: 1)
-        panel.hasShadow = false
-        panel.hidesOnDeactivate = false
-        panel.ignoresMouseEvents = false
-        panel.contentView = NSView(frame: .zero)
-        panel.orderFrontRegardless()
-        panel.display()
-        var bodyError: Error?
-        do {
-            guard panel.isVisible, panel.windowNumber > 0, panel.level == .floating else {
-                throw RunnerError.desktopBlocked("window-panel-occlusion expected=visible-floating-panel")
+        let panel = BlockingPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: false)
+        var policy: PanelLayerReadbackPolicy?
+        try PanelLayerReadbackPolicy.withCleanup({
+            panel.isReleasedWhenClosed = false
+            panel.animationBehavior = .none
+            panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            panel.isFloatingPanel = true
+            panel.level = .floating
+            panel.isOpaque = true
+            panel.backgroundColor = NSColor(calibratedWhite: 0.18, alpha: 1)
+            panel.hasShadow = false
+            panel.hidesOnDeactivate = false
+            panel.ignoresMouseEvents = false
+            panel.contentView = NSView(frame: CGRect(origin: .zero, size: frame.size))
+            // Order our own panel once. Never retry by activating or raising windows.
+            panel.orderFront(nil)
+            panel.originalNumber = panel.windowNumber
+            guard let id = CGWindowID(exactly: panel.originalNumber), id > 0 else {
+                throw RunnerError.desktopBlocked("floating-panel-top-layer invalid-appKitID=\(panel.originalNumber) point=\(point) frame=\(frame)")
             }
+            let expected = PanelLayerReadbackPolicy(id: id, owner: getpid(),
+                layer: Int(CGWindowLevelForKey(.floatingWindow)), level: NSWindow.Level.floating.rawValue,
+                frame: frame, point: point, below: below?.windowNumber)
+            policy = expected
+            panel.display()
+            CATransaction.flush()
+            try panel.verifyPanel(expected, screen: screen)
             try body(panel)
-        } catch {
-            bodyError = error
-        }
-        panel.orderOut(nil)
-        panel.close()
-        guard !panel.isVisible else {
-            throw RunnerError.desktopBlocked("CLEANUP_FAILED floating-panel still-visible")
-        }
-        if let bodyError { throw bodyError }
+        }, cleanup: {
+            panel.orderOut(nil)
+            panel.close()
+            guard let policy else {
+                throw RunnerError.desktopBlocked("floating-panel cleanup missing-original-id visible=\(panel.isVisible)")
+            }
+            try panel.verifyClosed(policy)
+        })
     }
 
-    private init(frame: CGRect) {
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
-                   backing: .buffered, defer: false)
+    private func record(_ id: CGWindowID) -> PanelRecord {
+        PanelRecord(CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])
     }
 
-    required init?(coder: NSCoder) { nil }
+    private func verifyPanel(_ expected: PanelLayerReadbackPolicy, screen: NSScreen) throws {
+        var policy = expected
+        let point = expected.point
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        var detail = ""
+        for attempt in 1...40 {
+            let sample = PanelLayerReadback(number: windowNumber, record: record(expected.id),
+                level: level.rawValue, frame: frame,
+                top: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0),
+                below: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: originalNumber),
+                visible: isVisible, activeSpace: isOnActiveSpace && self.screen == screen && NSApp.isActive,
+                ownsWindow: NSApp.window(withWindowNumber: originalNumber) === self,
+                ignoresMouse: ignoresMouseEvents)
+            let state = policy.observe(sample)
+            detail = "originalID=\(expected.id) expectedOwnerPID=\(expected.owner) expectedLayer=\(expected.layer)"
+                + " expectedLevel=\(expected.level) expectedTop=\(originalNumber) expectedBelow=\(expected.below ?? 0)"
+                + " point=\(point) expectedFrame=\(expected.frame) inFrame=\(sample.frame.contains(point))"
+                + " appKitID=\(sample.number) \(sample.record)"
+                + " level=\(sample.level) frame=\(sample.frame) top=\(sample.top) below=\(sample.below)"
+                + " visible=\(sample.visible) activeSpace=\(sample.activeSpace) owned=\(sample.ownsWindow)"
+                + " ignoresMouse=\(sample.ignoresMouse) state=\(state)"
+            print("PANEL_READBACK attempt=\(attempt) \(detail)")
+            if ProcessInfo.processInfo.systemUptime > deadline { break }
+            if try state.confirmed(or: { RunnerError.desktopBlocked("floating-panel-top-layer reason=\($0) \(detail)") }) {
+                print("EVIDENCE PANEL point=\(point) level=\(sample.level) window=\(originalNumber) below=\(expected.below ?? 0)")
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        throw RunnerError.desktopBlocked("floating-panel-top-layer timeout \(detail)")
+    }
+
+    private func verifyClosed(_ expected: PanelLayerReadbackPolicy) throws {
+        var policy = expected
+        // AppKit can invalidate windowNumber on close. Only query the saved ID.
+        for attempt in 1...20 {
+            let current = record(expected.id)
+            let state = policy.cleanup(visible: isVisible, record: current)
+            print("PANEL_CLEANUP attempt=\(attempt) originalID=\(expected.id) visible=\(isVisible) record=\(current) state=\(state)")
+            if try state.confirmed(or: { RunnerError.desktopBlocked("floating-panel cleanup id=\(expected.id) reason=\($0)") }) {
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        throw RunnerError.desktopBlocked("floating-panel cleanup timeout id=\(expected.id)")
+    }
 }
