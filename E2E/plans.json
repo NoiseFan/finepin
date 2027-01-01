@@ -653,6 +653,24 @@
       ]
     },
     {
+      "id": "capture.window.output-parity",
+      "title": "同一窗口复制、保存到文件夹和未编辑编辑器导出保持输出一致",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "desktop-session", "clipboard", "editor", "macos-14.4", "single-3840x2160-1x", "runner-screen-recording"],
+      "steps": [
+        "在隔离单屏准备同一扇带原生阴影、标题栏色标和四块不对称内容色标的窗口，用另一扇窗口遮住右下色标",
+        "从区域截图点选目标窗口，使用工具栏 Copy 复制到隔离接收端并逐像素读取 PNG",
+        "重新点选同一窗口，使用工具栏 Save 保存到文件夹，再交给未编辑的 Finepin 编辑器使用 Save 保存到文件夹",
+        "比较预览尺寸、复制 PNG、文件夹 PNG 和编辑器 PNG，回收剪贴板、文件和窗口"
+      ],
+      "assertions": [
+        "复制、文件夹保存和编辑器保存均通过实际输出动作完成，未以 Save As 替代文件夹保存",
+        "三份 PNG 尺寸相同且每个 RGBA 像素一致，alpha 全为 255，原生阴影参考逐像素复合到不透明 sRGB 白底",
+        "输出包含标题栏、被遮挡的内容色标和完整窗口边界，不含画布、工具栏、尺寸字段、裁切手柄或滚动入口",
+        "失败时不接受污染的剪贴板或桌面文件，成功与失败都恢复基线并清理本轮资源"
+      ]
+    },
+    {
       "id": "capture.window.single-save-png",
       "title": "从区域截图单击被部分遮挡的窗口，使用固定画布工具栏另存 PNG",
       "status": "ready",

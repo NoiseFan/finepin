@@ -93,6 +93,7 @@ final class RegionCaptureFixture {
 
     static func withCandidate(appURL: URL, selectionOffset: CGPoint = .zero, destination: Destination = .quickActions,
                               guardedSavePanel: Bool = false, strictCleanup: Bool = false,
+                              processEnvironment: [String: String] = [:],
                               afterExit: (URL) throws -> Void = { _ in },
                               _ body: (RegionCaptureFixture) throws -> Void) throws {
         try StatusItemMenuE2E.verifySignature(appURL)
@@ -132,6 +133,7 @@ final class RegionCaptureFixture {
         let process = Process()
         process.executableURL = appURL.appendingPathComponent("Contents/MacOS/Finepin")
         process.arguments = ["-AppleLanguages", "(en)", "-capture.destination", destination.rawValue]
+        process.environment = ProcessInfo.processInfo.environment.merging(processEnvironment) { _, new in new }
         var fixture: RegionCaptureFixture?
         var failure: Error?
         do {
@@ -1758,6 +1760,21 @@ extension RegionCaptureFixture {
             accepted = true
         }
         return accepted
+    }
+
+    func verifyWindowCanvasHit(_ canvas: AXUIElement, in window: AXUIElement,
+                               preview: Bool, label: String) throws -> CGRect {
+        guard try owned(canvas),
+              let owner = try attribute(canvas, kAXWindowAttribute), CFEqual(owner, window),
+              let frame = try menu.onScreen(canvas) else {
+            throw RunnerError.desktopBlocked("window-canvas expected=owned-on-screen-image actual=unverified")
+        }
+        var actual = "canvas=\(frame)"
+        guard try windowCanvasHits(canvas, frame: frame, window: window, preview: preview,
+                                   label: label, actual: &actual) else {
+            throw RunnerError.desktopBlocked("window-canvas expected=hit-test-throughput actual=\(actual)")
+        }
+        return frame
     }
 
     private struct WindowControls {

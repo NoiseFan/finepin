@@ -36,6 +36,7 @@ private enum ReadyCase: String {
     case windowShadowWhiteBackground = "capture.window.shadow-white-background"
     case windowFailureRecovery = "capture.window.failure-recovery"
     case windowCompleteImage = "capture.window.complete-image"
+    case windowOutputParity = "capture.window.output-parity"
     case windowSingleSavePNG = "capture.window.single-save-png"
     case regionToolbarEditorSavePNG = "capture.region.toolbar-editor-save-png"
     case regionSavePNG = "capture.region.save-png"
@@ -79,6 +80,10 @@ struct FinepinE2E {
     static func main() {
         do {
             let command = try Command.parse(Array(CommandLine.arguments.dropFirst()))
+            if case .probeDesktop = command {
+                print(URL.desktopDirectory.path)
+                return
+            }
             let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FINEPIN_E2E_ROOT"] ?? FileManager.default.currentDirectoryPath)
             let plan = try loadPlan(at: root.appendingPathComponent("E2E/plans.json"))
 
@@ -92,6 +97,8 @@ struct FinepinE2E {
                 if !blocked.isEmpty {
                     throw RunnerError.blockedCases(blocked)
                 }
+            case .probeDesktop:
+                print(URL.desktopDirectory.path)
             }
         } catch let error as RunnerError {
             fputs("\(error)\n", stderr)
@@ -211,6 +218,8 @@ struct FinepinE2E {
                 try WindowRecoveryE2E.run(appURL: validatedApp(), throughEditor: false)
             case .windowCompleteImage:
                 try WindowRecoveryE2E.run(appURL: validatedApp(), throughEditor: true)
+            case .windowOutputParity:
+                try WindowOutputParityE2E.run(appURL: validatedApp())
             case .windowSingleSavePNG:
                 try WindowSavePNGE2E.run(appURL: validatedApp())
             case .regionToolbarEditorSavePNG:
@@ -306,6 +315,7 @@ private enum Command {
     case help
     case list
     case run([String])
+    case probeDesktop
 
     static func parse(_ arguments: [String]) throws -> Command {
         guard let first = arguments.first else { return .list }
@@ -324,6 +334,9 @@ private enum Command {
                 throw RunnerError.usage("Usage: finepin-e2e --case <id>")
             }
             return .run([arguments[1]])
+        case "--probe-desktop":
+            guard arguments.count == 1 else { throw RunnerError.usage("--probe-desktop cannot be combined with another option") }
+            return .probeDesktop
         default:
             throw RunnerError.usage("Unknown option '\(first)'. Use --help for usage.")
         }
