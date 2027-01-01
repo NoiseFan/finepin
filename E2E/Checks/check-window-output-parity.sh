@@ -30,6 +30,16 @@ do {
         print("NEGATIVE_PASS alpha")
     }
     let png = Data([1, 2, 3])
+    guard WindowOutputParityCore.decideOutput(entries: []) == .wait,
+          WindowOutputParityCore.decideOutput(entries: ["Finepin-1.png"]) == .ready("Finepin-1.png"),
+          WindowOutputParityCore.decideOutput(entries: ["Finepin-1.png", "other.png"]) == .reject else {
+        throw NSError(domain: "output-lifecycle", code: 6)
+    }
+    guard !WindowOutputParityCore.isCompletePNG(Data([1, 2, 3])),
+          WindowOutputParityCore.canFinalizeIsolation(rootEntries: ["Desktop"], desktopEntries: []),
+          !WindowOutputParityCore.canFinalizeIsolation(rootEntries: ["Desktop"], desktopEntries: ["late.png"]) else {
+        throw NSError(domain: "output-lifecycle-negative", code: 7)
+    }
     guard WindowOutputParityCore.acceptsClipboardGeneration(before: 7, after: 8, expected: png, actual: png) else {
         throw NSError(domain: "clipboard-positive", code: 3)
     }

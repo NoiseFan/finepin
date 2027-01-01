@@ -37,6 +37,27 @@ enum WindowOutputParityError: Error, CustomStringConvertible {
 }
 
 enum WindowOutputParityCore {
+    enum OutputDecision: Equatable {
+        case wait
+        case ready(String)
+        case reject
+    }
+
+    static func decideOutput(entries: Set<String>) -> OutputDecision {
+        guard !entries.isEmpty else { return .wait }
+        guard entries.count == 1, let name = entries.first,
+              name.hasPrefix("Finepin-"), name.hasSuffix(".png") else { return .reject }
+        return .ready(name)
+    }
+
+    static func isCompletePNG(_ data: Data) -> Bool {
+        data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
+    }
+
+    static func canFinalizeIsolation(rootEntries: Set<String>, desktopEntries: Set<String>) -> Bool {
+        rootEntries == ["Desktop"] && desktopEntries.isEmpty
+    }
+
     static func acceptsClipboardGeneration(before: Int, after: Int,
                                            expected: Data, actual: Data?) -> Bool {
         after == before + 1 && actual == expected

@@ -127,12 +127,43 @@ final class ClipboardFixture {
     private let pasteboard = NSPasteboard.general
     private let original: [[NSPasteboard.PasteboardType: Data]]
     private var ownedChangeCount: Int?
+    private(set) var cleanChangeCount: Int
     var changeCount: Int { pasteboard.changeCount }
 
     init() {
         original = (pasteboard.pasteboardItems ?? []).map { item in
             Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
         }
+        cleanChangeCount = pasteboard.changeCount
+    }
+
+    init(requiringEmpty: Bool) throws {
+        if requiringEmpty {
+            let count = pasteboard.changeCount
+            guard pasteboard.pasteboardItems?.isEmpty == true, pasteboard.changeCount == count else {
+                throw RunnerError.desktopBlocked("clipboard expected=empty-before-fixture-init actual=occupied-or-changing")
+            }
+            original = []
+            cleanChangeCount = count
+            return
+        }
+        original = (pasteboard.pasteboardItems ?? []).map { item in
+            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
+        }
+        cleanChangeCount = pasteboard.changeCount
+    }
+
+    func assertEmptyUnchanged() throws {
+        guard pasteboard.pasteboardItems?.isEmpty == true, changeCount == cleanChangeCount else {
+            throw RunnerError.desktopBlocked("clipboard expected=empty-unchanged-generation actual=changed-or-occupied")
+        }
+    }
+
+    func recordEmptyGeneration() throws {
+        guard pasteboard.pasteboardItems?.isEmpty == true else {
+            throw RunnerError.assertionFailed("clipboard expected=empty-after-restore actual=occupied")
+        }
+        cleanChangeCount = changeCount
     }
 
     func seed() throws -> Int {
@@ -154,7 +185,7 @@ final class ClipboardFixture {
     func trackCopiedPNG(expectedChangeCount: Int, expectedPNG: Data) throws {
         guard pasteboard.types == [.png],
               WindowOutputParityCore.acceptsClipboardGeneration(
-                before: expectedChangeCount - 1, after: changeCount,
+                before: cleanChangeCount, after: changeCount,
                 expected: expectedPNG, actual: pasteboard.data(forType: .png)) else {
             throw RunnerError.assertionFailed("clipboard expected=verified-copy-generation actual=changed-or-replaced")
         }

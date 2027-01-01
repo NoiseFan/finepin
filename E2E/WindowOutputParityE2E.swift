@@ -32,6 +32,7 @@ enum WindowOutputParityE2E {
         try isolation.verifyFoundationDesktopResolution()
         var artifacts: [Artifact] = []
         var desktop: DesktopOutputLedger?
+        var clipboard: ClipboardFixture?
         var completed = false
         defer {
             desktop?.cleanupOwned()
@@ -48,6 +49,7 @@ enum WindowOutputParityE2E {
                 throw RunnerError.assertionFailed("window-parity expected=desktop-ledger actual=missing")
             }
             try desktop.assertRestored()
+            try clipboard?.assertEmptyUnchanged()
             guard artifacts.count == 3, let first = artifacts.first else {
                 throw RunnerError.assertionFailed("window-parity expected=three-outputs actual=\(artifacts.count)")
             }
@@ -66,12 +68,15 @@ enum WindowOutputParityE2E {
                     throw RunnerError.desktopBlocked("window-parity expected=primary-display actual=missing")
                 }
                 let receiver = RegionCopyFixture(screen: screen)
+            clipboard = try ClipboardFixture(requiringEmpty: true)
+            guard let clipboard else { throw RunnerError.assertionFailed("window-parity expected=clipboard-fixture actual=missing") }
+            try clipboard.assertEmptyUnchanged()
                 try runCopy(round: 1, fixture: fixture, scene: scene, reference: reference,
-                            receiver: receiver, desktop: desktop, artifacts: &artifacts)
+                            receiver: receiver, desktop: desktop, clipboard: clipboard, artifacts: &artifacts)
                 try runSave(round: 2, fixture: fixture, scene: scene, reference: reference,
-                            desktop: desktop, artifacts: &artifacts)
+                            desktop: desktop, clipboard: clipboard, artifacts: &artifacts)
                 try runEditor(round: 3, fixture: fixture, scene: scene, reference: reference,
-                              desktop: desktop, artifacts: &artifacts)
+                              desktop: desktop, clipboard: clipboard, artifacts: &artifacts)
             }
         }
         try isolation.cleanup()
@@ -95,20 +100,17 @@ enum WindowOutputParityE2E {
 
     private static func runCopy(round: Int, fixture: RegionCaptureFixture, scene: WindowScene,
                                 reference: NativeShadowReference, receiver: RegionCopyFixture,
-                                desktop: DesktopOutputLedger,
+                                desktop: DesktopOutputLedger, clipboard: ClipboardFixture,
                                 artifacts: inout [Artifact]) throws {
         print("STEP_START name=window-output-parity round=\(round) kind=copy")
         try desktop.assertRestored()
-        guard NSPasteboard.general.pasteboardItems?.isEmpty == true else {
-            throw RunnerError.desktopBlocked("window-copy expected=empty-isolated-clipboard actual=occupied")
-        }
-        let clipboard = ClipboardFixture()
+        try clipboard.assertEmptyUnchanged()
         defer {
             do { try clipboard.restore() }
             catch { fputs("CLEANUP_FAILED window-copy clipboard=\(error)\n", stderr) }
             receiver.window.close()
         }
-        let before = try clipboard.seed()
+        let before = clipboard.cleanChangeCount
         receiver.receiver.prepare(palette: [
             .init(red: 220, green: 38, blue: 38), .init(red: 23, green: 182, blue: 77),
             .init(red: 23, green: 85, blue: 212), .init(red: 238, green: 191, blue: 27)
@@ -116,26 +118,30 @@ enum WindowOutputParityE2E {
         _ = try fixture.enterRegion(round: round)
         try fixture.clickWindow(at: scene.click, checkTarget: scene.checkOrder)
         let preview = try waitForControls(fixture: fixture, action: "output.copy", label: "Window screenshot canvas")
-        try press(preview.button, menu: StatusMenu(process: fixture.process), step: "window-copy-toolbar")
+        try press(preview.button, menu: StatusMenu(process: fixture.process), step: "window-copy-toolbar") {
+            try desktop.assertRestored()
+            try clipboard.assertEmptyUnchanged()
+        }
         try fixture.expectClosed()
+        guard clipboard.changeCount == before + 1, NSPasteboard.general.types == [.png],
+              let png = NSPasteboard.general.data(forType: .png) else {
+            throw RunnerError.assertionFailed("window-copy expected=one-new-PNG-generation actual=changed-or-missing")
+        }
+        try clipboard.trackCopiedPNG(expectedChangeCount: before + 1, expectedPNG: png)
         receiver.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         guard receiver.window.isKeyWindow, NSApp.isActive, receiver.window.firstResponder === receiver.receiver,
               NSApp.sendAction(#selector(RegionPasteReceiver.paste(_:)), to: receiver.receiver, from: nil),
-              clipboard.changeCount == before + 1, let png = receiver.receiver.pastedPNG else {
-            throw RunnerError.assertionFailed("window-copy expected=foreground-receiver-and-one-new-PNG actual=missing")
-        }
-        let copiedChangeCount = clipboard.changeCount
-        guard copiedChangeCount == before + 1 else {
-            throw RunnerError.assertionFailed("window-copy expected=stable-change-count actual=\(copiedChangeCount - before)")
+              receiver.receiver.pastedPNG == png else {
+            throw RunnerError.assertionFailed("window-copy expected=foreground-receiver-and-matching-PNG actual=missing")
         }
         try verify(png, previewSize: preview.image.size, target: scene.target, reference: reference,
                    requireContentEdges: false)
-        guard clipboard.changeCount == copiedChangeCount else {
+        guard clipboard.changeCount == before + 1 else {
             throw RunnerError.assertionFailed("window-copy expected=unchanged-receipt actual=replaced")
         }
-        try clipboard.trackCopiedPNG(expectedChangeCount: copiedChangeCount, expectedPNG: png)
         try clipboard.restore()
+        try clipboard.recordEmptyGeneration()
         receiver.window.close()
         try fixture.expectClosed()
         try desktop.assertRestored()
@@ -145,44 +151,60 @@ enum WindowOutputParityE2E {
 
     private static func runSave(round: Int, fixture: RegionCaptureFixture, scene: WindowScene,
                                 reference: NativeShadowReference, desktop: DesktopOutputLedger,
+                                clipboard: ClipboardFixture,
                                 artifacts: inout [Artifact]) throws {
         print("STEP_START name=window-output-parity round=\(round) kind=save")
         try desktop.assertRestored()
+        try clipboard.assertEmptyUnchanged()
         _ = try fixture.enterRegion(round: round)
         try fixture.clickWindow(at: scene.click, checkTarget: scene.checkOrder)
         let preview = try waitForControls(fixture: fixture, action: "output.save", label: "Window screenshot canvas")
-        try press(preview.button, menu: StatusMenu(process: fixture.process), step: "window-save-folder")
+        try press(preview.button, menu: StatusMenu(process: fixture.process), step: "window-save-folder") {
+            try desktop.assertRestored()
+            try clipboard.assertEmptyUnchanged()
+        }
         try fixture.expectClosed()
         let entry = try desktop.takeNewPNG(label: "window-save-folder")
         defer { desktop.cleanupOwned() }
+        desktop.adopt(entry)
         try verify(entry.data, previewSize: preview.image.size, target: scene.target, reference: reference,
                    requireContentEdges: false)
-        desktop.adopt(entry)
         try desktop.remove(entry)
         try desktop.assertRestored()
+        try clipboard.assertEmptyUnchanged()
         artifacts.append(Artifact(kind: .save, previewSize: preview.image.size, surface: try surface(from: entry.data)))
     }
 
     private static func runEditor(round: Int, fixture: RegionCaptureFixture, scene: WindowScene,
                                   reference: NativeShadowReference, desktop: DesktopOutputLedger,
+                                  clipboard: ClipboardFixture,
                                   artifacts: inout [Artifact]) throws {
         print("STEP_START name=window-output-parity round=\(round) kind=editor")
         try desktop.assertRestored()
+        try clipboard.assertEmptyUnchanged()
         _ = try fixture.enterRegion(round: round)
         try fixture.clickWindow(at: scene.click, checkTarget: scene.checkOrder)
         let preview = try waitForControls(fixture: fixture, action: "output.editor", label: "Window screenshot canvas")
-        try press(preview.button, menu: StatusMenu(process: fixture.process), step: "window-editor-open")
-        _ = try waitForEditor(fixture: fixture, previewSize: preview.image.size)
-        let editor = try waitForControls(fixture: fixture, action: "output.save", label: "Screenshot canvas")
-        try press(editor.button, menu: StatusMenu(process: fixture.process), step: "window-editor-save-folder")
+        try press(preview.button, menu: StatusMenu(process: fixture.process), step: "window-editor-open") {
+            try desktop.assertRestored()
+            try clipboard.assertEmptyUnchanged()
+        }
+        let editorState = try waitForEditor(fixture: fixture, previewSize: preview.image.size)
+        let editor = try waitForControls(fixture: fixture, action: "output.save", label: "Screenshot canvas",
+                                         expectedWindow: editorState.window)
+        try press(editor.button, menu: StatusMenu(process: fixture.process), step: "window-editor-save-folder") {
+            try desktop.assertRestored()
+            try clipboard.assertEmptyUnchanged()
+        }
         try fixture.expectClosed()
         let entry = try desktop.takeNewPNG(label: "window-editor-save-folder")
         defer { desktop.cleanupOwned() }
+        desktop.adopt(entry)
         try verify(entry.data, previewSize: preview.image.size, target: scene.target, reference: reference,
                    requireContentEdges: true)
-        desktop.adopt(entry)
         try desktop.remove(entry)
         try desktop.assertRestored()
+        try clipboard.assertEmptyUnchanged()
         artifacts.append(Artifact(kind: .editor, previewSize: preview.image.size, surface: try surface(from: entry.data)))
     }
 
@@ -212,7 +234,7 @@ enum WindowOutputParityE2E {
     }
 
     private static func waitForControls(fixture: RegionCaptureFixture, action: String,
-                                        label: String) throws -> Controls {
+                                        label: String, expectedWindow: AXUIElement? = nil) throws -> Controls {
         let menu = StatusMenu(process: fixture.process)
         return try menu.wait("window-parity-\(action)", expected: "focused window with one \(label) and enabled \(action)", seconds: 8) { actual -> Controls? in
             guard let focused = try menu.attribute(menu.application, kAXFocusedWindowAttribute, optional: true),
@@ -221,7 +243,9 @@ enum WindowOutputParityE2E {
                 return nil
             }
             let window = focused as! AXUIElement
-            guard try menu.role(window) == kAXWindowRole else {
+            guard try menu.role(window) == kAXWindowRole,
+                  expectedWindow.map({ CFEqual(window, $0) }) ?? true,
+                  try menu.attribute(menu.application, kAXFrontmostAttribute) as? Bool == true else {
                 actual = "focused-window=wrong-role"
                 return nil
             }
@@ -262,13 +286,18 @@ enum WindowOutputParityE2E {
                   !image.intersects(buttonFrame), try menu.attribute(button, kAXEnabledAttribute) as? Bool == true,
                   try menu.attribute(canvas, kAXWindowAttribute).map({ CFEqual($0, window) }) == true,
                   try menu.attribute(button, kAXWindowAttribute).map({ CFEqual($0, window) }) == true,
-                  try menu.centerHits(canvas, frame: image, actual: &actual),
                   try menu.centerHits(button, frame: buttonFrame, actual: &actual) else { return nil }
+            let verifiedImage = try fixture.verifyWindowCanvasHit(
+                canvas, in: window, preview: label == "Window screenshot canvas", label: label)
+            guard verifiedImage == image else {
+                throw RunnerError.assertionFailed("window-canvas expected=stable-image-frame actual=changed")
+            }
             return Controls(window: window, canvas: canvas, image: image, button: button, buttonFrame: buttonFrame)
         }
     }
 
-    private static func waitForEditor(fixture: RegionCaptureFixture, previewSize: CGSize) throws -> CGSize {
+    private static func waitForEditor(fixture: RegionCaptureFixture, previewSize: CGSize) throws
+        -> (window: AXUIElement, size: CGSize) {
         let menu = StatusMenu(process: fixture.process)
         guard let width = Int(exactly: previewSize.width * fixture.scale),
               let height = Int(exactly: previewSize.height * fixture.scale) else {
@@ -284,9 +313,11 @@ enum WindowOutputParityE2E {
                   try menu.attribute(menu.application, kAXFrontmostAttribute) as? Bool == true else { return nil }
             var canvas: AXUIElement?
             try findCanvas(editor, menu: menu, into: &canvas)
-            guard let canvas, let image = try menu.onScreen(canvas),
-                  try menu.centerHits(canvas, frame: image, actual: &actual) else { return nil }
-            return image.size
+            guard let canvas else { return nil }
+            let image = try fixture.verifyWindowCanvasHit(canvas, in: editor,
+                                                         preview: false, label: "Screenshot canvas")
+            guard try menu.centerHits(canvas, frame: image, actual: &actual) else { return nil }
+            return (editor, image.size)
         }
     }
 
@@ -302,11 +333,13 @@ enum WindowOutputParityE2E {
         }
     }
 
-    private static func press(_ button: AXUIElement, menu: StatusMenu, step: String) throws {
+    private static func press(_ button: AXUIElement, menu: StatusMenu, step: String,
+                              beforeAction: (() throws -> Void)? = nil) throws {
         guard try menu.attribute(button, kAXEnabledAttribute) as? Bool == true,
               AXUIElementSetMessagingTimeout(button, 4) == .success else {
             throw RunnerError.desktopBlocked("\(step) expected=enabled-button actual=unavailable")
         }
+        try beforeAction?()
         let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
         try menu.checkAccess(result, operation: step)
         print("STEP_START name=\(step) AXPress=\(result.rawValue)")
@@ -325,8 +358,12 @@ private final class OutputIsolation {
     private let parentFD: Int32
     private let rootFD: Int32
     private let rootName: String
+    private let parentDevice: dev_t
+    private let parentInode: ino_t
     private let rootDevice: dev_t
     private let rootInode: ino_t
+    private let desktopDevice: dev_t
+    private let desktopInode: ino_t
     private var cleaned = false
 
     init() throws {
@@ -339,7 +376,11 @@ private final class OutputIsolation {
         rootName = "DRUM7-C-W09-\(token)"
         root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent(rootName, isDirectory: true)
         desktop = root.appendingPathComponent("Desktop", isDirectory: true)
-        guard mkdir(root.path, 0o700) == 0, mkdir(desktop.path, 0o700) == 0 else {
+        guard mkdir(root.path, 0o700) == 0 else {
+            throw RunnerError.desktopBlocked("window-parity expected=private-isolation-directories actual=unavailable")
+        }
+        guard mkdir(desktop.path, 0o700) == 0 else {
+            rmdir(root.path)
             throw RunnerError.desktopBlocked("window-parity expected=private-isolation-directories actual=unavailable")
         }
         let openedParent = open("/private/tmp", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -349,7 +390,7 @@ private final class OutputIsolation {
         }
         let openedRoot = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if openedRoot < 0 {
-            close(openedParent); rmdir(desktop.path); unlinkat(openedParent, rootName, AT_REMOVEDIR)
+            rmdir(desktop.path); unlinkat(openedParent, rootName, AT_REMOVEDIR); close(openedParent)
             throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable")
         }
         let openedDesktop = open(desktop.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -358,8 +399,8 @@ private final class OutputIsolation {
             unlinkat(openedParent, rootName, AT_REMOVEDIR); close(openedParent)
             throw RunnerError.desktopBlocked("window-parity expected=private-directory-fds actual=unavailable")
         }
-        var rootInfo = stat(), desktopInfo = stat()
-        guard fstat(openedRoot, &rootInfo) == 0, fstat(openedDesktop, &desktopInfo) == 0,
+        var parentInfo = stat(), rootInfo = stat(), desktopInfo = stat()
+        guard fstat(openedParent, &parentInfo) == 0, fstat(openedRoot, &rootInfo) == 0, fstat(openedDesktop, &desktopInfo) == 0,
               rootInfo.st_mode & 0o7777 == 0o700, desktopInfo.st_mode & 0o7777 == 0o700,
               rootInfo.st_uid == geteuid(), desktopInfo.st_uid == geteuid() else {
             close(openedDesktop); unlinkat(openedRoot, "Desktop", AT_REMOVEDIR); close(openedRoot)
@@ -369,8 +410,12 @@ private final class OutputIsolation {
         parentFD = openedParent
         rootFD = openedRoot
         desktopFD = openedDesktop
+        parentDevice = parentInfo.st_dev
+        parentInode = parentInfo.st_ino
         rootDevice = rootInfo.st_dev
         rootInode = rootInfo.st_ino
+        desktopDevice = desktopInfo.st_dev
+        desktopInode = desktopInfo.st_ino
         environment = ["HOME": root.path, "CFFIXED_USER_HOME": root.path]
         print("OUTPUT_ISOLATION root=\(root.path) desktop=\(desktop.path) fd=\(desktopFD)")
     }
@@ -407,8 +452,13 @@ private final class OutputIsolation {
         guard !cleaned else { return }
         defer { cleaned = true }
         var rootInfo = stat()
-        guard fstat(rootFD, &rootInfo) == 0, rootInfo.st_dev == rootDevice, rootInfo.st_ino == rootInode,
-              Set((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []) == ["Desktop"] else {
+        var parentNow = stat(), desktopNow = stat()
+        guard fstat(parentFD, &parentNow) == 0, parentNow.st_dev == parentDevice, parentNow.st_ino == parentInode,
+              fstat(rootFD, &rootInfo) == 0, rootInfo.st_dev == rootDevice, rootInfo.st_ino == rootInode,
+              fstat(desktopFD, &desktopNow) == 0, desktopNow.st_dev == desktopDevice, desktopNow.st_ino == desktopInode,
+              WindowOutputParityCore.canFinalizeIsolation(
+                rootEntries: Set((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []),
+                desktopEntries: Set((try? FileManager.default.contentsOfDirectory(atPath: desktop.path)) ?? [])) else {
             close(desktopFD); close(rootFD); close(parentFD)
             throw RunnerError.assertionFailed("CLEANUP_FAILED window-parity isolation=unknown-or-nonempty")
         }
@@ -447,11 +497,15 @@ private final class DesktopOutputLedger {
         while ProcessInfo.processInfo.systemUptime < deadline {
             let new = try contents()
             last = "new=\(new.sorted())"
-            if new.count == 1, let name = new.first,
-               name.wholeMatch(of: /^Finepin-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(?:-[0-9]+)?\.png$/) != nil {
+            switch WindowOutputParityCore.decideOutput(entries: new) {
+            case .ready(let name):
                 let entry = try read(name: name)
                 print("STEP_OBSERVED name=\(label)-folder file=\(name) bytes=\(entry.data.count) fd=\(isolation.desktopFD)")
                 return entry
+            case .reject:
+                throw RunnerError.desktopBlocked("\(label) expected=one-owned-private-PNG actual=\(last)")
+            case .wait:
+                break
             }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         }
@@ -508,7 +562,9 @@ private final class DesktopOutputLedger {
             throw RunnerError.assertionFailed("private-desktop expected=single-regular-file actual=unverified")
         }
         let data = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
-        guard !data.isEmpty else { throw RunnerError.assertionFailed("private-desktop expected=nonempty-PNG actual=empty") }
+        guard !data.isEmpty, WindowOutputParityCore.isCompletePNG(data) else {
+            throw RunnerError.assertionFailed("private-desktop expected=complete-PNG actual=invalid")
+        }
         return Entry(name: name, device: info.st_dev, inode: info.st_ino, data: data)
     }
 }

@@ -1762,6 +1762,21 @@ extension RegionCaptureFixture {
         return accepted
     }
 
+    func verifyWindowCanvasHit(_ canvas: AXUIElement, in window: AXUIElement,
+                               preview: Bool, label: String) throws -> CGRect {
+        guard try owned(canvas),
+              let owner = try attribute(canvas, kAXWindowAttribute), CFEqual(owner, window),
+              let frame = try menu.onScreen(canvas) else {
+            throw RunnerError.desktopBlocked("window-canvas expected=owned-on-screen-image actual=unverified")
+        }
+        var actual = "canvas=\(frame)"
+        guard try windowCanvasHits(canvas, frame: frame, window: window, preview: preview,
+                                   label: label, actual: &actual) else {
+            throw RunnerError.desktopBlocked("window-canvas expected=hit-test-throughput actual=\(actual)")
+        }
+        return frame
+    }
+
     private struct WindowControls {
         let canvas: AXUIElement
         let image: CGRect
