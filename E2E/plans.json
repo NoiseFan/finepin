@@ -637,6 +637,23 @@
       ]
     },
     {
+      "id": "capture.window.panel-occlusion",
+      "title": "浮动面板遮挡普通窗口和桌面时不高亮、不穿透并在同轮恢复可选",
+      "status": "ready",
+      "requires": ["built-app", "authorized-fixture-desktop", "screen-recording", "accessibility", "post-events", "macos-15.2", "single-3840x2160-1x"],
+      "steps": [
+        "A 在普通窗口重叠处放置浮动面板，新开区域选择并点击面板覆盖点",
+        "B 保持同一选择器移到面板外的普通窗口，观察高亮后确认窗口",
+        "C 关闭第一轮资源后新开第二次区域选择，在不被普通窗口覆盖的桌面点放置面板并点击",
+        "D 保持同一选择器移到面板外的普通窗口，观察高亮后确认窗口"
+      ],
+      "assertions": [
+        "浮动面板的非零 WindowServer 层级阻挡普通窗口和桌面，遮挡点击不高亮、不显示工具栏或输出控件，也不穿透到后方目标",
+        "两轮遮挡点击后原选择器仍只有一个等待面板，面板外普通窗口在同一轮可重新高亮并确认",
+        "测试夹具只使用隔离模拟底图和窗口，桌面点不落在可选普通窗口内，面板、候选窗口、选择器和目录均完成清理"
+      ]
+    },
+    {
       "id": "capture.window.overlap-hover-save",
       "title": "从底图连续移入重叠窗口，两轮切换前后窗高亮并保存完整后窗",
       "status": "ready",

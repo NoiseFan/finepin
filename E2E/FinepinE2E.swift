@@ -32,6 +32,7 @@ private enum ReadyCase: String {
     case regionWidthReturn = "capture.region.width-return"
     case regionWidthEscape = "capture.region.width-escape"
     case regionAspectLock = "capture.region.aspect-lock"
+    case windowPanelOcclusion = "capture.window.panel-occlusion"
     case windowOverlapHoverSave = "capture.window.overlap-hover-save"
     case windowShadowWhiteBackground = "capture.window.shadow-white-background"
     case windowFailureRecovery = "capture.window.failure-recovery"
@@ -189,6 +190,12 @@ struct FinepinE2E {
                 try RegionWidthEscapeE2E.run(appURL: validatedApp())
             case .regionAspectLock:
                 try RegionAspectLockE2E.run(appURL: validatedApp())
+            case .windowPanelOcclusion:
+                if ProcessInfo.processInfo.environment["FINEPIN_PANEL_OCCLUSION_MEMORY_ONLY"] == "1" {
+                    try WindowPanelOcclusionE2E.runMemoryOnly()
+                } else {
+                    try WindowPanelOcclusionE2E.run(appURL: validatedApp())
+                }
             case .windowOverlapHoverSave:
                 try WindowPreselectE2E.run(appURL: validatedApp())
             case .windowShadowWhiteBackground:
