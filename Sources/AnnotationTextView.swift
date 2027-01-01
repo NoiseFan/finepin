@@ -132,7 +132,18 @@ final class AnnotationTextView: NSTextView {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if cancellingComposition || hasMarkedText() { super.cancelOperation(sender) } else { onFinish?() }
+        // NSTextView can dispatch Escape here without implementing cancelOperation:
+        // itself. A command during keyDown must never finish the annotation.
+        guard hasMarkedText() else {
+            if !cancellingComposition { onFinish?() }
+            return
+        }
+        let prior = confirmed
+        super.unmarkText()
+        // The enclosing keyDown restores its own snapshot after the IME returns.
+        guard !cancellingComposition else { return }
+        restoreConfirmed(prior.content, selection: prior.selection)
+        onChange?()
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
