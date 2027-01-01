@@ -132,11 +132,7 @@ final class ShapeStyleControls: NSView {
         sizeTitle.textColor = NSColor(srgbRed: 216 / 255, green: 218 / 255, blue: 217 / 255, alpha: 1)
         sizeTitle.alignment = .left
         widthLabel.alignment = .left
-        slider.tracking = { [weak self] active in
-            self?.showingValue = active
-            self?.tracking?(active)
-            self?.layoutEditorRow()
-        }
+        slider.tracking = { [weak self] in self?.trackEditorSlider($0) }
         for swatch in swatches { swatch.editorRow = true }
         sizeTitle.stringValue = String(localized: "editor.width")
         layoutEditorRow()
@@ -147,7 +143,25 @@ final class ShapeStyleControls: NSView {
         if editorRow { layoutEditorRow() }
     }
 
+    func trackEditorSlider(_ active: Bool) {
+        showingValue = active
+        tracking?(active)
+        layoutEditorRow()
+    }
+
     private func layoutEditorRow() {
+        if textMode || mosaicMode {
+            let colors: [NSView] = (swatches + [currentColor]).filter { !$0.isHidden }
+            let row = EditorSizeRow(width: bounds.width, colorCount: colors.count,
+                                    titleWidth: sizeTitle.intrinsicContentSize.width)
+            for (view, frame) in zip(colors, row.swatches) { view.frame = frame }
+            sizeTitle.isHidden = false
+            widthLabel.isHidden = false
+            sizeTitle.frame = row.title
+            slider.frame = row.slider
+            widthLabel.frame = row.value
+            return
+        }
         var x: CGFloat = 0
         for swatch in swatches where !swatch.isHidden {
             swatch.frame = CGRect(x: x, y: 7.5, width: 17, height: 17)

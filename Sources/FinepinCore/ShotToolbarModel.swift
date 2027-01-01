@@ -129,3 +129,32 @@ struct ScreenshotEditorLayout {
         footer = CGRect(x: right - Self.outputWidth, y: 8, width: Self.outputWidth, height: 24)
     }
 }
+
+/// Text and mosaic keep a fixed readout while the slider is tracking.
+/// Reserve the widest value up front so dragging cannot move the thumb's track.
+struct EditorSizeRow {
+    let swatches: [CGRect]
+    let title: CGRect
+    let slider: CGRect
+    let value: CGRect
+
+    init(width: CGFloat, colorCount: Int, titleWidth: CGFloat) {
+        let label = ceil(titleWidth)
+        let readout: CGFloat = 46
+        let gap: CGFloat = 6
+        let singleRow = CGFloat(colorCount) * 21 + 8
+        let wrap = width - singleRow - label - readout - 2 * gap < 56
+        swatches = (0..<colorCount).map { index in
+            if wrap {
+                if index == 8 { return CGRect(x: 76, y: 8.5, width: 15, height: 15) }
+                return CGRect(x: (index % 4) * 19, y: (index / 4) * 17, width: 15, height: 15)
+            }
+            return CGRect(x: CGFloat(index) * 21, y: 7.5, width: 17, height: 17)
+        }
+        let start = colorCount == 0 ? 0 : (wrap ? (colorCount > 8 ? 103 : 84) : singleRow)
+        title = CGRect(x: start, y: 7, width: label, height: 18)
+        let track = title.maxX + gap
+        slider = CGRect(x: track, y: 4, width: min(100, max(0, width - track - gap - readout)), height: 24)
+        value = CGRect(x: slider.maxX + gap, y: 8, width: readout, height: 16)
+    }
+}

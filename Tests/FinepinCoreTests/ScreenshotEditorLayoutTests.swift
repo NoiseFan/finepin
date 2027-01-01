@@ -42,4 +42,23 @@ struct ScreenshotEditorLayoutTests {
             #expect(viewport.frame.midY == layout.canvas.midY)
         }
     }
+
+    @Test func sizeReadoutsFitAlongsideNativeControls() {
+        for width: CGFloat in [308, 320, 340, 349, 350, 360] {
+            // English and Chinese label budgets, including a legacy custom color.
+            for (count, label) in [(0, 112), (0, 76), (8, 64), (8, 32), (9, 64), (9, 32)] {
+                let row = EditorSizeRow(width: width, colorCount: count, titleWidth: CGFloat(label))
+                let bounds = CGRect(x: 0, y: 0, width: width, height: 32)
+                let frames = row.swatches + [row.title, row.slider, row.value]
+                #expect(row.swatches.count == count)
+                #expect(row.title.width >= CGFloat(label))
+                #expect(row.title.maxX < row.slider.minX && row.slider.maxX < row.value.minX)
+                #expect(row.slider.width >= 56 && row.value.width >= 46)
+                for (index, frame) in frames.enumerated() {
+                    #expect(bounds.contains(frame))
+                    #expect(!frames.prefix(index).contains { $0.intersects(frame) })
+                }
+            }
+        }
+    }
 }

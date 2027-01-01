@@ -57,6 +57,57 @@ struct EditorWidthChecks {
         return brightest - darkest > 0.12
     }
 
+    static func verifyReadouts(_ panel: ShapeStyleControls, toolbar: ShotToolbar,
+                               canvas: EditorCanvas, content: NSView) throws {
+        let chinese = CommandLine.arguments.last == "(zh-Hans)"
+        for tool in ["mosaic", "text"] {
+            let text = tool == "text"
+            let title = text ? (chinese ? "字号" : "Font size") : (chinese ? "像素块大小" : "Pixel block size")
+            let initial = text ? 24 : 16
+            guard let button = toolbar.subviews.first(where: { $0.accessibilityIdentifier() == "tool." + tool }) as? NSButton
+            else { throw Failure(line: #line, detail: tool) }
+            button.performClick(nil)
+            content.layoutSubtreeIfNeeded()
+            guard let slider = panel.subviews.compactMap({ $0 as? NSSlider }).first,
+                  let action = slider.action else { throw Failure(line: #line, detail: tool) }
+            let track = slider.frame
+            func verify(_ value: Int, _ phase: String) throws {
+                content.layoutSubtreeIfNeeded()
+                let expected = "\(value) " + (text ? "pt" : "px")
+                let detail = "\(phase) \(title) \(expected) width=\(content.bounds.width)"
+                let labels = panel.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+                guard labels.count == 2, let name = labels.first(where: { $0.stringValue == title }),
+                      let reading = labels.first(where: { $0.stringValue == expected }) else {
+                    throw Failure(line: #line, detail: detail + " observed=\(labels.map(\.stringValue))")
+                }
+                try check(!panel.isHidden && !slider.isHidden && slider.frame == track && track.width >= 56, detail)
+                try check(name.frame.maxX < track.minX && track.maxX < reading.frame.minX, detail)
+                try check(canvas.currentStyle.width == value && slider.doubleValue == Double(value), detail)
+                let colors = panel.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+                try check(colors.count == (text ? 8 : 0) && colors.allSatisfy { $0.frame.maxX < name.frame.minX }, detail)
+                try autoreleasepool {
+                    let bitmap = try render(content)
+                    for label in labels {
+                        let frame = content.convert(label.bounds, from: label)
+                        try check(content.bounds.contains(frame) && panel.bounds.contains(label.frame), detail)
+                        try check(label.intrinsicContentSize.width <= label.frame.width && hasInk(in: frame, bitmap: bitmap), detail)
+                    }
+                }
+                let frame = content.convert(slider.bounds, from: slider)
+                try check(content.hitTest(CGPoint(x: frame.midX, y: frame.midY)) === slider, detail)
+            }
+            try verify(initial, "initial")
+            for value in text ? [8, 144, initial] : [4, 64, initial] {
+                panel.trackEditorSlider(true)
+                slider.doubleValue = Double(value)
+                try check(slider.sendAction(action, to: slider.target))
+                try verify(value, "tracking")
+                panel.trackEditorSlider(false)
+                try verify(value, "released")
+            }
+        }
+    }
+
     static func run() throws {
         _ = NSApplication.shared
         defer { board.releaseGlobally() }
@@ -158,6 +209,9 @@ struct EditorWidthChecks {
                             try check(content.bounds.contains(frame))
                             try check(content.hitTest(CGPoint(x: frame.midX, y: frame.midY)) === view, view.accessibilityIdentifier())
                         }
+                    }
+                    if !pin {
+                        try verifyReadouts(panel, toolbar: toolbar, canvas: editor.canvas, content: content)
                     }
                 }
                 try verify("open")
